@@ -50,6 +50,20 @@ The `shell` target is the published product shell in `artifacts/shell` (`CODALUS
 
 The pre-migration benchmark uses the former raw JSON API. For an A/B comparison, build each revision's own benchmark, retaining identical payload generation, warm-up and iteration counts, and run the binaries in alternating rounds on the same CI runner. JSON result output is unchanged and still uses System.Text.Json generation: it is a benchmark report, not an RPC contract. Local measurements diagnose behavior; no performance improvement is claimed without the CI comparison.
 
+The Linux x64 comparison in [run 46179170837](https://github.com/AArnott/codalus-ide/actions/runs/46179170837) used baseline `d88278c8` and candidate `e15f5e8f`, four fresh processes per revision in ABBA/ABBA order, with seven measured rounds per process. The medians below compare the same payloads and production submission path; ratios below one favor the candidate.
+
+| Payload | JSON baseline (us) | Typed MessagePack (us) | Latency ratio | Allocated bytes ratio |
+|---|---:|---:|---:|---:|
+| 1 KB ASCII | 30.6 | 121.0 | 3.96 | 1.041 |
+| 1 KB markup | 72.8 | 128.8 | 1.77 | 1.030 |
+| 1 MB ASCII | 2,545.1 | 5,082.8 | 2.00 | 1.000 |
+| 1 MB markup | 7,740.7 | 4,449.7 | 0.575 | 0.931 |
+| 15 MB ASCII | 38,139.1 | 102,380.8 | 2.68 | 1.105 |
+
+Only the large markup case improved both latency (42.5%) and allocations (6.9%); these results do not support a general speed or allocation improvement. Raw process medians, ranges and allocations are in the run's `rpc-validation-Linux` artifact under `rpc-ab/`. The performance step completed successfully, but the run separately failed full-shell collection, tracked in [the failure ledger](../docs/ci-flakes.md); it is not a successful migration-validation result.
+
+[Run 46182183359](https://github.com/AArnott/codalus-ide/actions/runs/46182183359), candidate `2c2d6593`, confirmed the large markup improvement: 8,001.3 to 4,857.4 us (39.3% faster), with 7.3% fewer allocated bytes. ASCII latency ratios were 4.22, 2.01 and 2.87 for the three sizes. Small-markup candidate process medians ranged from 69.8 to 133.3 us, so that scenario remained unstable; it does not support a small-payload speedup claim. Every Linux validation step passed; macOS still failed delayed full-shell collection.
+
 ## Methods
 
 - **Black-box (Windows):** the method is the same for every target.

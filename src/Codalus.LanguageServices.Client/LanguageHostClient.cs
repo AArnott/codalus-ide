@@ -41,7 +41,7 @@ public sealed record OpenDocumentState(string Uri, string LanguageId, int Versio
 public sealed record ReopenedDocument(string Uri, string LanguageId, Func<(string Text, int Version)> Latest, Func<(Func<string> Text, int Version)>? Snapshot, Func<bool> IsOpen);
 
 /// <summary>
-/// A supervised LSP client (ADR 0005), AOT-safe. It speaks standard LSP plus the <c>codalus/</c> extensions that a
+/// A supervised LSP client (ADR 0005), AOT-safe. It speaks standard LSP plus the Codalus-owned extensions that a
 /// server announces support for by handling them. When the server restarts, the client re-sends the configuration,
 /// the projects (<see cref="ProjectsProvider"/>) and the open documents (<see cref="OpenDocumentsProvider"/>).
 /// Notifications and requests are written in call order, so a request always follows the edits made before it.

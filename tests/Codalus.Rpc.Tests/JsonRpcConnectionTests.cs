@@ -97,6 +97,39 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         Assert.False(facade.IsAlive, "The disposed supervision facade is still reachable.");
     }
 
+    [Fact]
+    public async Task Disposal_waits_for_an_in_flight_watchdog_callback()
+    {
+        _a.Start();
+        _b.Start();
+        var field = typeof(JsonRpcConnection).GetField("_watchdog", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        await ((Timer)field.GetValue(_a)!).DisposeAsync();
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watchdog = new Timer(_ =>
+        {
+            entered.TrySetResult();
+            release.Wait(s_timeout);
+        }, null, System.Threading.Timeout.InfiniteTimeSpan, System.Threading.Timeout.InfiniteTimeSpan);
+        field.SetValue(_a, watchdog);
+        watchdog.Change(TimeSpan.Zero, System.Threading.Timeout.InfiniteTimeSpan);
+        await entered.Task.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
+
+        var disposing = _a.DisposeAsync().AsTask();
+        try
+        {
+            await Assert.ThrowsAsync<TimeoutException>(() =>
+                disposing.WaitAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await disposing.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
+        Assert.False(_a.IsWatching);
+    }
+
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static async Task<(WeakReference Facade, WeakReference Library)> DisposedConnectionAsync(JsonRpcFraming framing, CancellationToken cancellationToken)
     {

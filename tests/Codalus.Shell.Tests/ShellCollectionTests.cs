@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
 using Avalonia.Headless.XUnit;
+using Codalus.LanguageServices.Client;
+using Codalus.Rpc;
 
 namespace Codalus.Shell.Tests;
 
@@ -133,7 +135,7 @@ public sealed class ShellCollectionTests
 
     private static async Task AssertCollectedAsync(Func<ShellFixture, Task> use, Action<ShellFixture>? afterDispose = null)
     {
-        var (shell, window) = await CreateUseAndDisposeAsync(use, afterDispose);
+        var (shell, window, languageRpc, rpcAfterDispose) = await CreateUseAndDisposeAsync(use, afterDispose);
         await Task.Yield(); // off the frames of the dispose, whose continuations ran inline and still hold the fixture
 
         // The work the dispose queued runs, but no timer is waited for: a pending one holds the shell until it ticks, and
@@ -154,6 +156,7 @@ public sealed class ShellCollectionTests
             // the macOS runner this told the application menu's entries from the shell's own git (docs/ci-flakes.md).
             var children = ChildProcesses();
             var timers = DispatcherTimers();
+            var rpcAtFirstCheck = DescribeConnection(languageRpc);
             var clock = System.Diagnostics.Stopwatch.StartNew();
             while (shell.IsAlive && clock.Elapsed < TimeSpan.FromSeconds(30))
             {
@@ -169,7 +172,8 @@ public sealed class ShellCollectionTests
                 ? "\nWhat holds a disposed shell: " + HeapRootPaths.Describe(typeof(ShellHost).FullName!, o => !o.ReadObjectField("_disposing").IsNull)
                 : string.Empty;
             Assert.Fail($"The disposed shell is still reachable{(shell.IsAlive ? " 30 s later too" : $" (collected {clock.Elapsed.TotalSeconds:0.0} s later)")}. The test host's child processes then: {children}. "
-                + $"The dispatcher's running timers then: {timers}; 30 s later: {DispatcherTimers()}{holders}");
+                + $"The dispatcher's running timers then: {timers}; 30 s later: {DispatcherTimers()}. "
+                + $"Language RPC after disposal: {rpcAfterDispose}; at first check: {rpcAtFirstCheck}; after diagnosis: {DescribeConnection(languageRpc)}{holders}");
         }
 
         Assert.False(window.IsAlive, "The closed main window is still reachable.");
@@ -232,13 +236,21 @@ public sealed class ShellCollectionTests
 
     /// <summary>Not inlined, so no local of the test's method holds the fixture.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static async Task<(WeakReference Shell, WeakReference Window)> CreateUseAndDisposeAsync(Func<ShellFixture, Task> use, Action<ShellFixture>? afterDispose)
+    private static async Task<(WeakReference Shell, WeakReference Window, WeakReference<JsonRpcConnection>? LanguageRpc, string RpcAfterDispose)> CreateUseAndDisposeAsync(Func<ShellFixture, Task> use, Action<ShellFixture>? afterDispose)
     {
         var f = ShellFixture.Create();
         var references = (new WeakReference(f.Shell), new WeakReference(f.Window));
+        WeakReference<JsonRpcConnection>? languageRpc = null;
         try
         {
             await use(f);
+            if (f.Shell.Languages.HostProcessId(ShellHost.CSharpLanguageId) is not null)
+            {
+                var client = await f.Shell.Languages.ClientAsync(ShellHost.CSharpLanguageId);
+                var process = (SupervisedProcess)typeof(LanguageHostClient)
+                    .GetField("_process", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(client)!;
+                languageRpc = new WeakReference<JsonRpcConnection>(process.Connection);
+            }
         }
         finally
         {
@@ -247,6 +259,10 @@ public sealed class ShellCollectionTests
 
         afterDispose?.Invoke(f);
 
-        return references;
+        return (references.Item1, references.Item2, languageRpc, DescribeConnection(languageRpc));
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string DescribeConnection(WeakReference<JsonRpcConnection>? reference) =>
+        reference is null ? "not created" : reference.TryGetTarget(out var connection) ? connection.Describe() : "collected";
 }

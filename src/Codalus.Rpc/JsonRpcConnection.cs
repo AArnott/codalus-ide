@@ -520,7 +520,7 @@ public sealed partial class JsonRpcConnection : IAsyncDisposable
         }
         finally
         {
-            Interlocked.Exchange(ref _watchdog, null)?.Dispose();
+            await StopWatchdogAsync().ConfigureAwait(false);
             _submissions.Writer.TryComplete();
             if (!_disposed)
             {
@@ -604,7 +604,15 @@ public sealed partial class JsonRpcConnection : IAsyncDisposable
     }
 
     public string Describe() =>
-        $"{_items.Values.Count(i => !i.Written.Task.IsCompleted)} write(s) pending, {_inProgress.Count} request(s) in progress, {_dispatch.Count} message(s) queued; connection: {_rpc?.ConnectionState.ToString() ?? "not started"}";
+        $"{_items.Values.Count(i => !i.Written.Task.IsCompleted)} write(s) pending, {_inProgress.Count} request(s) in progress, {_dispatch.Count} message(s) queued; connection: {_rpc?.ConnectionState.ToString() ?? "not started"}; writer: {_writerLoop.Status}, dispatch: {_dispatch.Completion.Status}, notifications: {_notifications.Status}, completion: {_completion.Status}";
+
+    private async ValueTask StopWatchdogAsync()
+    {
+        if (Interlocked.Exchange(ref _watchdog, null) is { } watchdog)
+        {
+            await watchdog.DisposeAsync().ConfigureAwait(false);
+        }
+    }
 
     internal void ReportSlow(TimeSpan threshold)
     {
@@ -646,10 +654,11 @@ public sealed partial class JsonRpcConnection : IAsyncDisposable
         }
 
         await _lifetime.CancelAsync().ConfigureAwait(false);
-        Interlocked.Exchange(ref _watchdog, null)?.Dispose();
+        await StopWatchdogAsync().ConfigureAwait(false);
         await _completion.ConfigureAwait(false);
         _dispatch.Dispose();
         await _dispatch.Completion.ConfigureAwait(false);
+        // A notification may close its own connection; waiting for its chain would wait for this call.
         if (!ReferenceEquals(s_notification.Value, this))
         {
             await _notifications.ConfigureAwait(false);

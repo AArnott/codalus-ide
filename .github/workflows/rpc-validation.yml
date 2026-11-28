@@ -151,6 +151,31 @@ jobs:
         run: |
           dotnet test --project tests/Codalus.Rpc.Tests/Codalus.Rpc.Tests.csproj -c Release --no-build \
             | tee artifacts/rpc-validation/rpc-tests.log
+      - name: Stress cancellation diagnostics under load
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = Linux ]; then
+            cores="$(nproc)"
+          else
+            cores="$(sysctl -n hw.logicalcpu)"
+          fi
+          workers=$(((cores + 1) / 2))
+          pids=()
+          for ((worker=0; worker<workers; worker++)); do
+            (while :; do :; done) &
+            pids+=("$!")
+          done
+          trap 'kill "${pids[@]}"; wait || true' EXIT
+          for round in $(seq 1 50); do
+            echo "Cancellation stress round $round/50 ($workers busy cores of $cores)"
+            log="artifacts/rpc-validation/cancellation-stress-$round.log"
+            if ! dotnet test --project tests/Codalus.Rpc.Tests/Codalus.Rpc.Tests.csproj -c Release --no-build \
+              --filter-method '*A_request_cancelled_while_its_frame_is_written_leaves_the_stream_intact*' > "$log" 2>&1; then
+              cat "$log"
+              exit 1
+            fi
+          done
       - name: Real language peers
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         shell: bash
@@ -168,6 +193,7 @@ jobs:
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         shell: bash
         run: |
+          export NUGET_PACKAGES="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
           dotnet test --project tests/Codalus.Projects.Tests/Codalus.Projects.Tests.csproj -c Release --no-build \
             | tee artifacts/rpc-validation/project-tests.log
       - name: Workbench peers and supervision

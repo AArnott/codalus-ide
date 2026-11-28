@@ -23,6 +23,7 @@ public sealed class NetFrameworkTests : IAsyncLifetime
     private readonly List<string> _restoreStates = [];
     private SolutionService _solutions = null!;
     private BuildService _builds = null!;
+    private string? _globalPackagesFolder;
 
     private string Fixture => Path.Combine(_root, "NetFramework");
 
@@ -40,10 +41,18 @@ public sealed class NetFrameworkTests : IAsyncLifetime
         // The fixture's batches of design-time builds always use worker nodes, as on a runner with more processors: the
         // project loaded without its missing imports (LegacyWebApp) failed on one (PR #27's Linux CI).
         _solutions = new SolutionService(() => BuildHostIntegrationTests.HostAssemblyPath, hostEnvironment: async (folder, cancellationToken) =>
-            new Dictionary<string, string>(await BuildHostRuntime.EnvironmentAsync(folder, cancellationToken) ?? new Dictionary<string, string>())
+        {
+            var environment = new Dictionary<string, string>(await BuildHostRuntime.EnvironmentAsync(folder, cancellationToken) ?? new Dictionary<string, string>())
             {
                 ["CODALUS_DESIGNTIME_NODES"] = "4",
-            });
+            };
+            if (_globalPackagesFolder is { } packages)
+            {
+                environment["NUGET_PACKAGES"] = packages;
+            }
+
+            return environment;
+        });
         _solutions.Log += (_, line) => Console.Error.WriteLine("[host] " + line);
         _solutions.RestoreOutput += (_, line) => Console.Error.WriteLine("[restore] " + line);
         _solutions.RestoreStateChanged += (_, e) =>
@@ -320,6 +329,8 @@ public sealed class NetFrameworkTests : IAsyncLifetime
         File.WriteAllText(Path.Combine(folder, "Numbers.cs"), "using System.Linq;\n\nnamespace Net35Lib\n{\n    public static class Numbers\n    {\n        public static int Sum(int[] values) { return values.Sum(); }\n    }\n}\n");
         var project = Path.Combine(folder, "Net35Lib.csproj");
         var gpf = Path.Combine(folder, "gpf");
+        // NUGET_PACKAGES overrides nuget.config; isolate this host too, without changing other tests' environment.
+        _globalPackagesFolder = gpf;
 
         // The design-time build and the evaluation are waited for together. A design-time build evaluates the project
         // again in its build node, so one queued before the evaluation that follows the restore (the first one, or the
