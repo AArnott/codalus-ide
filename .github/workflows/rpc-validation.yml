@@ -45,6 +45,22 @@ jobs:
           test -f "$feed/Nerdbank.Json.0.2.56-alpha-gdd793c2c26.nupkg"
           test -f "$feed/Nerdbank.MessagePack.1.5.94-alpha.gddd9a634b7.nupkg"
           dotnet nuget add source "$feed" --name rpc-fixed-source-build --configfile NuGet.config
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          path = "NuGet.config"
+          tree = ET.parse(path)
+          root = tree.getroot()
+          for existing in root.findall("packageSourceMapping"):
+              root.remove(existing)
+          mapping = ET.SubElement(root, "packageSourceMapping")
+          ET.SubElement(mapping, "clear")
+          local = ET.SubElement(mapping, "packageSource", key="rpc-fixed-source-build")
+          for package in ("Nerdbank.Json", "Nerdbank.MessagePack"):
+              ET.SubElement(local, "package", pattern=package)
+          public = ET.SubElement(mapping, "packageSource", key="nuget.org")
+          ET.SubElement(public, "package", pattern="*")
+          tree.write(path, encoding="utf-8", xml_declaration=True)
+          PY
       - name: Build the candidate
         id: candidate
         shell: bash
