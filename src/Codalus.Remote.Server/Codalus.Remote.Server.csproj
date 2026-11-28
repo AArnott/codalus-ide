@@ -10,6 +10,8 @@
     <VersionSuffix>dev</VersionSuffix>
     <InvariantGlobalization>true</InvariantGlobalization>
     <IsAotCompatible>true</IsAotCompatible>
+    <!-- The shipped bundle does not retain debugger-display expressions that require untrimmed reflection metadata. -->
+    <DebuggerSupport Condition="'$(PublishTrimmed)' == 'true'">false</DebuggerSupport>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
