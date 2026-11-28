@@ -40,7 +40,7 @@ public sealed class PluginVisualizerTests(DebuggeeFixture debuggee) : IClassFixt
         _debug = new DebugService(() => DebuggeeFixture.Adapter);
         _proposed = new WorkbenchProposedApi(_solutions, new BuildService(_solutions, new OutputService()), _debug, new LanguageService(new LanguageServiceRegistry(), _solutions));
         var host = Built("src", "Codalus.Plugins.Host", "codalus-pluginhost.dll");
-        _plugins = new PluginManager(_workbench, _ => ProcessLaunchInfo.FromPath(host), "test", new SupervisionPolicy { InitialBackoff = TimeSpan.FromMilliseconds(50) })
+        _plugins = new PluginManager(_workbench, _ => ProcessLaunchInfo.Host(host), "test", new SupervisionPolicy { InitialBackoff = TimeSpan.FromMilliseconds(50) })
         {
             ProposedApi = _proposed,
         };

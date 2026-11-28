@@ -169,7 +169,11 @@ public static class RemoteShell
         }
 
         var (program, arguments) = target.Shell(Unset(target) + "exec " + Build.WslLaunch.ShellQuote(debugger.Path));
-        return new Codalus.Rpc.ProcessLaunchInfo(program, arguments) { Environment = new Dictionary<string, string>(Environment) };
+        return new Codalus.Rpc.ProcessLaunchInfo(program, arguments)
+        {
+            Environment = new Dictionary<string, string>(Environment),
+            RpcFraming = Codalus.Rpc.JsonRpcFraming.MessagePack,
+        };
     }
 
     /// <summary>

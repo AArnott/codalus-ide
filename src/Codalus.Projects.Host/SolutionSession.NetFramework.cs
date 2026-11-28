@@ -45,6 +45,14 @@ internal sealed partial class SolutionSession
 
     private bool CannotBuild(string project) => CannotBuildReason(project) is not null;
 
+    private bool NetFrameworkReferencesBecameAvailable(string project) =>
+        _evaluated.TryGetValue(project, out var evaluated)
+        && evaluated.NetFrameworkRestore is { } restore
+        && NetFramework.ReferenceAssembliesBecameAvailable(
+            evaluated.Info.References.Any(r => r.Kind == ReferenceKinds.Framework && r.Resolved),
+            restore.GlobalPackagesFolder,
+            restore.ReferenceAssemblies);
+
     /// <summary>
     /// Installs what the non-SDK-style projects among <paramref name="projects"/> lack: their <c>packages.config</c>
     /// packages and their framework's reference assemblies. Returns the number of packages that failed and the projects

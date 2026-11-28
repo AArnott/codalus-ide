@@ -1207,6 +1207,14 @@ internal sealed partial class SolutionSession : IAsyncDisposable
             // evaluated again (M34b), once and together. Non-SDK-style projects whose packages came are built again too.
             var outputs = _watcher?.TakeRestoreOutputs() ?? new ProjectWatcher.Changes(false, [], []);
             taken = true;
+            // A sibling's SDK restore can supply an old-style project's framework pack, even when that project can't build.
+            var frameworkReferencesChanged = ProjectPaths.Where(p => !IsUnloaded(p) && NetFrameworkReferencesBecameAvailable(p)).ToArray();
+            if (frameworkReferencesChanged.Length > 0)
+            {
+                netFrameworkChanged = [.. netFrameworkChanged.Concat(frameworkReferencesChanged).Distinct(s_pathComparer)];
+                await _events.LogAsync("info", $"Reference assemblies became available after restore for {frameworkReferencesChanged.Length} non-SDK-style project(s); refreshing their evaluations and design-time inputs.").ConfigureAwait(false);
+            }
+
             if (outputs.Directories.Count + outputs.MSBuildFiles.Count > 0)
             {
                 await _events.FilesChangedAsync(new FilesChangedParams([.. outputs.Directories.Concat(outputs.MSBuildFiles.Select(f => System.IO.Path.GetDirectoryName(f)!)).Distinct(s_pathComparer)])).ConfigureAwait(false);

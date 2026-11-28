@@ -30,6 +30,7 @@ jobs:
           netcoredbg: "true"
           devtools: "true"
       - name: Build the candidate
+        id: candidate
         shell: bash
         run: |
           mkdir -p artifacts/rpc-validation artifacts/rpc-ab
@@ -112,21 +113,35 @@ jobs:
               for row in results:
                   summary.write(f'| {row["payload"]} | {row["baseline_median_us"]:.2f} | {row["candidate_median_us"]:.2f} | {row["latency_ratio"]:.3f} | {row["baseline_allocated_bytes"]:.0f} | {row["candidate_allocated_bytes"]:.0f} |\n')
           PY
-      - name: Transport and real protocol peers
+      - name: Transport
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         shell: bash
         run: |
           dotnet test --project tests/Codalus.Rpc.Tests/Codalus.Rpc.Tests.csproj -c Release --no-build \
             | tee artifacts/rpc-validation/rpc-tests.log
-          dotnet test --project tests/Codalus.LanguageServices.Tests/Codalus.LanguageServices.Tests.csproj -c Release --no-build \
+      - name: Real language peers
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        shell: bash
+        run: |
+          dotnet test --project tests/Codalus.LanguageServices.Host.Tests/Codalus.LanguageServices.Host.Tests.csproj -c Release --no-build \
             | tee artifacts/rpc-validation/language-tests.log
+      - name: Project hosts
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        shell: bash
+        run: |
           dotnet test --project tests/Codalus.Projects.Tests/Codalus.Projects.Tests.csproj -c Release --no-build \
             | tee artifacts/rpc-validation/project-tests.log
+      - name: Workbench peers and supervision
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        shell: bash
+        run: |
           dotnet test --project tests/Codalus.Workbench.Tests/Codalus.Workbench.Tests.csproj -c Release --no-build \
             --filter-class '*RemoteServerTests' --filter-class '*AcpAgentTests' \
             --filter-class '*MarkupHostTests' --filter-class '*SqlLanguageServerTests' \
-            --filter-class '*WinFormsDesignerServiceTests' \
+            --filter-class '*WinFormsDesignerServiceTests' --filter-class '*HostRuntimeSetupTests' \
             | tee artifacts/rpc-validation/workbench-tests.log
       - name: Native AOT shell and actual MessagePack round trips
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         shell: bash
         run: |
           rid="$(dotnet --info | awk '/RID:/ {print $2; exit}')"

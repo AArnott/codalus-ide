@@ -50,6 +50,18 @@ public sealed class HostRuntimeSetupTests : IDisposable
         ? new ProcessLaunchInfo("cmd.exe", ["/c", $"echo {why} 1>&2 & exit /b 3"])
         : new ProcessLaunchInfo("/bin/sh", ["-c", $"echo '{why}' >&2; exit 3"]);
 
+    private sealed class RuntimeCheckStandinLauncher : IProcessLauncher
+    {
+        public Task<IHostProcess> StartAsync(ProcessLaunchInfo launch, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (HostRuntimeCheck.Check(launch, s_cleanLauncher.Roots) is { IsSatisfied: false } missing)
+                throw new HostRuntimeMissingException(missing);
+
+            return s_cleanLauncher.StartAsync(ExitsAtStartup("The fixture host could not activate."), cancellationToken);
+        }
+    }
+
     /// <summary>
     /// A described machine for <see cref="EnvironmentCheck.ChooseDotnetRoot"/>: .NET roots (folders, with a <c>dotnet</c>
     /// when listed in <see cref="Dotnets"/>), their SDKs and runtimes, the environment and the registered location.
@@ -433,7 +445,7 @@ public sealed class HostRuntimeSetupTests : IDisposable
     [Fact]
     public async Task Plugin_hosts_whose_runtime_is_missing_are_reported_once_and_their_plugins_retried_after_the_install()
     {
-        // Two plugins in one host group; the host is a fake app host whose runtimeconfig asks for a .NET the fake root lacks.
+        // Two plugins in one host group; the host's runtimeconfig asks for a .NET the fake root lacks.
         var root = Path.Combine(_dir, "dotnet");
         Directory.CreateDirectory(Path.Combine(root, "shared", FrameworkReference.NetCoreApp, "10.0.9"));
         File.WriteAllText(Path.Combine(root, "shared", FrameworkReference.NetCoreApp, "10.0.9", FrameworkReference.NetCoreApp + ".deps.json"), "{}");
@@ -442,7 +454,7 @@ public sealed class HostRuntimeSetupTests : IDisposable
         var host = Path.Combine(hostFolder, OperatingSystem.IsWindows() ? "codalus-pluginhost.exe" : "codalus-pluginhost");
         File.WriteAllText(host, "not a program");
         var arch = RuntimeInformation.ProcessArchitecture.ToString().ToUpperInvariant();
-        var launch = new ProcessLaunchInfo(host, []) { Environment = new Dictionary<string, string> { ["DOTNET_ROOT"] = root, ["DOTNET_ROOT_" + arch] = root }, Launcher = s_cleanLauncher };
+        var launch = new ProcessLaunchInfo(host, []) { Environment = new Dictionary<string, string> { ["DOTNET_ROOT"] = root, ["DOTNET_ROOT_" + arch] = root }, Launcher = new RuntimeCheckStandinLauncher() };
         foreach (var id in new[] { "samples.one", "samples.two" })
         {
             var folder = Path.Combine(_dir, "plugins", id);
@@ -483,6 +495,7 @@ public sealed class HostRuntimeSetupTests : IDisposable
         // The runtime is installed: the plugins are activated again (their host now starts, and this fake one fails to run).
         Directory.CreateDirectory(Path.Combine(root, "shared", FrameworkReference.NetCoreApp, Rc2));
         File.WriteAllText(Path.Combine(root, "shared", FrameworkReference.NetCoreApp, Rc2, FrameworkReference.NetCoreApp + ".deps.json"), "{}");
+        Assert.True(HostRuntimeCheck.Check(launch, s_cleanLauncher.Roots)?.IsSatisfied == true);
         await manager.RetryFailedHostsAsync(TestContext.Current.CancellationToken);
         Assert.Single(reports);
         Assert.All(manager.Plugins, p => Assert.DoesNotContain("isn't installed", p.Error ?? string.Empty, StringComparison.Ordinal));

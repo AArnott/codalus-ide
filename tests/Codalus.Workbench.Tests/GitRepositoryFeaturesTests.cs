@@ -153,6 +153,10 @@ public sealed class GitRepositoryFeaturesTests : IAsyncLifetime
     {
         Assert.False((await _git.LfsStatusAsync(cancellationToken: Ct)).IsUsed);
 
+        // Commit the recorded pointer unchanged, even with a global LFS filter whose tool isn't installed (WSL RPC validation).
+        await Git(Repo, "config", "filter.lfs.process", string.Empty);
+        await Git(Repo, "config", "filter.lfs.clean", string.Empty);
+        await Git(Repo, "config", "filter.lfs.required", "false");
         await File.WriteAllTextAsync(Path.Combine(Repo, ".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n", Ct);
         Directory.CreateDirectory(Path.Combine(Repo, "assets"));
         var pointer = Path.Combine(Repo, "assets", "big.bin");

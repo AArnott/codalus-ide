@@ -149,6 +149,11 @@ internal static class NetFramework
     public static string ReferenceAssembliesFolder(string globalPackagesFolder, string moniker) =>
         Path.Combine(globalPackagesFolder, ReferenceAssembliesPackageOf(moniker).ToLowerInvariant(), ReferenceAssembliesVersion, "build");
 
+    /// <summary>Whether a restore made a previously unresolved framework available outside the project's assets file.</summary>
+    internal static bool ReferenceAssembliesBecameAvailable(bool resolved, string? globalPackagesFolder, string? moniker) =>
+        !resolved && globalPackagesFolder is not null && moniker is not null
+        && File.Exists(Path.Combine(ReferenceAssembliesFolder(globalPackagesFolder, moniker), ".NETFramework", VersionFolder(moniker), "mscorlib.dll"));
+
     // ------------------------------------------------------------------ packages.config
 
     /// <summary>A package of a <c>packages.config</c> file.</summary>

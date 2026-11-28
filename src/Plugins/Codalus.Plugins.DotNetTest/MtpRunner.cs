@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 using Codalus.Platform.Internal;
 using Codalus.Plugins.Proposed;
 using Codalus.Rpc;
@@ -19,8 +18,6 @@ internal sealed class MtpRunner(IDebug debug, Action<string> log)
 {
     private static readonly TimeSpan s_connectTimeout = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan s_killAfter = TimeSpan.FromSeconds(5);
-
-    internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
 
     public async Task<IReadOnlyList<RunnerTest>> DiscoverAsync(TestTarget target, RunOptions options, CancellationToken cancellationToken)
     {
@@ -120,13 +117,33 @@ internal sealed class MtpRunner(IDebug debug, Action<string> log)
 
     private static JsonElement Params(string runId, IEnumerable<JsonElement>? tests)
     {
-        var parameters = new Dictionary<string, object?> { ["runId"] = runId };
-        if (tests is not null)
+        return CreateObject(writer =>
         {
-            parameters["tests"] = tests.ToList();
+            writer.WriteString("runId", runId);
+            if (tests is not null)
+            {
+                writer.WriteStartArray("tests");
+                foreach (var test in tests)
+                {
+                    test.WriteTo(writer);
+                }
+
+                writer.WriteEndArray();
+            }
+        });
+    }
+
+    private static JsonElement CreateObject(Action<Utf8JsonWriter> write)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            write(writer);
+            writer.WriteEndObject();
         }
 
-        return JsonSerializer.SerializeToElement(parameters, JsonOptions);
+        return JsonElement.Parse(stream.GetBuffer().AsSpan(0, checked((int)stream.Length)));
     }
 
     private static TimeSpan? Duration(JsonElement node) =>
@@ -347,12 +364,20 @@ internal sealed class MtpRunner(IDebug debug, Action<string> log)
             connection.Start();
             _connection = connection;
 
-            var initialize = JsonSerializer.SerializeToElement(new Dictionary<string, object?>
+            var initialize = CreateObject(static writer =>
             {
-                ["processId"] = Environment.ProcessId,
-                ["clientInfo"] = new Dictionary<string, string> { ["name"] = "codalus", ["version"] = "1.0.0" },
-                ["capabilities"] = new Dictionary<string, object> { ["testing"] = new Dictionary<string, object> { ["debuggerProvider"] = false, ["isStateful"] = true } },
-            }, JsonOptions);
+                writer.WriteNumber("processId", Environment.ProcessId);
+                writer.WriteStartObject("clientInfo");
+                writer.WriteString("name", "codalus");
+                writer.WriteString("version", "1.0.0");
+                writer.WriteEndObject();
+                writer.WriteStartObject("capabilities");
+                writer.WriteStartObject("testing");
+                writer.WriteBoolean("debuggerProvider", false);
+                writer.WriteBoolean("isStateful", true);
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            });
             await connection.SendAsync(() => connection.Attach<IMtpServerRpc>().InitializeAsync(initialize, linked.Token), linked.Token).ConfigureAwait(false);
         }
 

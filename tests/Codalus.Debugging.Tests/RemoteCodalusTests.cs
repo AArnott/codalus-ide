@@ -181,6 +181,17 @@ public sealed class RemoteCodalusTests(DebuggeeFixture debuggee) : IClassFixture
     }
 
     [Fact]
+    public void The_remote_companion_uses_internal_framing_without_changing_the_DAP_adapter()
+    {
+        var target = new SshTarget("stand-in.invalid", "tester", 2222);
+        var debugger = new RemoteDebugger("/opt/codalus/codalus-debughost", IsCodalus: true);
+        var companion = Assert.IsType<Codalus.Rpc.ProcessLaunchInfo>(RemoteShell.Companion(target, debugger));
+        Assert.Equal(Codalus.Rpc.JsonRpcFraming.MessagePack, companion.RpcFraming);
+        Assert.DoesNotContain("--clr-dap", companion.Arguments[^1], StringComparison.Ordinal);
+        Assert.Contains("--clr-dap", RemoteShell.Adapter(target, debugger).Arguments![^1], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Display_attributes_are_read_on_the_target_by_the_bundles_companion()
     {
         // The modules are the target's, so the companion in the bundle there reads them: [DebuggerDisplay] and

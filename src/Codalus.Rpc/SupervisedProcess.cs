@@ -149,7 +149,7 @@ public sealed class SupervisedProcess : IAsyncDisposable
 
     public string Name { get; }
 
-    /// <summary>How the process delimits its messages: <c>Content-Length</c> headers (the default), or one per line (M48).</summary>
+    /// <summary>Wire encoding from the launch: length-prefixed MessagePack for owned hosts, or JSON framing for external peers.</summary>
     public JsonRpcFraming Framing { get; init; }
 
     /// <summary>Registers incoming handlers on every new connection, before it starts reading.</summary>

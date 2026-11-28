@@ -114,7 +114,7 @@ public sealed class HotReloadFixture : IAsyncLifetime
         var policy = new SupervisionPolicy { InitialBackoff = TimeSpan.FromMilliseconds(50) };
         Solutions = new SolutionService(() => Host("Codalus.Projects.Host", "codalus-buildhost.dll"), policy);
         var registry = new LanguageServiceRegistry();
-        registry.Register(new LanguageServiceDescriptor("csharp", "C#", [".cs", ".vb"], "C#", () => ProcessLaunchInfo.FromPath(Host("Codalus.LanguageServices.Host", "codalus-lshost.dll"))) { Languages = ["csharp", "vb"], MoreProjectLanguages = ["VB"] });
+        registry.Register(new LanguageServiceDescriptor("csharp", "C#", [".cs", ".vb"], "C#", () => ProcessLaunchInfo.Host(Host("Codalus.LanguageServices.Host", "codalus-lshost.dll"))) { Languages = ["csharp", "vb"], MoreProjectLanguages = ["VB"] });
         Languages = new LanguageService(registry, Solutions, policy);
         Solutions.Log += (_, line) => Record("[build] " + line);
         Languages.Log += (_, line) => Record("[lang] " + line);

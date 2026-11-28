@@ -297,6 +297,12 @@ internal sealed class ProjectEvaluator(ProjectCollection collection)
 
         // What a restore changes (the packages behind the hint paths, the reference assemblies) changes the design-time build.
         IEnumerable<string> restored = [.. hintPaths, .. packagesConfig is null ? [] : new[] { packagesConfig }];
+        if (restore.ReferenceAssemblies is { } framework && restore.GlobalPackagesFolder is { } globalPackages)
+        {
+            restored = [.. restored, Path.Combine(NetFramework.ReferenceAssembliesFolder(globalPackages, framework),
+                ".NETFramework", NetFramework.VersionFolder(framework), "mscorlib.dll")];
+        }
+
         return new EvaluatedProject(info, imports)
         {
             Fingerprint = fingerprint.Finish(imports, null, restored),

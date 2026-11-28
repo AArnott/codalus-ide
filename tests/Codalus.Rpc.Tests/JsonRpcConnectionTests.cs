@@ -80,6 +80,40 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         _b = new JsonRpcConnection(_aToB.Reader.AsStream(), _bToA.Writer.AsStream(), JsonRpcFraming.ContentLength);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_submission_after_the_peer_closes_waits_for_its_startup_failure(bool notification)
+    {
+        var explaining = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failure = new HostExitedException("The test host exited during startup.", 150, ["Startup failed."], true);
+        _a.ExplainLoss = async _ =>
+        {
+            explaining.TrySetResult();
+            await release.Task.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
+            return failure;
+        };
+        var requests = _a.Attach<IPingRpc>();
+        var notifications = _a.Attach<IPingNotifications>();
+        _a.Start();
+        await _bToA.Writer.CompleteAsync();
+        await explaining.Task.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
+        try
+        {
+            Task submission = notification
+                ? _a.SendAsync(() => notifications.Note(new Ping("late")), TestContext.Current.CancellationToken)
+                : _a.SendAsync(() => requests.InvokeAsync(new Ping("late"), TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+            Assert.False(submission.IsCompleted);
+            release.TrySetResult();
+            Assert.Same(failure, await Assert.ThrowsAsync<HostExitedException>(() => submission));
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
     [Fact]
     public async Task Requests_work_in_both_directions()
     {

@@ -274,9 +274,14 @@ public sealed partial class JsonRpcConnection : IAsyncDisposable
         }
         lock (_gate)
         {
-            if (_disposed || _rpc?.IsDisposed == true)
+            if (_disposed)
             {
                 fail(new JsonRpcConnectionLostException("The connection was lost.", _rpc?.TerminationException));
+                return;
+            }
+            if (_rpc?.IsDisposed == true)
+            {
+                _ = FailLostAsync(fail);
                 return;
             }
 
@@ -296,10 +301,13 @@ public sealed partial class JsonRpcConnection : IAsyncDisposable
             if (!_submissions.Writer.TryWrite(item))
             {
                 _pending.TryRemove(id, out _);
-                fail(new JsonRpcConnectionLostException("The connection was lost.", _rpc?.TerminationException));
+                _ = FailLostAsync(fail);
             }
         }
     }
+
+    private async Task FailLostAsync(Action<Exception> fail) =>
+        fail(await LostAsync(_rpc?.TerminationException).ConfigureAwait(false));
 
     private async Task RetireAsync(Submission item, Task completion)
     {

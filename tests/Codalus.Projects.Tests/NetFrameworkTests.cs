@@ -128,6 +128,18 @@ public sealed class NetFrameworkTests : IAsyncLifetime
             HasReference(arguments, file, folder),
             $"No {file}{(folder is null ? "" : $" from {folder}")} among the /reference: arguments:\n{string.Join("\n", arguments.Where(a => a.StartsWith("/reference:", StringComparison.OrdinalIgnoreCase) || a.StartsWith("/r:", StringComparison.OrdinalIgnoreCase)))}");
 
+    [Fact]
+    public void A_restored_framework_pack_invalidates_pre_restore_unresolved_references()
+    {
+        var packages = Path.Combine(_root, "global-packages");
+        Assert.False(NetFramework.ReferenceAssembliesBecameAvailable(false, packages, "net48"));
+        var framework = Path.Combine(NetFramework.ReferenceAssembliesFolder(packages, "net48"), ".NETFramework", "v4.8");
+        Directory.CreateDirectory(framework);
+        File.WriteAllText(Path.Combine(framework, "mscorlib.dll"), "reference pack marker");
+        Assert.True(NetFramework.ReferenceAssembliesBecameAvailable(false, packages, "net48"));
+        Assert.False(NetFramework.ReferenceAssembliesBecameAvailable(true, packages, "net48"));
+    }
+
     private string DesignTimeState() =>
         $"design-time builds: {string.Join("; ", _solutions.CompilerInputs.Select(i => $"{Path.GetFileName(i.Key)} {i.Value.State} {i.Value.TargetFramework} {i.Value.Error}"))}";
 
@@ -467,7 +479,10 @@ public sealed class NetFrameworkTests : IAsyncLifetime
         Assert.Equal(["net48"], web.TargetFrameworks);
         Assert.Contains("WebApplications/Microsoft.WebApplication.targets", web.CannotBuildReason, StringComparison.Ordinal);
         Assert.Contains("Codalus IDE builds with the .NET SDK's MSBuild", web.CannotBuildReason, StringComparison.Ordinal);
-        await WaitUntilAsync(() => _solutions.CompilerInputs.ContainsKey(Project("LegacyWebApp")), DesignTimeState);
+        await WaitUntilAsync(
+            () => _solutions.CompilerInputs.TryGetValue(Project("LegacyWebApp"), out var compilerInputs)
+                  && HasReference(compilerInputs.Arguments, "System.Web.dll"),
+            () => DesignTimeState() + Environment.NewLine + RestoreState(Project("LegacyWebApp")));
         Assert.True(_solutions.CompilerInputs[Project("LegacyWebApp")].State == CompilerInputStates.Ok, DesignTimeState());
         AssertReference(_solutions.CompilerInputs[Project("LegacyWebApp")].Arguments, "System.Web.dll");
 
