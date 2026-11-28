@@ -32,7 +32,7 @@ public sealed class SymbolBrowserNode : ObservableObject
     /// <summary>The project file the node is browsed in.</summary>
     public string Project { get; }
 
-    /// <summary>The <c>codalus/browse</c> id; null for a project's node and placeholders.</summary>
+    /// <summary>The <c>browse</c> id; null for a project's node and placeholders.</summary>
     public string? Id { get; }
 
     public string Name { get; }
@@ -92,7 +92,7 @@ public sealed class SymbolBrowserNode : ObservableObject
 
 /// <summary>
 /// Class View (a tool window: every C# and VB project's namespaces, types and members) and the Object Browser (a
-/// document: the assemblies a project compiles against, its own first), both through <c>codalus/browse</c> (deferred
+/// document: the assemblies a project compiles against, its own first), both through <c>browse</c> (deferred
 /// from M12a). A search box lists matching types and members; the selected item's declaration and summary show below;
 /// Enter or a double-click goes to its declaration (in source, or a read-only metadata document).
 /// </summary>

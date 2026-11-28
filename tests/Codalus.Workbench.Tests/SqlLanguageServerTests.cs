@@ -18,7 +18,7 @@ public sealed class SqlLanguageServerTestsAlone;
 
 /// <summary>
 /// The SQL language server (M27b, ADR 0038): <c>codalus-datahost --lsp</c> through the workbench's LSP bridge, with a
-/// schema sent as <c>codalus/sql/context</c>; and the plan parsers and batch splitting of the data host.
+/// schema sent as <c>sqlContext</c>; and the plan parsers and batch splitting of the data host.
 /// </summary>
 [Collection(nameof(SqlLanguageServerTests))]
 public sealed class SqlLanguageServerTests : IAsyncLifetime

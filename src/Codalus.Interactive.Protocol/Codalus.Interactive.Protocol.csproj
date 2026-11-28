@@ -10,5 +10,7 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Nerdbank.JsonRpc" />
+    <PackageReference Include="Nerdbank.Json" />
+    <PackageReference Include="Nerdbank.MessagePack" />
   </ItemGroup>
 </Project>

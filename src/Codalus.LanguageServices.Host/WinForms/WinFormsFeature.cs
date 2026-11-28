@@ -11,9 +11,9 @@ using SyntaxKind = Microsoft.CodeAnalysis.CSharp.SyntaxKind;
 namespace Codalus.LanguageServices.Host.WinForms;
 
 /// <summary>
-/// The C# host's side of the Windows Forms designer (M41a, ADR 0073): <c>codalus/winforms/read</c> reads a form's
-/// InitializeComponent through the project's compilation, <c>codalus/winforms/edit</c> writes the designer's changes as
-/// minimal edits (and event handlers in the code file), and <c>codalus/winforms/toolbox</c> lists the components the
+/// The C# host's side of the Windows Forms designer (M41a, ADR 0073): <c>winFormsRead</c> reads a form's
+/// InitializeComponent through the project's compilation, <c>winFormsEdit</c> writes the designer's changes as
+/// minimal edits (and event handlers in the code file), and <c>winFormsToolbox</c> lists the components the
 /// project, the projects it references and (#454) its referenced packages declare. Reading and writing both happen here, on the same syntax, so the
 /// code and the designer's model can't drift apart. A Visual Basic form (<c>Form1.vb</c>, <c>Form1.Designer.vb</c>) is read
 /// and written the same way in its own syntax, its events hooked by <c>Handles</c> clauses (<see cref="VisualBasicHandles"/>).

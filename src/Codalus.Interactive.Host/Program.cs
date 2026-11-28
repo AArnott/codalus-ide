@@ -11,7 +11,7 @@ var stdout = OperatingSystem.IsWindows() ? Console.OpenStandardOutput() : new Fi
 await using var connection = new JsonRpcConnection(stdin, stdout);
 await using var server = new ReplServer(connection);
 
-// stdout carries the protocol: what scripts write to Console goes to the shell as repl/output, and they read no input.
+// stdout carries the protocol: what scripts write to Console goes to the shell as output, and they read no input.
 Console.SetOut(server.Out);
 Console.SetError(server.Error);
 Console.SetIn(TextReader.Null);

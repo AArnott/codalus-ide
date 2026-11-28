@@ -17,7 +17,7 @@ public static class CompileOrder
     }
 
     /// <summary>
-    /// The <c>items/move</c> edits (each a file and the file it goes before) that take <paramref name="file"/>, with its
+    /// The <c>itemMove</c> edits (each a file and the file it goes before) that take <paramref name="file"/>, with its
     /// signature file, one place up or down among the compiled files of its folder; empty when it can't move.
     /// </summary>
     public static IReadOnlyList<(string Path, string Before)> Step(IReadOnlyList<string> order, string file, bool down)

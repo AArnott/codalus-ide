@@ -7,7 +7,7 @@ using Location = Codalus.LanguageServices.Protocol.Location;
 namespace Codalus.LanguageServices.Host.Features;
 
 /// <summary>
-/// <c>codalus/aspnet/endpoints</c> (M15a): the ASP.NET Core endpoints a project declares, found with the semantic
+/// <c>aspNetEndpoints</c> (M15a): the ASP.NET Core endpoints a project declares, found with the semantic
 /// model. Minimal APIs are <c>Map*</c> calls of the ASP.NET Core extension methods, with the prefixes of the
 /// <c>MapGroup</c> calls they are made on (through locals and chained calls). Controller actions come from attribute
 /// routes (<c>[Route]</c>, <c>[HttpGet]</c>…, with <c>[controller]</c> and <c>[action]</c> replaced); actions

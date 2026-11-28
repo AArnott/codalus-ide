@@ -89,10 +89,8 @@ internal sealed record EchoPayload(string Text);
 [GenerateShape(IncludeMethods = MethodShapeFlags.PublicInstance)]
 internal partial interface IEcho
 {
-    [MethodShape(Name = "echo")]
     Task<EchoPayload> EchoAsync(EchoPayload parameters, CancellationToken cancellationToken);
 
-    [MethodShape(Name = "echoJson")]
     Task<JsonElement> EchoJsonAsync(JsonElement parameters, CancellationToken cancellationToken);
 }
 

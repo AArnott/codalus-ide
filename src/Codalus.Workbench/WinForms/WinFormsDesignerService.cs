@@ -432,16 +432,16 @@ public sealed record WinFormsDesignerTimeouts
 {
     public static WinFormsDesignerTimeouts Default { get; } = new();
 
-    /// <summary>From the process's start to <c>designer/ready</c>: a cold start loads the runtime, Windows Forms and the app's assemblies for the first time.</summary>
+    /// <summary>From the process's start to <c>ready</c>: a cold start loads the runtime, Windows Forms and the app's assemblies for the first time.</summary>
     public TimeSpan Start { get; init; } = TimeSpan.FromSeconds(120);
 
-    /// <summary><c>designer/load</c>: the first one loads the designers' assemblies and the user's code, and draws with fonts and GDI+ not yet warm.</summary>
+    /// <summary><c>load</c>: the first one loads the designers' assemblies and the user's code, and draws with fonts and GDI+ not yet warm.</summary>
     public TimeSpan Load { get; init; } = TimeSpan.FromSeconds(120);
 
     /// <summary>Every other request.</summary>
     public TimeSpan Request { get; init; } = TimeSpan.FromSeconds(60);
 
-    /// <summary>The <c>designer/status</c> asked when a request runs out of time.</summary>
+    /// <summary>The <c>status</c> asked when a request runs out of time.</summary>
     public TimeSpan Status { get; init; } = TimeSpan.FromSeconds(5);
 }
 
@@ -450,10 +450,10 @@ public sealed record WinFormsDesignerTimeouts
 /// codalus-winformsdesigner.dll</c>; a library on its own runs on the host's own runtimeconfig), supervised (a crash
 /// restarts it and the document loads the form again), speaking JSON-RPC on stdio. It runs on a copy of the build
 /// output (#66, <see cref="BuildOutputShadowCopy"/>), so a build can replace the original while a form is open: the
-/// launch names the copy's runtimeconfig, deps file and folder, <c>designer/load</c> the copy's assemblies, and the copy
-/// goes when the host ends. A start waits until the host's window pumps messages (<c>designer/ready</c>), so a
+/// launch names the copy's runtimeconfig, deps file and folder, <c>load</c> the copy's assemblies, and the copy
+/// goes when the host ends. A start waits until the host's window pumps messages (<c>ready</c>), so a
 /// request's limit counts only its own work; a request that runs out of time fails with what the host says it's doing
-/// (<c>designer/status</c>), whether it's still running, and its last lines of standard error.
+/// (<c>status</c>), whether it's still running, and its last lines of standard error.
 /// </summary>
 public sealed class WinFormsDesignerProcess : IWinFormsDesignerHost
 {
@@ -590,7 +590,7 @@ public sealed class WinFormsDesignerProcess : IWinFormsDesignerHost
 
     /// <summary>
     /// Starts the host for a target on a copy of its build output (#66) and waits until it's ready
-    /// (<c>designer/ready</c>).
+    /// (<c>ready</c>).
     /// </summary>
     public static Task<IWinFormsDesignerHost> StartAsync(WinFormsDesignerTarget target, CancellationToken cancellationToken) =>
         StartAsync(target, WinFormsDesignerTimeouts.Default, cancellationToken);
@@ -657,7 +657,7 @@ public sealed class WinFormsDesignerProcess : IWinFormsDesignerHost
         return host;
     }
 
-    /// <summary>Waits for <c>designer/ready</c>: the host's UI thread runs its window's message loop.</summary>
+    /// <summary>Waits for <c>ready</c>: the host's UI thread runs its window's message loop.</summary>
     private async Task WaitReadyAsync(JsonRpcConnection connection, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -789,7 +789,7 @@ public sealed class WinFormsDesignerProcess : IWinFormsDesignerHost
     }
 
     /// <summary>
-    /// Why the host doesn't answer, in words: whether it's running, what it says it's doing (<c>designer/status</c>,
+    /// Why the host doesn't answer, in words: whether it's running, what it says it's doing (<c>status</c>,
     /// answered off its UI thread: the work there, its phase, what waits for it), this side's state
     /// (<paramref name="here"/>), and the host's last lines of standard error.
     /// </summary>

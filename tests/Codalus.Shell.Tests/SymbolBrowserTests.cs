@@ -5,7 +5,7 @@ using Codalus.Shell.Views;
 
 namespace Codalus.Shell.Tests;
 
-/// <summary>Class View and the Object Browser (deferred from M12a), through the C# host's <c>codalus/browse</c>.</summary>
+/// <summary>Class View and the Object Browser (deferred from M12a), through the C# host's <c>browse</c>.</summary>
 public sealed class SymbolBrowserTests
 {
     [AvaloniaFact]

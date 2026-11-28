@@ -8,11 +8,11 @@ namespace Codalus.Plugins.Protocol;
 public static class AiToolMethods
 {
     // host → shell (notifications)
-    public const string RegisterTool = "aiTools/registerTool";
-    public const string UnregisterTool = "aiTools/unregisterTool";
+    public const string RegisterTool = "aiToolRegisterTool";
+    public const string UnregisterTool = "aiToolUnregisterTool";
 
     // shell → host (requests)
-    public const string Invoke = "aiTools/invoke";
+    public const string Invoke = "aiToolInvoke";
 }
 
 /// <summary>JSON-RPC error codes of the AI tool requests.</summary>
@@ -25,10 +25,10 @@ public static class AiToolErrorCodes
     public const int Failed = -33031;
 }
 
-/// <summary><c>aiTools/registerTool</c> and <c>unregisterTool</c>.</summary>
+/// <summary><c>aiToolRegisterTool</c> and <c>unregisterTool</c>.</summary>
 public sealed record AiToolParams(string PluginId, string Name);
 
-/// <summary><c>aiTools/invoke</c>: the tool and its arguments (an object).</summary>
+/// <summary><c>aiToolInvoke</c>: the tool and its arguments (an object).</summary>
 public sealed record AiToolInvokeParams(string Name, JsonElement Arguments);
 
 /// <summary>What a tool answers: text for the model, and whether it failed.</summary>

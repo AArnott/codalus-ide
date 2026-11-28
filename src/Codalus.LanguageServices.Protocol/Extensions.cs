@@ -41,11 +41,11 @@ public sealed record SourceGeneratedTextParams(TextDocumentIdentifier TextDocume
 
 public sealed record SourceGeneratedText(string Text, string HintName, string GeneratorName);
 
-/// <summary><c>codalus/generatedDocuments</c>: the source-generated files of a project (by its project file).</summary>
+/// <summary><c>generatedDocuments</c>: the source-generated files of a project (by its project file).</summary>
 public sealed record GeneratedDocumentsParams(string Project);
 
 /// <summary>
-/// One generated file: its <c>codalus-generated</c> URI (its text through <c>codalus/sourceGeneratedText</c>), hint
+/// One generated file: its <c>codalus-generated</c> URI (its text through <c>sourceGeneratedText</c>), hint
 /// name, and the generator's assembly (its file name without the extension, as the Solution Explorer lists analyzers)
 /// and type.
 /// </summary>
@@ -54,7 +54,7 @@ public sealed record GeneratedDocumentInfo(string Uri, string HintName, string A
 public sealed record GeneratedDocumentsResult(GeneratedDocumentInfo[] Documents);
 
 /// <summary>
-/// <c>codalus/browse</c> (Class View and the Object Browser): the children of <see cref="Parent"/> in a project (its
+/// <c>browse</c> (Class View and the Object Browser): the children of <see cref="Parent"/> in a project (its
 /// project file), or the roots: the namespaces of its source, or with <see cref="References"/> the assemblies it compiles
 /// against. With <see cref="Query"/>, the types and members whose names contain it instead, as a flat list.
 /// </summary>
@@ -159,7 +159,7 @@ public sealed record DocumentTestCandidates(string Uri, TestCandidate[] Candidat
 
 public sealed record TestCandidatesResult(DocumentTestCandidates[] Documents);
 
-/// <summary>The type around a position (<c>codalus/typeOutline</c>), for Create Unit Tests.</summary>
+/// <summary>The type around a position (<c>typeOutline</c>), for Create Unit Tests.</summary>
 public sealed record TypeOutlineParams(TextDocumentIdentifier TextDocument, Position Position);
 
 public sealed record ParameterOutline(string Name, string Type);
@@ -183,7 +183,7 @@ public sealed record TypeOutline(
 // ------------------------------------------------------------------ M47 Code Search
 
 /// <summary>
-/// Code Search's index (<c>codalus/symbolIndex</c>, ADR 0078): the declarations of the documents in <see cref="Uris"/>,
+/// Code Search's index (<c>symbolIndex</c>, ADR 0078): the declarations of the documents in <see cref="Uris"/>,
 /// or of every document of the solution when it is null.
 /// </summary>
 public sealed record SymbolIndexParams(string[]? Uris = null);
@@ -203,7 +203,7 @@ public sealed record IndexedDocument(string Uri, string Project, IndexedSymbol[]
 public sealed record SymbolIndexResult(IndexedDocument[] Documents);
 
 /// <summary>
-/// Types of the assemblies the solution references that match <see cref="Query"/> (<c>codalus/externalSymbols</c>,
+/// Types of the assemblies the solution references that match <see cref="Query"/> (<c>externalSymbols</c>,
 /// Code Search's "include external items"), at most <see cref="Limit"/>.
 /// </summary>
 public sealed record ExternalSymbolsParams(string Query, int Limit = 50);
@@ -221,7 +221,7 @@ public static class ReferenceItemKinds
 }
 
 /// <summary>
-/// A reference with what Find All References shows besides its location (<c>codalus/references</c>): how the symbol is
+/// A reference with what Find All References shows besides its location (<c>referenceItems</c>): how the symbol is
 /// used (<see cref="ReferenceItemKinds"/>), the member and project containing it, and its line's text.
 /// </summary>
 public sealed record ReferenceItem(Location Location, string Kind, string? ContainingMember, string? Project, string LineText)
@@ -267,24 +267,24 @@ public sealed record InheritanceTarget(string Relation, string DisplayName, Loca
 public sealed record InheritanceMarginItem(int Line, string DisplayName, string[] Relations, InheritanceTarget[] Targets);
 
 /// <summary>
-/// About the symbol at a position (<c>codalus/symbolInfo</c>): F1 help and the Code Definition window's title.
+/// About the symbol at a position (<c>symbolInfo</c>): F1 help and the Code Definition window's title.
 /// <see cref="HelpUrl"/> is the API reference page for framework symbols, or the package's project URL.
 /// </summary>
 public sealed record SymbolDetails(string DisplayName, string Kind, string? DocumentationId, string? AssemblyName, bool InSource, string? HelpUrl);
 
 // ------------------------------------------------------------------ M12b editing extensions
 
-/// <summary><c>codalus/docCommentTemplate</c>: typing <c>///</c> above a member; the edit completes the comment.</summary>
+/// <summary><c>docCommentTemplate</c>: typing <c>///</c> above a member; the edit completes the comment.</summary>
 public sealed record DocCommentTemplate(TextEdit Edit, Position Caret);
 
 /// <summary>
-/// <c>codalus/codeCleanup</c> (M12b): the fixes to apply to the whole document (diagnostic ids; null: the default
+/// <c>codeCleanup</c> (M12b): the fixes to apply to the whole document (diagnostic ids; null: the default
 /// profile), then sorting usings and formatting (both on unless false). The result is a <see cref="WorkspaceEdit"/>.
 /// </summary>
 public sealed record CodeCleanupParams(TextDocumentIdentifier TextDocument, string[]? Fixes, bool? SortUsings, bool? Format);
 
 /// <summary>
-/// <c>codalus/pasteImports</c>: the usings (VB: Imports) that the code just pasted at <see cref="Range"/> needs, as a
+/// <c>pasteImports</c>: the usings (VB: Imports) that the code just pasted at <see cref="Range"/> needs, as a
 /// workspace edit, or null. <see cref="Namespaces"/> are the ones the code was copied under, preferred when a name has
 /// several candidates.
 /// </summary>
@@ -297,7 +297,7 @@ public sealed record OptionItem(string Id, string Label, bool Checked)
 }
 
 /// <summary>
-/// <c>codalus/codeActionOptions</c> (M12b, ADR 0018): what a refactoring needs to ask before it runs (Generate
+/// <c>codeActionOptions</c> (M12b, ADR 0018): what a refactoring needs to ask before it runs (Generate
 /// Constructor's members, Extract Interface's name and members, Change Signature's parameters). The client shows a
 /// dialog and resolves the action with the answers in its data (<see cref="CodeActionChoices"/>).
 /// </summary>
@@ -336,7 +336,7 @@ public sealed record CodeActionChoices(string? Name, string[] Selected)
 // ------------------------------------------------------------------ M12b analysis extensions
 
 /// <summary>
-/// <c>codalus/syntaxTree</c> (M12b, the Syntax Visualizer): the document's syntax tree around a position, and what the
+/// <c>syntaxTree</c> (M12b, the Syntax Visualizer): the document's syntax tree around a position, and what the
 /// compiler knows about the node there.
 /// </summary>
 public sealed record SyntaxTreeParams(TextDocumentIdentifier TextDocument, Position Position);
@@ -380,7 +380,7 @@ public sealed record SyntaxSemantics(string NodeKind)
 public sealed record SyntaxTreeResult(SyntaxNodeItem Root, SyntaxSemantics? Semantics);
 
 /// <summary>
-/// <c>codalus/codeMetrics</c> (M12b): metrics for the project of a document, or for every project when it is null.
+/// <c>codeMetrics</c> (M12b): metrics for the project of a document, or for every project when it is null.
 /// </summary>
 public sealed record CodeMetricsParams(TextDocumentIdentifier? TextDocument);
 
@@ -396,7 +396,7 @@ public sealed record CodeMetricsItem(string Name, string Kind, int Maintainabili
 
 public sealed record CodeMetricsResult(CodeMetricsItem[] Projects);
 
-/// <summary><c>codalus/aspnet/endpoints</c>: every project's endpoints, or one project's (by the path of its project file).</summary>
+/// <summary><c>aspNetEndpoints</c>: every project's endpoints, or one project's (by the path of its project file).</summary>
 public sealed record AspNetEndpointsParams(string? Project = null);
 
 /// <summary>
@@ -408,7 +408,7 @@ public sealed record AspNetEndpoint(string HttpMethod, string Route, string Hand
 
 public sealed record AspNetEndpointsResult(AspNetEndpoint[] Endpoints);
 
-/// <summary><c>codalus/ef/contexts</c> (M27a, ADR 0036): the DbContext types of every project, or of one.</summary>
+/// <summary><c>efContexts</c> (M27a, ADR 0036): the DbContext types of every project, or of one.</summary>
 public sealed record EfContextsParams(string? Project = null);
 
 /// <summary>
@@ -431,7 +431,7 @@ public sealed record EfDiscoveredContext(
 public sealed record EfDiscoveredContextsResult(EfDiscoveredContext[] Contexts);
 
 /// <summary>
-/// <c>codalus/sql/context</c> (M27b, ADR 0038), client → SQL server notification: a SQL document's dialect
+/// <c>sqlContext</c> (M27b, ADR 0038), client → SQL server notification: a SQL document's dialect
 /// (<c>sqlserver</c>, <c>postgresql</c>, <c>mysql</c>, <c>sqlite</c> or <c>sql</c> when it has no connection) and the
 /// connection's schema, for completion and hover. Sent when the editor's connection or its schema changes.
 /// </summary>
@@ -442,7 +442,7 @@ public sealed record SqlSchemaObject(string? Schema, string Name, string Kind, S
 
 public sealed record SqlSchemaColumn(string Name, string Type, bool IsKey, bool Nullable);
 
-/// <summary><c>codalus/xaml/logicalTree</c> (M19a, ADR 0047): an <c>.axaml</c> file's controls as the previewer's logical tree.</summary>
+/// <summary><c>xamlLogicalTree</c> (M19a, ADR 0047): an <c>.axaml</c> file's controls as the previewer's logical tree.</summary>
 public sealed record XamlLogicalTreeParams(TextDocumentIdentifier TextDocument);
 
 /// <summary>
@@ -455,7 +455,7 @@ public sealed record XamlLogicalNode(string Type, string? Name, Range Range, Ran
 public sealed record XamlLogicalTreeResult(XamlLogicalNode[] Nodes);
 
 /// <summary>
-/// <c>codalus/winforms/read</c> (M41a, ADR 0073): a form's or user control's designer model, from its code file
+/// <c>winFormsRead</c> (M41a, ADR 0073): a form's or user control's designer model, from its code file
 /// (<c>MainForm.cs</c>) or its designer file (<c>MainForm.Designer.cs</c>).
 /// </summary>
 public sealed record WinFormsReadParams(TextDocumentIdentifier TextDocument)
@@ -642,7 +642,7 @@ public sealed record DesignerEdit
     public bool? Localized { get; init; }
 }
 
-/// <summary><c>codalus/winforms/edit</c>: <see cref="Edits"/> applied in order to the designer file at <see cref="Version"/>.</summary>
+/// <summary><c>winFormsEdit</c>: <see cref="Edits"/> applied in order to the designer file at <see cref="Version"/>.</summary>
 public sealed record WinFormsEditParams(TextDocumentIdentifier TextDocument, DesignerEdit[] Edits)
 {
     public int? Version { get; init; }
@@ -662,7 +662,7 @@ public sealed record WinFormsEditResult(WorkspaceEdit Edit, DesignerModel? Model
 }
 
 /// <summary>
-/// <c>codalus/winforms/toolbox</c>: the components a project and the projects it references declare, and (#454) those
+/// <c>winFormsToolbox</c>: the components a project and the projects it references declare, and (#454) those
 /// of the assemblies it references (its packages'), for the Toolbox; then (#460) those of <see cref="Assemblies"/>, the
 /// assemblies the user chose in Choose Toolbox Items that the project doesn't reference (paths).
 /// </summary>
@@ -704,7 +704,7 @@ public sealed record WinFormsToolboxResult(WinFormsToolboxItem[] Items);
 public sealed record HotReloadStartParams(string Session, string[] Projects, string[] Capabilities);
 
 /// <summary>
-/// <c>codalus/debug/compileExpression</c> (M58): <see cref="Expression"/> as the user wrote it, to compile where a
+/// <c>compileExpression</c> (M58): <see cref="Expression"/> as the user wrote it, to compile where a
 /// frame is stopped: <see cref="Line"/> and <see cref="Column"/> (1-based; column 0: the line's start) of
 /// <see cref="SourcePath"/>, in the project that built <see cref="ModulePath"/>.
 /// </summary>

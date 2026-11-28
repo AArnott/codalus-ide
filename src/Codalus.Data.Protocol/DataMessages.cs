@@ -15,18 +15,18 @@ public static class DataMethods
     public const string Shutdown = "shutdown";
     public const string Exit = "exit";
 
-    public const string Connect = "data/connect";
-    public const string Disconnect = "data/disconnect";
-    public const string Test = "data/test";
-    public const string Databases = "data/databases";
-    public const string Schema = "data/schema";
-    public const string Read = "data/read";
-    public const string Count = "data/count";
-    public const string Commit = "data/commit";
-    public const string Execute = "data/execute";
-    public const string CloseSession = "data/closeSession";
-    public const string Export = "data/export";
-    public const string Import = "data/import";
+    public const string Connect = "connect";
+    public const string Disconnect = "disconnect";
+    public const string Test = "test";
+    public const string Databases = "databases";
+    public const string Schema = "schema";
+    public const string Read = "read";
+    public const string Count = "count";
+    public const string Commit = "commit";
+    public const string Execute = "execute";
+    public const string CloseSession = "closeSession";
+    public const string Export = "export";
+    public const string Import = "import";
 }
 
 /// <summary>The engines (D15).</summary>
@@ -151,7 +151,7 @@ public sealed record CommitResult(int Affected);
 
 /// <summary>
 /// Runs a batch (SQL Server: separated by <c>GO</c> lines). <see cref="Session"/> keeps a connection for a query editor
-/// (temporary tables and <c>SET</c> options last between runs), until <c>data/closeSession</c>.
+/// (temporary tables and <c>SET</c> options last between runs), until <c>closeSession</c>.
 /// </summary>
 public sealed record ExecuteParams(string Id, string Text, string? Database = null, string? Session = null, string Plan = PlanKinds.None, int MaxRows = 10_000);
 

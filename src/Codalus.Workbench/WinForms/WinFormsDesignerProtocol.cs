@@ -12,65 +12,65 @@ public static class WinFormsDesignerMethods
     public const string ProtocolVersion = "1";
 
     /// <summary>Creates the form from a model on a fresh design surface: <see cref="DesignerLoadParams"/> → <see cref="DesignerRenderResult"/>.</summary>
-    public const string Load = "designer/load";
+    public const string Load = "load";
 
     /// <summary>Draws the surface again: → <see cref="DesignerRenderResult"/>.</summary>
-    public const string Render = "designer/render";
+    public const string Render = "render";
 
     /// <summary>Creates a component from the Toolbox: <see cref="DesignerCreateParams"/> → <see cref="DesignerChangeResult"/>.</summary>
-    public const string Create = "designer/create";
+    public const string Create = "create";
 
     /// <summary>Sets properties (a move, a resize, the Properties window): <see cref="DesignerSetPropertiesParams"/> → <see cref="DesignerChangeResult"/>.</summary>
-    public const string SetProperties = "designer/setProperties";
+    public const string SetProperties = "setProperties";
 
     /// <summary>Moves a control into another container: <see cref="DesignerSetParentParams"/> → <see cref="DesignerChangeResult"/>.</summary>
-    public const string SetParent = "designer/setParent";
+    public const string SetParent = "setParent";
 
     /// <summary>Removes components (and the controls they contain): <see cref="DesignerComponentsParams"/> → <see cref="DesignerChangeResult"/>.</summary>
-    public const string Delete = "designer/delete";
+    public const string Delete = "delete";
 
     /// <summary>The selected components' properties, merged: <see cref="DesignerComponentsParams"/> → <see cref="DesignerPropertiesResult"/>.</summary>
-    public const string Properties = "designer/properties";
+    public const string Properties = "properties";
 
     /// <summary>A component's events: <see cref="DesignerComponentsParams"/> → <see cref="DesignerEventsResult"/>.</summary>
-    public const string Events = "designer/events";
+    public const string Events = "events";
 
     /// <summary>The IDE's selection, for designers that follow it (a tab page shows when selected): <see cref="DesignerComponentsParams"/>.</summary>
-    public const string Select = "designer/select";
+    public const string Select = "select";
 
     /// <summary>Moves a control in its parent's z-order (M41b): <see cref="DesignerChildIndexParams"/> → <see cref="DesignerChangeResult"/>.</summary>
-    public const string SetChildIndex = "designer/setChildIndex";
+    public const string SetChildIndex = "setChildIndex";
 
     /// <summary>A collection's items (M41b): <see cref="DesignerCollectionParams"/> → <see cref="DesignerCollectionResult"/>.</summary>
-    public const string Collection = "designer/collection";
+    public const string Collection = "collection";
 
     /// <summary>Replaces a collection's items (M41b; the collection editors, a menu's Type Here): <see cref="DesignerSetCollectionParams"/> → <see cref="DesignerChangeResult"/>.</summary>
-    public const string SetCollection = "designer/setCollection";
+    public const string SetCollection = "setCollection";
 
     /// <summary>A component's designer actions, its smart tag (M41b): <see cref="DesignerComponentsParams"/> → <see cref="DesignerActionsResult"/>.</summary>
-    public const string Actions = "designer/actions";
+    public const string Actions = "actions";
 
     /// <summary>Runs a designer action or sets an action's property (M41b): <see cref="DesignerInvokeActionParams"/> → <see cref="DesignerChangeResult"/>.</summary>
-    public const string InvokeAction = "designer/invokeAction";
+    public const string InvokeAction = "invokeAction";
 
     /// <summary>
     /// A click on a control whose designer takes it (#461: <see cref="DesignerComponentView.TakesClicks"/>, a control
     /// library's design-time buttons): <see cref="DesignerClickParams"/> → <see cref="DesignerChangeResult"/>.
     /// </summary>
-    public const string Click = "designer/click";
+    public const string Click = "click";
 
     /// <summary>
     /// Answered from the host's UI thread once its window's message loop runs: → <see cref="DesignerStatus"/>. The shell's
     /// start waits for it, so a cold start (the runtime, Windows Forms and the app's assemblies loaded for the first time
     /// on a busy machine) has its own limit and a request's limit counts only the request's work.
     /// </summary>
-    public const string Ready = "designer/ready";
+    public const string Ready = "ready";
 
     /// <summary>
     /// What the host is doing, answered off its UI thread: → <see cref="DesignerStatus"/>. The shell asks when a request
     /// runs out of time, so the failure says whether the request reached the UI thread and where the work is.
     /// </summary>
-    public const string Status = "designer/status";
+    public const string Status = "status";
 }
 
 /// <summary>The host's state in words (<see cref="WinFormsDesignerMethods.Ready"/>, <see cref="WinFormsDesignerMethods.Status"/>): its uptime, its window's message loop, the UI thread's work and what waits for it.</summary>
@@ -201,7 +201,7 @@ public sealed record DesignerComponentView(string Name, string Type, string? Par
 
     /// <summary>
     /// Its designer takes some clicks itself (#461: a control library's designer overrides <c>GetHitTest</c>, as
-    /// DevExpress's grid does for its design-time buttons): the surface sends a click on it with <c>designer/click</c>.
+    /// DevExpress's grid does for its design-time buttons): the surface sends a click on it with <c>click</c>.
     /// </summary>
     public bool TakesClicks { get; init; }
 }
@@ -319,7 +319,7 @@ public sealed record DesignerChangeResult(DesignerPropertyChange[] Changes, Desi
     /// <summary>Components that start or stop getting their properties from the resources.</summary>
     public DesignerLocalized[] Localized { get; init; } = [];
 
-    /// <summary><c>designer/click</c> (#461): a control's designer took the click; false when none did, and nothing ran.</summary>
+    /// <summary><c>click</c> (#461): a control's designer took the click; false when none did, and nothing ran.</summary>
     public bool Handled { get; init; }
 }
 

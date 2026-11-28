@@ -4,25 +4,25 @@ namespace Codalus.Projects.Protocol;
 /// <summary>Project properties, references and solution management on the build host connection (ADR 0013).</summary>
 public static class ProjectManagementMethods
 {
-    public const string GetProperties = "projectProperties/get";
-    public const string SetProperty = "projectProperties/set";
+    public const string GetProperties = "projectManagementGetProperties";
+    public const string SetProperty = "projectManagementSetProperty";
 
-    public const string AddReference = "references/add";
-    public const string RemoveReference = "references/remove";
+    public const string AddReference = "projectManagementAddReference";
+    public const string RemoveReference = "projectManagementRemoveReference";
 
-    public const string Configurations = "solution/configurations";
-    public const string SetProjectConfiguration = "solution/setProjectConfiguration";
-    public const string AddConfiguration = "solution/addConfiguration";
-    public const string RemoveConfiguration = "solution/removeConfiguration";
-    public const string Dependencies = "solution/dependencies";
-    public const string SetDependencies = "solution/setDependencies";
+    public const string Configurations = "projectManagementConfigurations";
+    public const string SetProjectConfiguration = "projectManagementSetProjectConfiguration";
+    public const string AddConfiguration = "projectManagementAddConfiguration";
+    public const string RemoveConfiguration = "projectManagementRemoveConfiguration";
+    public const string Dependencies = "projectManagementDependencies";
+    public const string SetDependencies = "projectManagementSetDependencies";
 
-    public const string Unload = "project/unload";
-    public const string Reload = "project/reload";
-    public const string SaveFilter = "solution/saveFilter";
+    public const string Unload = "projectManagementUnload";
+    public const string Reload = "projectManagementReload";
+    public const string SaveFilter = "projectManagementSaveFilter";
 
-    public const string SdkInfo = "sdk/info";
-    public const string SetGlobalJson = "sdk/setGlobalJson";
+    public const string SdkInfo = "projectManagementSdkInfo";
+    public const string SetGlobalJson = "projectManagementSetGlobalJson";
 }
 
 // ------------------------------------------------------------------ properties

@@ -40,6 +40,8 @@ public sealed partial class JsonRpcConnection : IAsyncDisposable
     private static readonly AsyncLocal<Submission?> s_submission = new();
     private static readonly AsyncLocal<Incoming?> s_incoming = new();
     private static readonly MessagePackSerializer s_messagePackSerializer = CreateMessagePackSerializer();
+    private static readonly JsonRpcProxyOptions s_proxyOptions = new() { MethodNameTransform = TransformMethodName };
+    private static readonly JsonRpcTargetOptions s_targetOptions = new() { MethodNameTransform = TransformMethodName };
     private JsonRpc? _rpc;
     private readonly Task _writerLoop;
     private Task _completion = Task.CompletedTask;
@@ -106,7 +108,7 @@ public sealed partial class JsonRpcConnection : IAsyncDisposable
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (!_proxies.TryGetValue(typeof(T), out var proxy))
             {
-                _proxies.Add(typeof(T), proxy = Rpc.Attach<T>()!);
+                _proxies.Add(typeof(T), proxy = Rpc.Attach<T>(s_proxyOptions)!);
             }
 
             return (T)proxy;
@@ -115,15 +117,20 @@ public sealed partial class JsonRpcConnection : IAsyncDisposable
 
     public T Attach<T>(JsonRpcProxyOptions options) => Rpc.Attach<T>(options);
 
+#if NET9_0_OR_GREATER
     public void AddRpcTarget<T>(T target) where T : IShapeable<T> =>
-        Rpc.AddRpcTarget(target, T.GetTypeShape());
+        Rpc.AddRpcTarget(target, T.GetTypeShape(), s_targetOptions);
+#endif
 
     public void AddRpcTarget<T>(T target, ITypeShape<T> shape, JsonRpcTargetOptions? options = null) =>
-        Rpc.AddRpcTarget(target, shape, options);
+        Rpc.AddRpcTarget(target, shape, options ?? s_targetOptions);
+
+    private static string TransformMethodName(string name) =>
+        name == "ExitNotification" ? "exit" : CommonMethodNameTransforms.Default(name);
 
     private JsonRpcSerializer Serializer => ((IJsonRpcClient)Rpc).Serializer;
 
-    private static ITypeShape<T> Shape<T>() where T : IShapeable<T> => T.GetTypeShape();
+    private static ITypeShape<T> Shape<T>() => GeneratedTypeShapeProvider.GetTypeShape<T>()!;
 
     private JsonRpc Rpc
     {

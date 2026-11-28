@@ -15,6 +15,8 @@
   </PropertyGroup>
   <ItemGroup Label="RPC">
     <PackageVersion Include="Nerdbank.JsonRpc" Version="0.2.94-alpha" />
+    <PackageVersion Include="Nerdbank.Json" Version="0.2.56-alpha-gdd793c2c26" />
+    <PackageVersion Include="Nerdbank.MessagePack" Version="1.5.94-alpha.gddd9a634b7" />
     <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="11.0.0" />
     <PackageVersion Include="Microsoft.Bcl.HashCode" Version="6.0.0" />
   </ItemGroup>

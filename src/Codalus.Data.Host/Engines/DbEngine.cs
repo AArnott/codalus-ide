@@ -108,7 +108,7 @@ internal abstract class DbEngine
     /// <summary>
     /// The plan of <paramref name="text"/>: estimated (nothing runs) or actual (the statements run). <c>Results</c> are the
     /// result sets of an actual run when the engine returns them with the plan (SQL Server), else null.
-    /// <paramref name="read"/> runs a command and reads its result sets the way <c>data/execute</c> does.
+    /// <paramref name="read"/> runs a command and reads its result sets the way <c>execute</c> does.
     /// </summary>
     public abstract Task<(PlanInfo Plan, List<ResultSetInfo>? Results)> PlanAsync(DbConnection connection, string text, bool actual, Func<DbCommand, Task<List<ResultSetInfo>>> read, CancellationToken cancellationToken);
 

@@ -10,40 +10,40 @@ namespace Codalus.Projects.Protocol;
 public static class EfMethods
 {
     /// <summary>Whether <c>dotnet ef</c> is available for a project, and the project's EF Core version and providers.</summary>
-    public const string Status = "ef/status";
+    public const string Status = "efStatus";
 
     /// <summary><c>dotnet ef dbcontext list</c>.</summary>
-    public const string Contexts = "ef/contexts";
+    public const string Contexts = "efContexts";
 
     /// <summary><c>dotnet ef dbcontext info</c>: the provider and the database a context connects to.</summary>
-    public const string ContextInfo = "ef/contextInfo";
+    public const string ContextInfo = "efContextInfo";
 
     /// <summary><c>dotnet ef migrations list</c>, with whether each one is applied to the connection.</summary>
-    public const string Migrations = "ef/migrations";
+    public const string Migrations = "efMigrations";
 
-    public const string AddMigration = "ef/addMigration";
+    public const string AddMigration = "efAddMigration";
 
-    public const string RemoveMigration = "ef/removeMigration";
+    public const string RemoveMigration = "efRemoveMigration";
 
     /// <summary><c>dotnet ef migrations script</c>: the SQL, without applying it.</summary>
-    public const string Script = "ef/script";
+    public const string Script = "efScript";
 
     /// <summary><c>dotnet ef database update [migration]</c>: applies or reverts migrations.</summary>
-    public const string UpdateDatabase = "ef/updateDatabase";
+    public const string UpdateDatabase = "efUpdateDatabase";
 
-    public const string Bundle = "ef/bundle";
+    public const string Bundle = "efBundle";
 
     /// <summary><c>dotnet ef dbcontext scaffold</c>: reverse engineering.</summary>
-    public const string Scaffold = "ef/scaffold";
+    public const string Scaffold = "efScaffold";
 
     /// <summary><c>dotnet ef dbcontext optimize</c>: a compiled model.</summary>
-    public const string Optimize = "ef/optimize";
+    public const string Optimize = "efOptimize";
 
     /// <summary>The design-time model (entities, keys, relationships, owned types) and its debug view, from <c>codalus-efagent</c>.</summary>
-    public const string Model = "ef/model";
+    public const string Model = "efModel";
 
     /// <summary>Host → shell notification: a message of the running <c>dotnet ef</c> (info, warn, error, verbose).</summary>
-    public const string Output = "ef/output";
+    public const string Output = "efOutput";
 }
 
 /// <summary>

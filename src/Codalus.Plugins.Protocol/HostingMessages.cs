@@ -8,29 +8,29 @@ namespace Codalus.Plugins.Protocol;
 public static class HostingMethods
 {
     // host → shell (notifications)
-    public const string RegisterProvider = "hosting/registerProvider";
-    public const string UnregisterProvider = "hosting/unregisterProvider";
-    public const string DeviceCode = "hosting/deviceCode";
+    public const string RegisterProvider = "hostingRegisterProvider";
+    public const string UnregisterProvider = "hostingUnregisterProvider";
+    public const string DeviceCode = "hostingDeviceCode";
 
     // host → shell (requests)
-    public const string SecretsGet = "secrets/get";
-    public const string SecretsStore = "secrets/store";
-    public const string SecretsDelete = "secrets/delete";
+    public const string SecretsGet = "hostingSecretsGet";
+    public const string SecretsStore = "hostingSecretsStore";
+    public const string SecretsDelete = "hostingSecretsDelete";
 
     // shell → host (requests)
-    public const string Resolve = "hosting/resolve";
-    public const string Account = "hosting/account";
-    public const string SignIn = "hosting/signIn";
-    public const string SignOut = "hosting/signOut";
-    public const string RepositoryInfo = "hosting/repositoryInfo";
-    public const string PullRequests = "hosting/pullRequests";
-    public const string PullRequest = "hosting/pullRequest";
-    public const string Checkout = "hosting/checkout";
-    public const string CreatePullRequest = "hosting/createPullRequest";
-    public const string BranchStatus = "hosting/branchStatus";
-    public const string WorkItems = "hosting/workItems";
-    public const string Owners = "hosting/owners";
-    public const string Publish = "hosting/publish";
+    public const string Resolve = "hostingResolve";
+    public const string Account = "hostingAccount";
+    public const string SignIn = "hostingSignIn";
+    public const string SignOut = "hostingSignOut";
+    public const string RepositoryInfo = "hostingRepositoryInfo";
+    public const string PullRequests = "hostingPullRequests";
+    public const string PullRequest = "hostingPullRequest";
+    public const string Checkout = "hostingCheckout";
+    public const string CreatePullRequest = "hostingCreatePullRequest";
+    public const string BranchStatus = "hostingBranchStatus";
+    public const string WorkItems = "hostingWorkItems";
+    public const string Owners = "hostingOwners";
+    public const string Publish = "hostingPublish";
 }
 
 /// <summary>JSON-RPC error codes of the hosting requests.</summary>
@@ -49,27 +49,27 @@ public static class HostingErrorCodes
     public const int NoProvider = -33013;
 }
 
-/// <summary><c>hosting/registerProvider</c> and <c>hosting/unregisterProvider</c>.</summary>
+/// <summary><c>hostingRegisterProvider</c> and <c>hostingUnregisterProvider</c>.</summary>
 public sealed record HostingProviderParams(string PluginId, string ProviderId);
 
-/// <summary><c>hosting/deviceCode</c>: a sign-in waits for the user to enter <see cref="UserCode"/> at <see cref="VerificationUri"/>.</summary>
+/// <summary><c>hostingDeviceCode</c>: a sign-in waits for the user to enter <see cref="UserCode"/> at <see cref="VerificationUri"/>.</summary>
 public sealed record HostingDeviceCodeParams(string ProviderId, string UserCode, string VerificationUri, string? VerificationUriComplete, DateTimeOffset ExpiresAt, string? Message);
 
-/// <summary><c>secrets/get</c>, <c>secrets/store</c> (with <see cref="Value"/>) and <c>secrets/delete</c>.</summary>
+/// <summary><c>hostingSecretsGet</c>, <c>hostingSecretsStore</c> (with <see cref="Value"/>) and <c>hostingSecretsDelete</c>.</summary>
 public sealed record SecretParams(string PluginId, string Key, string? Value);
 
 public sealed record SecretResult(string? Value);
 
 public sealed record HostingRemoteDto(string Remote, string Url);
 
-/// <summary><c>hosting/resolve</c>: the first of the remotes (in order) that is a repository of the provider's host.</summary>
+/// <summary><c>hostingResolve</c>: the first of the remotes (in order) that is a repository of the provider's host.</summary>
 public sealed record HostingResolveParams(string ProviderId, HostingRemoteDto[] Remotes);
 
 public sealed record HostingRepositoryDto(string Id, string Owner, string Name, string WebUrl, string Host, string? Remote);
 
 public sealed record HostingResolveResult(HostingRepositoryDto? Repository);
 
-/// <summary>A request that only names the provider (<c>hosting/account</c>, <c>hosting/signOut</c>, <c>hosting/owners</c>).</summary>
+/// <summary>A request that only names the provider (<c>hostingAccount</c>, <c>hostingSignOut</c>, <c>hostingOwners</c>).</summary>
 public sealed record HostingIdParams(string ProviderId);
 
 public sealed record HostingAccountDto(string Name, string Host, string? DisplayName, string? Url);
@@ -77,7 +77,7 @@ public sealed record HostingAccountDto(string Name, string Host, string? Display
 public sealed record HostingAccountResult(HostingAccountDto? Account);
 
 /// <summary>
-/// <c>hosting/signIn</c>: the device flow, a personal access token when <see cref="Token"/> is set, or the operating
+/// <c>hostingSignIn</c>: the device flow, a personal access token when <see cref="Token"/> is set, or the operating
 /// system's account when <see cref="Integrated"/> is (since API 1.2.0).
 /// </summary>
 public sealed record HostingSignInParams(string ProviderId, string? Token)
@@ -85,12 +85,12 @@ public sealed record HostingSignInParams(string ProviderId, string? Token)
     public bool Integrated { get; init; }
 }
 
-/// <summary><c>hosting/repositoryInfo</c>.</summary>
+/// <summary><c>hostingRepositoryInfo</c>.</summary>
 public sealed record HostingRepositoryParams(string ProviderId, HostingRepositoryDto Repository);
 
 public sealed record HostingRepositoryInfoDto(string DefaultBranch, string WebUrl, bool IsPrivate);
 
-/// <summary><c>hosting/pullRequests</c>; <see cref="Filter"/> is <c>all</c>, <c>mine</c> or <c>reviewRequested</c>.</summary>
+/// <summary><c>hostingPullRequests</c>; <see cref="Filter"/> is <c>all</c>, <c>mine</c> or <c>reviewRequested</c>.</summary>
 public sealed record HostingPullRequestsParams(string ProviderId, HostingRepositoryDto Repository, string Filter);
 
 public sealed record PullRequestDto(
@@ -112,7 +112,7 @@ public sealed record PullRequestDto(
 
 public sealed record PullRequestsResult(PullRequestDto[] PullRequests);
 
-/// <summary><c>hosting/pullRequest</c>.</summary>
+/// <summary><c>hostingPullRequest</c>.</summary>
 public sealed record HostingPullRequestParams(string ProviderId, HostingRepositoryDto Repository, string Number);
 
 public sealed record ReviewCommentDto(string Author, string Body, DateTimeOffset CreatedAt, string? Url);
@@ -121,22 +121,22 @@ public sealed record ReviewThreadDto(string Id, string Path, int Line, int? Star
 
 public sealed record PullRequestDetailsDto(PullRequestDto PullRequest, string Description, ReviewThreadDto[] Threads, ReviewCommentDto[] Comments);
 
-/// <summary><c>hosting/checkout</c>.</summary>
+/// <summary><c>hostingCheckout</c>.</summary>
 public sealed record HostingCheckoutParams(string ProviderId, HostingRepositoryDto Repository, PullRequestDto PullRequest);
 
 public sealed record PullRequestCheckoutDto(string Remote, string SourceRef, string LocalBranch, bool Track);
 
-/// <summary><c>hosting/createPullRequest</c>.</summary>
+/// <summary><c>hostingCreatePullRequest</c>.</summary>
 public sealed record HostingCreatePullRequestParams(string ProviderId, HostingRepositoryDto Repository, string Title, string Description, string SourceBranch, string TargetBranch, bool IsDraft);
 
-/// <summary><c>hosting/branchStatus</c>.</summary>
+/// <summary><c>hostingBranchStatus</c>.</summary>
 public sealed record HostingBranchStatusParams(string ProviderId, HostingRepositoryDto Repository, string Branch, string? Commit);
 
 public sealed record StatusCheckDto(string Name, string State, string? Description, string? Url);
 
 public sealed record BranchStatusDto(string State, StatusCheckDto[] Checks, string? Url);
 
-/// <summary><c>hosting/workItems</c>.</summary>
+/// <summary><c>hostingWorkItems</c>.</summary>
 public sealed record HostingWorkItemsParams(string ProviderId, HostingRepositoryDto Repository, bool AssignedToMe, string? Text, int Limit);
 
 public sealed record WorkItemDto(string Number, string Title, string Reference, string WebUrl, string? State, string? Type, string? AssignedTo);
@@ -147,7 +147,7 @@ public sealed record HostingOwnerDto(string Id, string Name, string Kind);
 
 public sealed record HostingOwnersResult(HostingOwnerDto[] Owners);
 
-/// <summary><c>hosting/publish</c>.</summary>
+/// <summary><c>hostingPublish</c>.</summary>
 public sealed record HostingPublishParams(string ProviderId, string Owner, string Name, string? Description, bool IsPrivate);
 
 public sealed record PublishedRepositoryDto(string CloneUrl, string WebUrl, string? SshUrl);

@@ -29,6 +29,22 @@ jobs:
           nuget-cache: "true"
           netcoredbg: "true"
           devtools: "true"
+      - name: Build fixed serializers from their public commits
+        shell: bash
+        run: |
+          feed="$RUNNER_TEMP/rpc-package-feed"
+          mkdir -p "$feed"
+          git clone --quiet --no-checkout https://github.com/AArnott/Nerdbank.MessagePack.git "$RUNNER_TEMP/rpc-messagepack"
+          git -C "$RUNNER_TEMP/rpc-messagepack" checkout --quiet --detach ddd9a634b731794cc09dcd8c5b06140dc9002789
+          dotnet pack "$RUNNER_TEMP/rpc-messagepack/src/Nerdbank.MessagePack/Nerdbank.MessagePack.csproj" -c Release \
+            -p:PackageVersion=1.5.94-alpha.gddd9a634b7 -p:PackageOutputPath="$feed" --verbosity quiet
+          git clone --quiet --no-checkout https://github.com/AArnott/Nerdbank.Json.git "$RUNNER_TEMP/rpc-json"
+          git -C "$RUNNER_TEMP/rpc-json" checkout --quiet --detach dd793c2c26b8032785ceb9326cc4e2d910b7da54
+          dotnet pack "$RUNNER_TEMP/rpc-json/src/Nerdbank.Json/Nerdbank.Json.csproj" -c Release \
+            -p:PackageVersion=0.2.56-alpha-gdd793c2c26 -p:PackageOutputPath="$feed" --verbosity quiet
+          test -f "$feed/Nerdbank.Json.0.2.56-alpha-gdd793c2c26.nupkg"
+          test -f "$feed/Nerdbank.MessagePack.1.5.94-alpha.gddd9a634b7.nupkg"
+          dotnet nuget add source "$feed" --name rpc-fixed-source-build --configfile NuGet.config
       - name: Build the candidate
         id: candidate
         shell: bash
@@ -125,6 +141,13 @@ jobs:
         run: |
           dotnet test --project tests/Codalus.LanguageServices.Host.Tests/Codalus.LanguageServices.Host.Tests.csproj -c Release --no-build \
             | tee artifacts/rpc-validation/language-tests.log
+      - name: Full-shell collection with fixed serializers
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        shell: bash
+        run: |
+          dotnet test --project tests/Codalus.Shell.Tests/Codalus.Shell.Tests.csproj -c Release --no-build \
+            --filter-class '*ShellCollectionTests' \
+            | tee artifacts/rpc-validation/shell-collection-tests.log
       - name: Project hosts
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         shell: bash

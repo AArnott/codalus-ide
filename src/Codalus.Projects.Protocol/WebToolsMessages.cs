@@ -5,25 +5,25 @@ namespace Codalus.Projects.Protocol;
 /// Scaffolding on the build host connection (M15c, ADR 0041, docs/project-protocol.md). The host runs the user's own
 /// <c>dotnet aspnet-codegenerator</c> as a child process in the project's folder; every request needs an open, trusted
 /// solution, and cancelling one kills its process tree. Scaffolders that need no tool (empty controllers, pages, views,
-/// components) go through <c>templates/instantiate</c>.
+/// components) go through <c>itemInstantiate</c>.
 /// </summary>
 public static class ScaffoldMethods
 {
     /// <summary>Whether the code generator can run for a project: the tool, the design package, the project's .NET version.</summary>
-    public const string Status = "scaffold/status";
+    public const string Status = "scaffoldStatus";
 
     /// <summary>
     /// Installs what scaffolding needs: <c>dotnet-aspnet-codegenerator</c> as a local tool (or restores it) and the
     /// <c>Microsoft.VisualStudio.Web.CodeGeneration.Design</c> package, at the project's .NET major version, and, in a project
     /// that uses EF Core, <c>Microsoft.EntityFrameworkCore.Tools</c> at its EF Core version.
     /// </summary>
-    public const string Install = "scaffold/install";
+    public const string Install = "scaffoldInstall";
 
     /// <summary><c>dotnet aspnet-codegenerator &lt;generator&gt; &lt;arguments&gt;</c> in the project's folder.</summary>
-    public const string Run = "scaffold/run";
+    public const string Run = "scaffoldRun";
 
     /// <summary>Host → shell notification: a line of the running code generator.</summary>
-    public const string Output = "scaffold/output";
+    public const string Output = "scaffoldOutput";
 }
 
 public sealed record ScaffoldStatusParams(string Project);
@@ -71,16 +71,16 @@ public sealed record ScaffoldOutputParams(string Level, string Line);
 /// </summary>
 public static class ServiceReferenceMethods
 {
-    public const string List = "serviceReferences/list";
+    public const string List = "serviceReferenceList";
 
     /// <summary>Adds the item and the packages it needs (those the project doesn't reference yet), then restores.</summary>
-    public const string Add = "serviceReferences/add";
+    public const string Add = "serviceReferenceAdd";
 
     /// <summary>Changes the item's metadata (namespace, class name, generator, options, gRPC services, source URL).</summary>
-    public const string Update = "serviceReferences/update";
+    public const string Update = "serviceReferenceUpdate";
 
     /// <summary>Removes the item (and, when asked, sends its document to the trash). The packages stay.</summary>
-    public const string Remove = "serviceReferences/remove";
+    public const string Remove = "serviceReferenceRemove";
 }
 
 public static class ServiceReferenceKinds
@@ -124,7 +124,7 @@ public sealed record ServiceReferencesResult(ServiceReferenceInfo[] References, 
 public sealed record ServiceReferencePackage(string Id, string? Version);
 
 /// <summary>
-/// Adds (or, for <c>serviceReferences/update</c>, changes) a reference to <see cref="File"/>, which must exist.
+/// Adds (or, for <c>serviceReferenceUpdate</c>, changes) a reference to <see cref="File"/>, which must exist.
 /// Null metadata isn't written (an update removes it). <see cref="Versions"/>: package versions to use instead of the
 /// host's choice (the newest stable version in the global packages folder, else from the sources, else a known one).
 /// </summary>

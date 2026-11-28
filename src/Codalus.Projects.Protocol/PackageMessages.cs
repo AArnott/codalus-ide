@@ -8,22 +8,22 @@ namespace Codalus.Projects.Protocol;
 /// </summary>
 public static class PackageMethods
 {
-    public const string Search = "packages/search";
-    public const string Details = "packages/details";
-    public const string Installed = "packages/installed";
-    public const string Status = "packages/status";
-    public const string Why = "packages/why";
-    public const string Install = "packages/install";
-    public const string Uninstall = "packages/uninstall";
-    public const string Sources = "packages/sources";
-    public const string SetSources = "packages/setSources";
-    public const string SignIn = "packages/signIn";
+    public const string Search = "packageSearch";
+    public const string Details = "packageDetails";
+    public const string Installed = "packageInstalled";
+    public const string Status = "packageStatus";
+    public const string Why = "packageWhy";
+    public const string Install = "packageInstall";
+    public const string Uninstall = "packageUninstall";
+    public const string Sources = "packageSources";
+    public const string SetSources = "packageSetSources";
+    public const string SignIn = "packageSignIn";
 
     /// <summary>Host → shell during <see cref="SignIn"/>: what the credential provider says (a device code to enter).</summary>
-    public const string SignInMessage = "packages/signInMessage";
+    public const string SignInMessage = "packageSignInMessage";
 
-    public const string Tools = "tools/list";
-    public const string ToolCommand = "tools/run";
+    public const string Tools = "packageTools";
+    public const string ToolCommand = "packageToolCommand";
 }
 
 // ------------------------------------------------------------------ search

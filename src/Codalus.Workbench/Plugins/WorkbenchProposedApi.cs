@@ -162,7 +162,7 @@ public sealed class WorkbenchProposedApi : IProposedApiHost, IDisposable
                 }
                 catch (Exception ex) when (ex is Rpc.JsonRpcRemoteException or System.Text.Json.JsonException or InvalidOperationException)
                 {
-                    continue; // a server without codalus/testCandidates (FsAutoComplete): its tests come from discovery after a build
+                    continue; // a server without testCandidates (FsAutoComplete): its tests come from discovery after a build
                 }
 
                 foreach (var document in found.Documents)

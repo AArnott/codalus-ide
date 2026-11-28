@@ -66,7 +66,8 @@ internal static class Program
 
         var connection = new JsonRpcConnection(stdin, stdout);
         connection.Slow += (_, message) => Console.Error.WriteLine($"[designer] {message} {window.Describe()}");
-        connection.AddRpcTarget<IWinFormsDesignerRpc>(new DesignerRpcServer(window, session));
+        connection.AddRpcTarget<IWinFormsDesignerRpc>(new DesignerRpcServer(window, session),
+            PolyType.SourceGenerator.TypeShapeProvider_codalus_winformsdesigner.Default.IWinFormsDesignerRpc);
         connection.Start();
         connection.Disconnected += (_, _) => window.BeginInvoke(Application.ExitThread);
         Application.ThreadException += (_, e) => Console.Error.WriteLine($"The designed code failed: {e.Exception}");

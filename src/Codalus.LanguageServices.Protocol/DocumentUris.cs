@@ -2,7 +2,7 @@ namespace Codalus.LanguageServices.Protocol;
 
 /// <summary>
 /// File paths ↔ LSP document URIs. Files use <c>file://</c> URIs; source-generated documents use the
-/// <c>codalus-generated</c> scheme (their text comes from <c>codalus/sourceGeneratedText</c>).
+/// <c>codalus-generated</c> scheme (their text comes from <c>sourceGeneratedText</c>).
 /// </summary>
 public static class DocumentUris
 {

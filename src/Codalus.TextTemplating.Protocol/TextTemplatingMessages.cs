@@ -7,7 +7,7 @@ public static class TextTemplatingMethods
     public const string ProtocolVersion = "1.0";
 
     public const string Initialize = "initialize";
-    public const string Transform = "t4/transform";
+    public const string Transform = "transform";
     public const string Shutdown = "shutdown";
     public const string Exit = "exit";
 }

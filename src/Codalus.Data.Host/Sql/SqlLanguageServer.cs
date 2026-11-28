@@ -9,7 +9,7 @@ namespace Codalus.Data.Host.Sql;
 
 /// <summary>
 /// The SQL language server (ADR 0038), <c>codalus-datahost --lsp</c>: completion and hover from the schema the shell
-/// sends (<c>codalus/sql/context</c>), T-SQL diagnostics and formatting through ScriptDom.
+/// sends (<c>sqlContext</c>), T-SQL diagnostics and formatting through ScriptDom.
 /// </summary>
 internal sealed class SqlLanguageServer : IMarkupLanguageServerRpc, ISqlLanguageServerRpc
 {

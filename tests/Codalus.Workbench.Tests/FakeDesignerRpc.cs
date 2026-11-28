@@ -9,15 +9,11 @@ namespace Codalus.Workbench.Tests;
 [GenerateShape(IncludeMethods = MethodShapeFlags.PublicInstance)]
 internal partial interface IFakeDesignerRpc
 {
-    [MethodShape(Name = WinFormsDesignerMethods.Ready)]
     Task<DesignerStatus> ReadyAsync(CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = WinFormsDesignerMethods.Status)]
     Task<DesignerStatus> StatusAsync(CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = WinFormsDesignerMethods.Load)]
     Task<DesignerRenderResult> LoadAsync(DesignerLoadParams load, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = "shutdown")]
     Task ShutdownAsync(CancellationToken cancellationToken = default);
 }

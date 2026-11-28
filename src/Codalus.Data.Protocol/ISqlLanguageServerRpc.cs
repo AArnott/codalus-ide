@@ -10,7 +10,6 @@ namespace Codalus.Data.Protocol;
 public partial interface ISqlLanguageServerRpc
 {
     /// <summary>Updates the document's dialect and cached database schema.</summary>
-    [MethodShape(Name = Methods.SqlContext)]
     void SqlContext(SqlContextParams parameters);
 
     /// <summary>Formats a T-SQL document when doing so preserves its content.</summary>

@@ -8,24 +8,24 @@ namespace Codalus.Projects.Protocol;
 /// </summary>
 public static class ItemMethods
 {
-    public const string Get = "items/get";
-    public const string Set = "items/set";
-    public const string Exclude = "items/exclude";
-    public const string Include = "items/include";
-    public const string AddExisting = "items/addExisting";
+    public const string Get = "itemGet";
+    public const string Set = "itemSet";
+    public const string Exclude = "itemExclude";
+    public const string Include = "itemInclude";
+    public const string AddExisting = "itemAddExisting";
 
     /// <summary>F# compile order (M36): moves a <c>Compile</c> item before or after another.</summary>
-    public const string Move = "items/move";
+    public const string Move = "itemMove";
 
-    public const string ListTree = "fs/listTree";
+    public const string ListTree = "itemListTree";
 
     /// <summary>Host → shell: folders whose set of files changed on disk (debounced).</summary>
-    public const string FilesChanged = "fs/changed";
+    public const string FilesChanged = "itemFilesChanged";
 
-    public const string Discover = "folder/discover";
-    public const string SetFolderProjects = "folder/setProjects";
+    public const string Discover = "itemDiscover";
+    public const string SetFolderProjects = "itemSetFolderProjects";
 
-    public const string Instantiate = "templates/instantiate";
+    public const string Instantiate = "itemInstantiate";
 }
 
 /// <summary>Well-known item metadata names.</summary>
@@ -87,7 +87,7 @@ public sealed record ItemEditResult(bool Changed, string[] UpdatedFiles);
 public sealed record ItemPathsParams(string Project, string[] Paths);
 
 /// <summary>
-/// <c>items/move</c>: moves <see cref="Path"/>'s <c>Compile</c> item before (<see cref="After"/> false) or after
+/// <c>itemMove</c>: moves <see cref="Path"/>'s <c>Compile</c> item before (<see cref="After"/> false) or after
 /// <see cref="Target"/>'s, in the project file (F#'s compile order, M36).
 /// </summary>
 public sealed record MoveItemParams(string Project, string Path, string Target, bool After);

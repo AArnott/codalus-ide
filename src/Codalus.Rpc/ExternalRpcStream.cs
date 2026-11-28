@@ -223,7 +223,8 @@ internal sealed class ExternalRpcStream : Stream
                     writer.WriteRawValue(_normalizeParameters(method, property.Value).GetRawText(), skipInputValidation: true);
                     writer.WriteEndArray();
                 }
-                else if (!incoming && property.Value.ValueKind == JsonValueKind.Array && property.Value.GetArrayLength() == 1)
+                else if (!incoming && property.Value.ValueKind == JsonValueKind.Array && property.Value.GetArrayLength() == 1
+                         && property.Value[0].ValueKind is JsonValueKind.Object or JsonValueKind.Null)
                 {
                     writer.WriteRawValue(property.Value[0].GetRawText(), skipInputValidation: true);
                 }

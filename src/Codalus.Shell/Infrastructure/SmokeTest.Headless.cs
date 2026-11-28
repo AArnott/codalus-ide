@@ -89,7 +89,7 @@ internal sealed partial class SmokeTest
         try
         {
             await RequestAsync("initialize", """{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}""").ConfigureAwait(true);
-            var tools = (await RequestAsync("tools/list", "{}").ConfigureAwait(true)).GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToList();
+            var tools = (await RequestAsync("packageTools", "{}").ConfigureAwait(true)).GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToList();
             Check(tools.Contains("get_solution") && tools.Contains("desktop_app_input") && tools.Contains("run_command"), $"the headless IDE lists the IDE's tools ({tools.Count})");
             var solution = string.Empty;
             var watch = Stopwatch.StartNew();

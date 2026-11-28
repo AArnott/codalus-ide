@@ -893,7 +893,7 @@ internal sealed partial class SolutionSession : IAsyncDisposable
     }
 
     /// <summary>
-    /// Runs a build exclusively: one at a time (<c>build/cancel</c> stops it), with design-time builds paused and queued
+    /// Runs a build exclusively: one at a time (<c>cancelBuild</c> stops it), with design-time builds paused and queued
     /// again afterwards, and projects whose assets file the build's restore changed evaluated again.
     /// </summary>
     private async Task<T> ExclusiveBuildAsync<T>(Func<CancellationToken, Task<T>> build, T canceled, CancellationToken cancellationToken)

@@ -352,7 +352,7 @@ internal sealed class PluginContext : IPluginContext, ICommands, IWindow, IPlugi
     }
 }
 
-/// <summary>The host's copy of the effective settings, kept current by <c>settings/didChange</c>.</summary>
+/// <summary>The host's copy of the effective settings, kept current by <c>settingsDidChange</c>.</summary>
 internal sealed class SettingsCache
 {
     private readonly Lock _gate = new();

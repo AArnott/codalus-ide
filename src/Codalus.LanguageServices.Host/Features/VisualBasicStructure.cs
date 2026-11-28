@@ -208,7 +208,7 @@ internal static class VisualBasicStructure
 }
 
 /// <summary>
-/// <c>codalus/testCandidates</c> for Visual Basic (M35): test classes and methods by attribute name, from syntax, as
+/// <c>testCandidates</c> for Visual Basic (M35): test classes and methods by attribute name, from syntax, as
 /// <see cref="TestCandidatesFeature"/> finds them in C#. Types are named in the project's root namespace, as VB
 /// compiles them.
 /// </summary>

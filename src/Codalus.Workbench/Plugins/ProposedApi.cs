@@ -100,7 +100,7 @@ public interface ILanguageModelSink
 
     void ProviderUnregistered(string providerId);
 
-    /// <summary>A part of a running chat (<c>languageModels/chatPart</c>).</summary>
+    /// <summary>A part of a running chat (<c>languageModelChatPart</c>).</summary>
     void ChatPart(ChatPartParams part);
 }
 

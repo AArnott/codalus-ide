@@ -93,7 +93,7 @@ public sealed class McpStdioServer
                 case "ping":
                     await WriteAsync(w => Result(w, id, _ => { })).ConfigureAwait(false);
                     break;
-                case "tools/list":
+                case "packageTools":
                     try
                     {
                         // The running IDE's list (its plugins' tools too); the built-in list when it doesn't answer.
@@ -276,7 +276,7 @@ public sealed class McpBridge : IDisposable
     private readonly Func<string, JsonElement, CancellationToken, Task<IdeToolResult>> _handler;
 
     /// <summary>The call that lists the IDE's tools (its plugins' too) instead of calling one.</summary>
-    public const string ListToolsCall = "$tools/list";
+    public const string ListToolsCall = "$packageTools";
 
     private McpBridge(string pipeName, Func<string, JsonElement, CancellationToken, Task<IdeToolResult>> handler)
     {

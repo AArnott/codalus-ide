@@ -30,7 +30,7 @@ public sealed class DataFixture : LanguageFixture
     }
 }
 
-/// <summary><c>codalus/ef/contexts</c> (M27a, ADR 0036): DbContext types with their provider and connection name, from Roslyn.</summary>
+/// <summary><c>efContexts</c> (M27a, ADR 0036): DbContext types with their provider and connection name, from Roslyn.</summary>
 public sealed class EntityFrameworkContextsTests(DataFixture data) : IClassFixture<DataFixture>
 {
     [Fact]

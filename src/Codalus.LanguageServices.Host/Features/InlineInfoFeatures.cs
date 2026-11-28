@@ -252,7 +252,7 @@ internal static class CodeLensFeature
 }
 
 /// <summary>
-/// <c>codalus/references</c>: Find All References with what the results window groups and filters by: read, write,
+/// <c>referenceItems</c>: Find All References with what the results window groups and filters by: read, write,
 /// declaration or name-only use, the containing member, the project and the line's text.
 /// </summary>
 internal static class ReferenceItemsFeature

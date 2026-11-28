@@ -8,45 +8,45 @@ namespace Codalus.Plugins.Protocol;
 public static class ProposedMethods
 {
     // host → shell (requests)
-    public const string WorkspaceGetSolution = "workspace/getSolution";
-    public const string WorkspaceProjectOutput = "workspace/projectOutput";
-    public const string WorkspaceTestCandidates = "workspace/testCandidates";
-    public const string WorkspaceTypeOutline = "workspace/typeOutline";
-    public const string WorkspacePackages = "workspace/packages";
-    public const string WorkspaceProperties = "workspace/properties";
-    public const string BuildStart = "build/start";
-    public const string DebugLaunch = "debug/launch";
-    public const string DebugAttach = "debug/attach";
-    public const string DebugStop = "debug/stop";
-    public const string TerminalCreate = "terminal/create";
-    public const string TerminalSendText = "terminal/sendText";
-    public const string TerminalKill = "terminal/kill";
-    public const string DebugEvaluate = "debug/evaluate";
+    public const string WorkspaceGetSolution = "proposedWorkspaceGetSolution";
+    public const string WorkspaceProjectOutput = "proposedWorkspaceProjectOutput";
+    public const string WorkspaceTestCandidates = "proposedWorkspaceTestCandidates";
+    public const string WorkspaceTypeOutline = "proposedWorkspaceTypeOutline";
+    public const string WorkspacePackages = "proposedWorkspacePackages";
+    public const string WorkspaceProperties = "proposedWorkspaceProperties";
+    public const string BuildStart = "proposedBuildStart";
+    public const string DebugLaunch = "proposedDebugLaunch";
+    public const string DebugAttach = "proposedDebugAttach";
+    public const string DebugStop = "proposedDebugStop";
+    public const string TerminalCreate = "proposedTerminalCreate";
+    public const string TerminalSendText = "proposedTerminalSendText";
+    public const string TerminalKill = "proposedTerminalKill";
+    public const string DebugEvaluate = "proposedDebugEvaluate";
 
     // host → shell (notifications)
-    public const string DebugRegisterVisualizer = "debug/registerVisualizer";
-    public const string DebugUnregisterVisualizer = "debug/unregisterVisualizer";
-    public const string TestsCreateController = "tests/createController";
-    public const string TestsDisposeController = "tests/disposeController";
-    public const string TestsUpdateItems = "tests/updateItems";
-    public const string TestsUpdateProfiles = "tests/updateProfiles";
-    public const string TestsRunStarted = "tests/runStarted";
-    public const string TestsRunUpdate = "tests/runUpdate";
-    public const string TestsRunCoverage = "tests/runCoverage";
-    public const string TestsRunEnded = "tests/runEnded";
+    public const string DebugRegisterVisualizer = "proposedDebugRegisterVisualizer";
+    public const string DebugUnregisterVisualizer = "proposedDebugUnregisterVisualizer";
+    public const string TestsCreateController = "proposedTestsCreateController";
+    public const string TestsDisposeController = "proposedTestsDisposeController";
+    public const string TestsUpdateItems = "proposedTestsUpdateItems";
+    public const string TestsUpdateProfiles = "proposedTestsUpdateProfiles";
+    public const string TestsRunStarted = "proposedTestsRunStarted";
+    public const string TestsRunUpdate = "proposedTestsRunUpdate";
+    public const string TestsRunCoverage = "proposedTestsRunCoverage";
+    public const string TestsRunEnded = "proposedTestsRunEnded";
 
     // shell → host (requests)
-    public const string TestsRun = "tests/run";
-    public const string TestsRefresh = "tests/refresh";
-    public const string DebugVisualize = "debug/visualize";
+    public const string TestsRun = "proposedTestsRun";
+    public const string TestsRefresh = "proposedTestsRefresh";
+    public const string DebugVisualize = "proposedDebugVisualize";
 
     // shell → host (notifications)
-    public const string WorkspaceSolutionChanged = "workspace/solutionChanged";
-    public const string WorkspaceDocumentsChanged = "workspace/documentsChanged";
-    public const string BuildFinished = "build/finished";
-    public const string DebugEnded = "debug/ended";
-    public const string TerminalOutput = "terminal/output";
-    public const string TerminalExited = "terminal/exited";
+    public const string WorkspaceSolutionChanged = "proposedWorkspaceSolutionChanged";
+    public const string WorkspaceDocumentsChanged = "proposedWorkspaceDocumentsChanged";
+    public const string BuildFinished = "proposedBuildFinished";
+    public const string DebugEnded = "proposedDebugEnded";
+    public const string TerminalOutput = "proposedTerminalOutput";
+    public const string TerminalExited = "proposedTerminalExited";
 }
 
 // ------------------------------------------------------------------ workspace
@@ -72,14 +72,14 @@ public sealed record ProjectOutputDto(string Path, string? TargetFramework, stri
 
 public sealed record DocumentUrisParams(string[] Uris);
 
-/// <summary><c>workspace/packages</c> (since protocol 0.2, API 0.2.2).</summary>
+/// <summary><c>proposedWorkspacePackages</c> (since protocol 0.2, API 0.2.2).</summary>
 public sealed record WorkspacePackagesParams(string Path);
 
 public sealed record WorkspacePackageDto(string Id, string? RequestedVersion, string? ResolvedVersion, bool IsTransitive, string[] TargetFrameworks);
 
 public sealed record WorkspacePackagesResult(WorkspacePackageDto[] Packages);
 
-/// <summary><c>workspace/properties</c> (since protocol 0.2, API 0.2.2).</summary>
+/// <summary><c>proposedWorkspaceProperties</c> (since protocol 0.2, API 0.2.2).</summary>
 public sealed record WorkspacePropertiesParams(string Path, string[] Names);
 
 public sealed record WorkspacePropertiesResult(Dictionary<string, string> Values);
@@ -140,8 +140,8 @@ public sealed record DebugValueDto(string Value, string? Type);
 // ------------------------------------------------------------------ terminals (since API 0.2.3)
 
 /// <summary>
-/// <c>terminal/create</c>: a shell (<see cref="Profile"/>, null for the default) or, with <see cref="Program"/>, that
-/// program in a terminal. <see cref="ReportOutput"/> asks for <c>terminal/output</c> notifications.
+/// <c>proposedTerminalCreate</c>: a shell (<see cref="Profile"/>, null for the default) or, with <see cref="Program"/>, that
+/// program in a terminal. <see cref="ReportOutput"/> asks for <c>proposedTerminalOutput</c> notifications.
 /// </summary>
 public sealed record TerminalCreateParams(
     string? Name,
@@ -194,12 +194,12 @@ public sealed record TestProfilesParams(string ControllerId, TestProfileDto[] Pr
 
 /// <summary>
 /// Runs a profile. <see cref="Include"/> null means everything. <see cref="RequestId"/> is chosen by the shell and
-/// echoed in <c>tests/runStarted</c> for the runs the handler creates.
+/// echoed in <c>proposedTestsRunStarted</c> for the runs the handler creates.
 /// </summary>
 public sealed record TestRunParams(string ControllerId, string ProfileId, string RequestId, string[]? Include, string[] Exclude);
 
 /// <summary>
-/// The result of <c>tests/run</c>: the runs the profile's handler created. Their <c>tests/runEnded</c> notifications may
+/// The result of <c>proposedTestsRun</c>: the runs the profile's handler created. Their <c>proposedTestsRunEnded</c> notifications may
 /// be processed after this response, so callers wait for them.
 /// </summary>
 public sealed record TestRunResultDto(string[] RunIds);

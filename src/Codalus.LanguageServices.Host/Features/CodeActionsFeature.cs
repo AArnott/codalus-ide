@@ -156,7 +156,7 @@ internal sealed class CodeActionsFeature(DiagnosticsService diagnostics, Action<
         return action with { Edit = await WorkspaceEdits.ComputeAsync(solution, changed, versionOf, cancellationToken).ConfigureAwait(false) };
     }
 
-    /// <summary>The dialog a listed action needs before it is resolved, or null (<c>codalus/codeActionOptions</c>).</summary>
+    /// <summary>The dialog a listed action needs before it is resolved, or null (<c>codeActionOptions</c>).</summary>
     public CodeActionOptions? Options(LspCodeAction action)
     {
         if (action.Data is not { } data || data.Deserialize(CodeActionJsonContext.Default.ActionData) is not { } key)

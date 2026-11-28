@@ -9,7 +9,6 @@ namespace Codalus.Plugins.DotNetTest;
 [GenerateShape(IncludeMethods = MethodShapeFlags.PublicInstance)]
 internal partial interface IMtpServerRpc
 {
-    [MethodShape(Name = "initialize")]
     Task<JsonElement?> InitializeAsync(JsonElement parameters, CancellationToken cancellationToken = default);
 
     [MethodShape(Name = "testing/discoverTests")]

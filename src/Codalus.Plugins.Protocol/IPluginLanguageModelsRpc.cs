@@ -1,6 +1,5 @@
 using Nerdbank.JsonRpc;
 using PolyType;
-using PolyType.Abstractions;
 
 namespace Codalus.Plugins.Protocol;
 
@@ -9,16 +8,12 @@ namespace Codalus.Plugins.Protocol;
 [GenerateShape(IncludeMethods = MethodShapeFlags.PublicInstance)]
 public partial interface IPluginLanguageModelsRpc
 {
-    [MethodShape(Name = LanguageModelMethods.Models)]
     Task<LanguageModelsResult> LanguageModelModelsAsync(LanguageModelProviderIdParams p, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = LanguageModelMethods.Status)]
     Task<LanguageModelStatusDto> LanguageModelStatusAsync(LanguageModelProviderIdParams p, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = LanguageModelMethods.Configure)]
     Task<LanguageModelStatusDto> LanguageModelConfigureAsync(LanguageModelProviderIdParams p, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = LanguageModelMethods.Chat)]
     Task<ChatResultDto> LanguageModelChatAsync(ChatParams p, CancellationToken cancellationToken = default);
 
 }

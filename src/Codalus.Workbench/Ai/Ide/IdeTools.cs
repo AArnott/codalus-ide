@@ -160,7 +160,7 @@ public static class IdeTools
         _ => IdeActionApproval.Ask,
     };
 
-    /// <summary>The definitions as MCP's <c>tools/list</c> wants them, as one JSON array.</summary>
+    /// <summary>The definitions as MCP's <c>packageTools</c> wants them, as one JSON array.</summary>
     public static string ToJson(IEnumerable<IdeToolDefinition> tools)
     {
         using var buffer = new MemoryStream();

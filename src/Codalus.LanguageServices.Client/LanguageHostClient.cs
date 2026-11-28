@@ -142,7 +142,7 @@ public sealed class LanguageHostClient : IAsyncDisposable
     public IReadOnlyList<string> AcceptedRequests { get; set; } = [];
 
     /// <summary>
-    /// Answers the markup host's <c>codalus/msbuild/property</c> (a project's evaluated property, ADR 0016):
+    /// Answers the markup host's <c>evaluateProperty</c> (a project's evaluated property, ADR 0016):
     /// <c>{ project, name }</c> → <c>{ value, origin }</c>, or null when unknown.
     /// </summary>
     public Func<string, string, CancellationToken, Task<(string? Value, string? Origin)?>>? PropertyEvaluator { get; set; }
@@ -590,15 +590,15 @@ public sealed class LanguageHostClient : IAsyncDisposable
     public Task<DocumentOptions?> DocumentOptionsAsync(string uri, CancellationToken cancellationToken) =>
         Invoke(server => server.DocumentOptionsAsync(new DocumentOptionsParams(new TextDocumentIdentifier(uri)), cancellationToken), cancellationToken);
 
-    /// <summary><c>codalus/generatedDocuments</c>: a project's source-generated files.</summary>
+    /// <summary><c>generatedDocuments</c>: a project's source-generated files.</summary>
     public Task<GeneratedDocumentsResult> GeneratedDocumentsAsync(string project, CancellationToken cancellationToken) =>
         InvokeRequired(Methods.GeneratedDocuments, server => server.GeneratedDocumentsAsync(new GeneratedDocumentsParams(project), cancellationToken), cancellationToken);
 
-    /// <summary><c>codalus/browse</c>: Class View's and the Object Browser's items, a level at a time.</summary>
+    /// <summary><c>browse</c>: Class View's and the Object Browser's items, a level at a time.</summary>
     public Task<BrowseResult> BrowseAsync(BrowseParams parameters, CancellationToken cancellationToken) =>
         InvokeRequired(Methods.Browse, server => server.BrowseAsync(parameters, cancellationToken), cancellationToken);
 
-    /// <summary><c>codalus/browse/describe</c>: an item's declaration, location and summary (null: not found).</summary>
+    /// <summary><c>browseDescribe</c>: an item's declaration, location and summary (null: not found).</summary>
     public Task<BrowseDescription?> DescribeAsync(string project, string id, CancellationToken cancellationToken) =>
         Invoke(server => server.BrowseDescribeAsync(new BrowseDescribeParams(project, id), cancellationToken), cancellationToken);
 
@@ -690,7 +690,7 @@ public sealed class LanguageHostClient : IAsyncDisposable
     public Task<CodeLens> ResolveCodeLensAsync(CodeLens lens, CancellationToken cancellationToken) =>
         InvokeRequired(Methods.CodeLensResolve, server => server.CodeLensResolveAsync(lens, cancellationToken), cancellationToken);
 
-    /// <summary>Find All References with read/write classification (<c>codalus/references</c>, our hosts only).</summary>
+    /// <summary>Find All References with read/write classification (<c>referenceItems</c>, our hosts only).</summary>
     public Task<ReferenceItemsResult?> ReferenceItemsAsync(string uri, Position position, CancellationToken cancellationToken) =>
         Invoke(server => server.ReferenceItemsAsync(At(uri, position), cancellationToken), cancellationToken);
 
@@ -716,11 +716,11 @@ public sealed class LanguageHostClient : IAsyncDisposable
     public async Task<AspNetEndpointsResult?> AspNetEndpointsAsync(string? projectPath, CancellationToken cancellationToken) =>
         await Invoke(server => server.AspNetEndpointsAsync(new AspNetEndpointsParams(projectPath), cancellationToken), cancellationToken).ConfigureAwait(false);
 
-    /// <summary><c>codalus/sql/context</c>: a SQL document's dialect and schema for the SQL language server (ADR 0038).</summary>
+    /// <summary><c>sqlContext</c>: a SQL document's dialect and schema for the SQL language server (ADR 0038).</summary>
     public Task SqlContextAsync(SqlContextParams context, CancellationToken cancellationToken) =>
         Notify(server => server.SqlContext(context), cancellationToken);
 
-    /// <summary><c>codalus/ef/contexts</c>: the DbContext types of every project, or of one (ADR 0036).</summary>
+    /// <summary><c>efContexts</c>: the DbContext types of every project, or of one (ADR 0036).</summary>
     public async Task<EfDiscoveredContextsResult?> EfContextsAsync(string? projectPath, CancellationToken cancellationToken) =>
         await Invoke(server => server.EfContextsAsync(new EfContextsParams(projectPath), cancellationToken), cancellationToken).ConfigureAwait(false);
 
@@ -728,23 +728,23 @@ public sealed class LanguageHostClient : IAsyncDisposable
     public async Task<XamlLogicalTreeResult?> XamlLogicalTreeAsync(string uri, CancellationToken cancellationToken) =>
         await Invoke(server => server.XamlLogicalTreeAsync(new XamlLogicalTreeParams(new TextDocumentIdentifier(uri)), cancellationToken), cancellationToken).ConfigureAwait(false);
 
-    /// <summary><c>codalus/winforms/read</c>: a form's designer model from its code or designer file, or why it opens as code (M41a, ADR 0073).</summary>
+    /// <summary><c>winFormsRead</c>: a form's designer model from its code or designer file, or why it opens as code (M41a, ADR 0073).</summary>
     public Task<WinFormsReadResult?> WinFormsReadAsync(string uri, CancellationToken cancellationToken) =>
         WinFormsReadAsync(new WinFormsReadParams(new TextDocumentIdentifier(uri)), cancellationToken);
 
-    /// <summary><c>codalus/winforms/read</c> with the form's unsaved <c>.resx</c> files (M41b).</summary>
+    /// <summary><c>winFormsRead</c> with the form's unsaved <c>.resx</c> files (M41b).</summary>
     public async Task<WinFormsReadResult?> WinFormsReadAsync(WinFormsReadParams parameters, CancellationToken cancellationToken) =>
         await Invoke(server => server.WinFormsReadAsync(parameters, cancellationToken), cancellationToken).ConfigureAwait(false);
 
-    /// <summary><c>codalus/winforms/edit</c>: the designer's changes as minimal text edits (M41a, ADR 0073).</summary>
+    /// <summary><c>winFormsEdit</c>: the designer's changes as minimal text edits (M41a, ADR 0073).</summary>
     public async Task<WinFormsEditResult?> WinFormsEditAsync(WinFormsEditParams parameters, CancellationToken cancellationToken) =>
         await Invoke(server => server.WinFormsEditAsync(parameters, cancellationToken), cancellationToken).ConfigureAwait(false);
 
-    /// <summary><c>codalus/winforms/toolbox</c>: a project's own components and controls, and its packages', for the Toolbox (M41a, #454, ADR 0073).</summary>
+    /// <summary><c>winFormsToolbox</c>: a project's own components and controls, and its packages', for the Toolbox (M41a, #454, ADR 0073).</summary>
     public Task<WinFormsToolboxResult?> WinFormsToolboxAsync(string project, CancellationToken cancellationToken) =>
         WinFormsToolboxAsync(project, [], cancellationToken);
 
-    /// <summary><c>codalus/winforms/toolbox</c> with the assemblies chosen in Choose Toolbox Items (#460) the project doesn't reference.</summary>
+    /// <summary><c>winFormsToolbox</c> with the assemblies chosen in Choose Toolbox Items (#460) the project doesn't reference.</summary>
     public async Task<WinFormsToolboxResult?> WinFormsToolboxAsync(string project, IReadOnlyList<string> assemblies, CancellationToken cancellationToken)
     {
         var parameters = new WinFormsToolboxParams(project) { Assemblies = [.. assemblies] };
@@ -752,29 +752,29 @@ public sealed class LanguageHostClient : IAsyncDisposable
     }
 
     /// <summary>
-    /// <c>codalus/hotReload/start</c> (M55): a Hot Reload session for a debugged program built from
+    /// <c>hotReloadStart</c> (M55): a Hot Reload session for a debugged program built from
     /// <paramref name="projects"/>; false when the host has none of them.
     /// </summary>
     public Task<bool> HotReloadStartAsync(string session, string[] projects, string[] capabilities, CancellationToken cancellationToken) =>
         Invoke(server => server.HotReloadStartAsync(new HotReloadStartParams(session, projects, capabilities), cancellationToken), cancellationToken);
 
-    /// <summary><c>codalus/debug/compileExpression</c> (M58): a debugger expression compiled where a frame is stopped.</summary>
+    /// <summary><c>compileExpression</c> (M58): a debugger expression compiled where a frame is stopped.</summary>
     public Task<CompileExpressionResult> CompileExpressionAsync(CompileExpressionParams parameters, CancellationToken cancellationToken) =>
         InvokeRequired(Methods.CompileExpression, server => server.CompileExpressionAsync(parameters, cancellationToken), cancellationToken);
 
-    /// <summary><c>codalus/hotReload/update</c>: the edits since the session's start or last commit, as deltas or rude edits.</summary>
+    /// <summary><c>hotReloadUpdate</c>: the edits since the session's start or last commit, as deltas or rude edits.</summary>
     public Task<HotReloadUpdateResult> HotReloadUpdateAsync(string session, CancellationToken cancellationToken, HotReloadActiveStatement[]? activeStatements = null) =>
         InvokeRequired(Methods.HotReloadUpdate, server => server.HotReloadUpdateAsync(new HotReloadSessionParams(session, activeStatements), cancellationToken), cancellationToken);
 
-    /// <summary><c>codalus/hotReload/commit</c>: the debugger applied the last update.</summary>
+    /// <summary><c>hotReloadCommit</c>: the debugger applied the last update.</summary>
     public Task<bool> HotReloadCommitAsync(string session, CancellationToken cancellationToken) =>
         Invoke(server => server.HotReloadCommitAsync(new HotReloadSessionParams(session), cancellationToken), cancellationToken);
 
-    /// <summary><c>codalus/hotReload/discard</c>: the last update wasn't applied.</summary>
+    /// <summary><c>hotReloadDiscard</c>: the last update wasn't applied.</summary>
     public Task<bool> HotReloadDiscardAsync(string session, CancellationToken cancellationToken) =>
         Invoke(server => server.HotReloadDiscardAsync(new HotReloadSessionParams(session), cancellationToken), cancellationToken);
 
-    /// <summary><c>codalus/hotReload/end</c>: the debugged program ended.</summary>
+    /// <summary><c>hotReloadEnd</c>: the debugged program ended.</summary>
     public Task<bool> HotReloadEndAsync(string session, CancellationToken cancellationToken) =>
         Invoke(server => server.HotReloadEndAsync(new HotReloadSessionParams(session), cancellationToken), cancellationToken);
 
@@ -782,7 +782,7 @@ public sealed class LanguageHostClient : IAsyncDisposable
         Invoke(server => server.CodeMetricsAsync(new CodeMetricsParams(uri is null ? null : new TextDocumentIdentifier(uri)), cancellationToken), cancellationToken);
 
     /// <summary>Code Cleanup of a document (our C# host only): the edit, or null.</summary>
-    /// <summary><c>codalus/pasteImports</c>: the usings pasted code needs (null: none, or not a C#/VB document).</summary>
+    /// <summary><c>pasteImports</c>: the usings pasted code needs (null: none, or not a C#/VB document).</summary>
     public Task<WorkspaceEdit?> PasteImportsAsync(string uri, Protocol.Range range, string[]? namespaces, CancellationToken cancellationToken) =>
         Invoke(server => server.PasteImportsAsync(new PasteImportsParams(new TextDocumentIdentifier(uri), range, namespaces), cancellationToken), cancellationToken);
 

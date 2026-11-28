@@ -513,7 +513,7 @@ public sealed class ReferencesViewModel : ObservableObject
 
     // ------------------------------------------------------------------ results
 
-    /// <summary>Shows classified references (<c>codalus/references</c>) to <paramref name="symbol"/>.</summary>
+    /// <summary>Shows classified references (<c>referenceItems</c>) to <paramref name="symbol"/>.</summary>
     public void Show(string symbol, IReadOnlyList<ReferenceItem> items)
     {
         _references.Clear();

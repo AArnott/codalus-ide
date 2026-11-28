@@ -7,7 +7,7 @@ namespace Codalus.Plugins.Host.Proposed;
 
 /// <summary>
 /// The host's language model providers (ADR 0062): registrations go to the shell, the shell's <c>languageModels/*</c>
-/// requests come to the provider they name, and a chat's parts go back as <c>languageModels/chatPart</c> notifications
+/// requests come to the provider they name, and a chat's parts go back as <c>languageModelChatPart</c> notifications
 /// before the request's response.
 /// </summary>
 internal sealed class HostLanguageModelRegistry(PluginHostServer server) : IPluginLanguageModelsRpc

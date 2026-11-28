@@ -9,13 +9,10 @@ namespace Codalus.LanguageServices.Protocol;
 [GenerateShape(IncludeMethods = MethodShapeFlags.PublicInstance)]
 public partial interface ILanguageServerLifecycleRpc
 {
-    [MethodShape(Name = Methods.Initialize)]
     Task<InitializeResult> InitializeAsync(InitializeParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.Initialized)]
     void Initialized(EmptyObject parameters);
 
-    [MethodShape(Name = Methods.Shutdown)]
     Task<JsonElement?> ShutdownAsync(CancellationToken cancellationToken = default);
 
     [MethodShape(Name = Methods.Exit)]
@@ -54,13 +51,10 @@ public partial interface IMarkupLanguageServerRpc : ILanguageServerLifecycleRpc
 [GenerateShape(IncludeMethods = MethodShapeFlags.PublicInstance)]
 public partial interface ILanguageServerRpc : IMarkupLanguageServerRpc
 {
-    [MethodShape(Name = Methods.ProjectsUpdate)]
     void ProjectsUpdate(ProjectsUpdateParams parameters);
 
-    [MethodShape(Name = Methods.ProjectsRemove)]
     void ProjectsRemove(ProjectsRemoveParams parameters);
 
-    [MethodShape(Name = Methods.SqlContext)]
     void SqlContext(SqlContextParams parameters);
 
     [MethodShape(Name = Methods.CompletionResolve)]
@@ -87,7 +81,6 @@ public partial interface ILanguageServerRpc : IMarkupLanguageServerRpc
     [MethodShape(Name = Methods.SemanticTokensRange)]
     Task<SemanticTokens> SemanticTokensRangeAsync(SemanticTokensRangeParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.DocumentOptions)]
     Task<DocumentOptions?> DocumentOptionsAsync(DocumentOptionsParams parameters, CancellationToken cancellationToken = default);
 
     [MethodShape(Name = Methods.References)]
@@ -105,7 +98,6 @@ public partial interface ILanguageServerRpc : IMarkupLanguageServerRpc
     [MethodShape(Name = Methods.CodeActionResolve)]
     Task<CodeAction> CodeActionResolveAsync(CodeAction parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.CodeActionOptions)]
     Task<CodeActionOptions?> CodeActionOptionsAsync(CodeActionOptionsParams parameters, CancellationToken cancellationToken = default);
 
     [MethodShape(Name = Methods.Formatting)]
@@ -120,31 +112,22 @@ public partial interface ILanguageServerRpc : IMarkupLanguageServerRpc
     [MethodShape(Name = Methods.WorkspaceSymbol)]
     Task<SymbolInformation[]?> WorkspaceSymbolAsync(WorkspaceSymbolParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.SymbolIndex)]
     Task<SymbolIndexResult?> SymbolIndexAsync(SymbolIndexParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.ExternalSymbols)]
     Task<SymbolInformation[]?> ExternalSymbolsAsync(ExternalSymbolsParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.MetadataText)]
     Task<MetadataText?> MetadataTextAsync(MetadataTextParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.SourceGeneratedText)]
     Task<SourceGeneratedText?> SourceGeneratedTextAsync(SourceGeneratedTextParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.GeneratedDocuments)]
     Task<GeneratedDocumentsResult> GeneratedDocumentsAsync(GeneratedDocumentsParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.Browse)]
     Task<BrowseResult> BrowseAsync(BrowseParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.BrowseDescribe)]
     Task<BrowseDescription?> BrowseDescribeAsync(BrowseDescribeParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.TestCandidates)]
     Task<TestCandidatesResult> TestCandidatesAsync(TestCandidatesParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.TypeOutline)]
     Task<TypeOutline?> TypeOutlineAsync(TypeOutlineParams parameters, CancellationToken cancellationToken = default);
 
     [MethodShape(Name = Methods.DocumentSymbol)]
@@ -168,13 +151,10 @@ public partial interface ILanguageServerRpc : IMarkupLanguageServerRpc
     [MethodShape(Name = Methods.TypeHierarchySubtypes)]
     Task<TypeHierarchyItem[]?> TypeHierarchySubtypesAsync(TypeHierarchyParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.GoToBase)]
     Task<Location[]?> GoToBaseAsync(TextDocumentPositionParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.InheritanceMargin)]
     Task<InheritanceMarginItem[]?> InheritanceMarginAsync(InheritanceMarginParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.SymbolInfo)]
     Task<SymbolDetails?> SymbolInfoAsync(TextDocumentPositionParams parameters, CancellationToken cancellationToken = default);
 
     [MethodShape(Name = Methods.InlineValue)]
@@ -192,58 +172,40 @@ public partial interface ILanguageServerRpc : IMarkupLanguageServerRpc
     [MethodShape(Name = Methods.SelectionRange)]
     Task<SelectionRange[]?> SelectionRangeAsync(SelectionRangeParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.CodeCleanup)]
     Task<WorkspaceEdit?> CodeCleanupAsync(CodeCleanupParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.PasteImports)]
     Task<WorkspaceEdit?> PasteImportsAsync(PasteImportsParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.DocCommentTemplate)]
     Task<DocCommentTemplate?> DocCommentTemplateAsync(TextDocumentPositionParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.ReferenceItems)]
     Task<ReferenceItemsResult?> ReferenceItemsAsync(TextDocumentPositionParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.SyntaxTree)]
     Task<SyntaxTreeResult?> SyntaxTreeAsync(SyntaxTreeParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.CodeMetrics)]
     Task<CodeMetricsResult?> CodeMetricsAsync(CodeMetricsParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.HotReloadStart)]
     Task<bool> HotReloadStartAsync(HotReloadStartParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.HotReloadUpdate)]
     Task<HotReloadUpdateResult> HotReloadUpdateAsync(HotReloadSessionParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.HotReloadCommit)]
     Task<bool> HotReloadCommitAsync(HotReloadSessionParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.HotReloadDiscard)]
     Task<bool> HotReloadDiscardAsync(HotReloadSessionParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.HotReloadEnd)]
     Task<bool> HotReloadEndAsync(HotReloadSessionParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.CompileExpression)]
     Task<CompileExpressionResult> CompileExpressionAsync(CompileExpressionParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.AspNetEndpoints)]
     Task<AspNetEndpointsResult> AspNetEndpointsAsync(AspNetEndpointsParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.EfContexts)]
     Task<EfDiscoveredContextsResult> EfContextsAsync(EfContextsParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.WinFormsRead)]
     Task<WinFormsReadResult> WinFormsReadAsync(WinFormsReadParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.WinFormsEdit)]
     Task<WinFormsEditResult> WinFormsEditAsync(WinFormsEditParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.WinFormsToolbox)]
     Task<WinFormsToolboxResult> WinFormsToolboxAsync(WinFormsToolboxParams parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = Methods.XamlLogicalTree)]
     Task<XamlLogicalTreeResult> XamlLogicalTreeAsync(XamlLogicalTreeParams parameters, CancellationToken cancellationToken = default);
 }
 
@@ -267,7 +229,6 @@ public partial interface ILanguageClientRpc
     [MethodShape(Name = Methods.PublishDiagnostics)]
     void PublishDiagnostics(PublishDiagnosticsParams parameters);
 
-    [MethodShape(Name = Methods.WorkspaceStatus)]
     void WorkspaceStatus(WorkspaceStatusParams parameters);
 
     [MethodShape(Name = Methods.LogMessage)]
@@ -294,7 +255,6 @@ public partial interface ILanguageClientRpc
     [MethodShape(Name = "window/showMessageRequest")]
     Task<JsonElement?> ShowMessageRequestAsync(JsonElement parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = "codalus/msbuild/property")]
     Task<EvaluatedPropertyResult?> EvaluatePropertyAsync(EvaluatePropertyParams parameters, CancellationToken cancellationToken = default);
 }
 

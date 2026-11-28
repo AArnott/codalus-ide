@@ -100,7 +100,7 @@ public sealed class IdeToolsTests : IDisposable
 
         var input = new StringReader(string.Join('\n',
             """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}""",
-            """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""",
+            """{"jsonrpc":"2.0","id":2,"method":"packageTools","params":{}}""",
             """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"browser_screenshot","arguments":{}}}""",
             """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"find_symbols","arguments":{"query":"x"}}}""",
             """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"nope","arguments":{}}}"""));
@@ -121,7 +121,7 @@ public sealed class IdeToolsTests : IDisposable
     [Fact]
     public async Task Without_a_running_ide_the_list_is_the_built_in_one()
     {
-        var input = new StringReader("""{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}""");
+        var input = new StringReader("""{"jsonrpc":"2.0","id":1,"method":"packageTools","params":{}}""");
         var output = new StringWriter();
         var server = new McpStdioServer(input, output, _ => throw new McpException("Codalus IDE isn't running."), (_, _, _) => throw new McpException("Codalus IDE isn't running."));
         await server.RunAsync(TestContext.Current.CancellationToken);

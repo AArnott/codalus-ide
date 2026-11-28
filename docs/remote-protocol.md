@@ -39,31 +39,31 @@ Channel 0 carries Nerdbank.JsonRpc's MessagePack messages, each preceded by a fo
 
 | Request | The channel carries |
 |---|---|
-| `process/spawn` | the process's stdin (client → server) and stdout (server → client); a `Close` from the client closes stdin |
-| `pty/open` | the terminal's input and output bytes |
-| `tunnel/open` | a TCP connection the server made to a port on its machine |
+| `spawn` | the process's stdin (client → server) and stdout (server → client); a `Close` from the client closes stdin |
+| `ptyOpen` | the terminal's input and output bytes |
+| `openTunnel` | a TCP connection the server made to a port on its machine |
 
 ## Methods (client → server)
 
 | Method | Params | Result |
 |---|---|---|
-| `server/hello` | `{ clientVersion, protocolVersion }` | `{ serverVersion, protocolVersion, os, architecture, processId, home, user, dotnet?, dotnetVersion?, shell, serverFolder }`. Another protocol is an error. The client also refuses another server version. |
-| `process/spawn` | `{ channel, fileName, arguments[], workingDirectory?, environment?, toolTelemetryOptOut? }` | `{ processId }`. `fileName` `dotnet` is the server's `dotnet`; a `.dll` runs on it. With `toolTelemetryOptOut` (one of the IDE's hosts, M59), the server adds the tools' telemetry opt-outs its own environment doesn't set. |
-| `process/kill` | `{ channel }` | `{}`: the process tree, or the terminal. |
-| `pty/open` | `{ channel, fileName?, arguments[], workingDirectory?, environment?, columns, rows }` | `{ processId }`. No `fileName`: the user's login shell with `-l`. The environment is added to the server's own, with `TERM=xterm-256color`. A missing folder is the home folder. |
-| `pty/resize` | `{ channel, columns, rows }` | `{}` |
-| `fs/stat` | `{ path }` | `{ exists, isDirectory, size, modified }` (Unix ms) |
-| `fs/readFile` | `{ path }` | `{ content }` (MessagePack binary bytes, not base64) |
-| `fs/writeFile` | `{ path, content }` (binary bytes) | `{}`: through a temporary file in the same folder, then a replace; folders are created |
-| `fs/readDirectory` | `{ path }` | `{ entries: [{ name, isDirectory, size, modified }] }` sorted by name |
-| `fs/createDirectory` | `{ path }` | `{}` |
-| `fs/delete` | `{ path, recursive }` | `{}` |
-| `fs/rename` | `{ source, target, overwrite }` | `{}` |
-| `fs/watch` | `{ id, path, recursive }` | `{}`: a file or a folder; changes come as `fs/changed`, gathered for 100 ms |
-| `fs/unwatch` | `{ id }` | `{}` |
-| `ports/list` | `{}` | `{ ports: [{ port, address, processId?, processName? }] }` in the LISTEN state |
-| `ports/watch` | `{ enabled, intervalMilliseconds }` | `{}`: `ports/changed` when the set changes, and once at the start |
-| `tunnel/open` | `{ channel, host, port }` | `{}` once connected, or an error when nothing accepts there |
+| `hello` | `{ clientVersion, protocolVersion }` | `{ serverVersion, protocolVersion, os, architecture, processId, home, user, dotnet?, dotnetVersion?, shell, serverFolder }`. Another protocol is an error. The client also refuses another server version. |
+| `spawn` | `{ channel, fileName, arguments[], workingDirectory?, environment?, toolTelemetryOptOut? }` | `{ processId }`. `fileName` `dotnet` is the server's `dotnet`; a `.dll` runs on it. With `toolTelemetryOptOut` (one of the IDE's hosts, M59), the server adds the tools' telemetry opt-outs its own environment doesn't set. |
+| `kill` | `{ channel }` | `{}`: the process tree, or the terminal. |
+| `ptyOpen` | `{ channel, fileName?, arguments[], workingDirectory?, environment?, columns, rows }` | `{ processId }`. No `fileName`: the user's login shell with `-l`. The environment is added to the server's own, with `TERM=xterm-256color`. A missing folder is the home folder. |
+| `ptyResize` | `{ channel, columns, rows }` | `{}` |
+| `stat` | `{ path }` | `{ exists, isDirectory, size, modified }` (Unix ms) |
+| `readFile` | `{ path }` | `{ content }` (MessagePack binary bytes, not base64) |
+| `writeFile` | `{ path, content }` (binary bytes) | `{}`: through a temporary file in the same folder, then a replace; folders are created |
+| `readDirectory` | `{ path }` | `{ entries: [{ name, isDirectory, size, modified }] }` sorted by name |
+| `createDirectory` | `{ path }` | `{}` |
+| `delete` | `{ path, recursive }` | `{}` |
+| `rename` | `{ source, target, overwrite }` | `{}` |
+| `watch` | `{ id, path, recursive }` | `{}`: a file or a folder; changes come as `changed`, gathered for 100 ms |
+| `unwatch` | `{ id }` | `{}` |
+| `listPorts` | `{}` | `{ ports: [{ port, address, processId?, processName? }] }` in the LISTEN state |
+| `watchPorts` | `{ enabled, intervalMilliseconds }` | `{}`: `portsChanged` when the set changes, and once at the start |
+| `openTunnel` | `{ channel, host, port }` | `{}` once connected, or an error when nothing accepts there |
 | `shutdown` | — | `null`, after every process and terminal it started was ended |
 | `exit` | notification | the server exits |
 
@@ -73,11 +73,11 @@ A missing path is error `-32010` (`RemoteMethods.FileNotFound`), which `RemoteFi
 
 | Method | Params |
 |---|---|
-| `process/stderr` | `{ channel, line }` |
-| `process/exited` | `{ channel, exitCode? }`: after the process exited and its stdout drained (2 s at most); also for a terminal |
-| `fs/changed` | `{ id, changes: [{ path, kind }] }`; `kind` is `created`, `changed` or `deleted`, a rename is both |
-| `ports/changed` | `{ ports: [...] }`, as `ports/list` |
+| `stderr` | `{ channel, line }` |
+| `exited` | `{ channel, exitCode? }`: after the process exited and its stdout drained (2 s at most); also for a terminal |
+| `changed` | `{ id, changes: [{ path, kind }] }`; `kind` is `created`, `changed` or `deleted`, a rename is both |
+| `portsChanged` | `{ ports: [...] }`, as `listPorts` |
 
 ## Paths
 
-The server sees only its own machine's paths. The client maps them as ADR 0050 describes: in the arguments of `process/spawn` and `pty/open`, in file-system requests, and in the host channels it reads and writes (`RemotePathMap`, `MappedRpcStream`). Codalus-owned host channels use MessagePack; external language servers retain their JSON framing. Mapping rewrites string values, never map keys or large document strings; binary file contents are left untouched.
+The server sees only its own machine's paths. The client maps them as ADR 0050 describes: in the arguments of `spawn` and `ptyOpen`, in file-system requests, and in the host channels it reads and writes (`RemotePathMap`, `MappedRpcStream`). Codalus-owned host channels use MessagePack; external language servers retain their JSON framing. Mapping rewrites string values, never map keys or large document strings; binary file contents are left untouched.

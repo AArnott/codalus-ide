@@ -35,7 +35,7 @@ public sealed partial class RemoteServer(ChannelMultiplexer multiplexer, JsonRpc
 
     public Task ShutdownAsync(CancellationToken cancellationToken) => StopAllAsync();
 
-    public void ExitHost() => _exit.TrySetResult();
+    public void ExitNotification() => _exit.TrySetResult();
 
     public Task<HelloResult> HelloAsync(HelloParams parameters, CancellationToken cancellationToken) =>
         Task.FromResult(Hello(parameters));

@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.Text;
 namespace Codalus.LanguageServices.Host.Features;
 
 /// <summary>
-/// <c>codalus/typeOutline</c>: the type around a position and its public methods, from syntax (types as written). Used
+/// <c>typeOutline</c>: the type around a position and its public methods, from syntax (types as written). Used
 /// by Create Unit Tests (ADR 0010) to generate a test class.
 /// </summary>
 internal static class TypeOutlineFeature

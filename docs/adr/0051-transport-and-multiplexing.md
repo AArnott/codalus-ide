@@ -62,7 +62,11 @@ four-byte big-endian message length. The outer multiplexer and its flow-control 
 preamble advertises protocol **2**; a client rejects a different protocol before starting the binary RPC channel.
 External LSP, ACP and DAP processes retain their standard JSON encodings and framing.
 
-RPC contracts are interfaces with generated proxies and PolyType method/DTO shapes. The RPC-only
+RPC contracts are interfaces with generated proxies and PolyType method/DTO shapes.
+Codalus-owned endpoints use the default camelCase method transform instead of per-method naming attributes;
+the shared transform maps `ExitNotification` to `exit` for supervision. Standard LSP, ACP and MTP names remain
+explicit where their wire names differ. Named constants and raw peers follow the generated names.
+The RPC-only
 `RemoteJsonContext` is removed; source-generated System.Text.Json metadata remains only where non-RPC serialization
 still requires it. File contents are MessagePack binary values rather than base64 JSON strings. `MappedRpcStream`
 rewrites JSON or MessagePack host paths according to the explicitly selected framing.

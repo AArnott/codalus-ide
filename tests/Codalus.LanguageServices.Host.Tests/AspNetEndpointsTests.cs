@@ -8,7 +8,7 @@ public sealed class WebFixture : LanguageFixture
     protected override (string Sample, string Solution, int Projects) Sample => ("Web", "Web.slnx", 1);
 }
 
-/// <summary><c>codalus/aspnet/endpoints</c> (M15a): minimal APIs with groups and controller attribute routes.</summary>
+/// <summary><c>aspNetEndpoints</c> (M15a): minimal APIs with groups and controller attribute routes.</summary>
 public sealed class AspNetEndpointsTests(WebFixture web) : IClassFixture<WebFixture>
 {
     private static int Line(string file, string marker) =>

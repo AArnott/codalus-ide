@@ -16,8 +16,8 @@ public sealed record ScaffoldResult(IReadOnlyList<string> Created, IReadOnlyList
 
 /// <summary>
 /// "Add New Scaffolded Item" (ADR 0041): runs a <see cref="Scaffolder"/> in a project. SDK item templates go through
-/// <c>templates/instantiate</c>; Entity Framework and Identity scaffolders run the user's
-/// <c>dotnet aspnet-codegenerator</c> in the build host (<c>scaffold/run</c>, trusted solutions only); the empty endpoint
+/// <c>itemInstantiate</c>; Entity Framework and Identity scaffolders run the user's
+/// <c>dotnet aspnet-codegenerator</c> in the build host (<c>scaffoldRun</c>, trusted solutions only); the empty endpoint
 /// group is written here. UI-agnostic; events arrive on any thread.
 /// </summary>
 public sealed class ScaffoldingService

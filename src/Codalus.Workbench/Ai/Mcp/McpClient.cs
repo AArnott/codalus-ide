@@ -134,7 +134,7 @@ public sealed class McpClient : IAsyncDisposable
         do
         {
             var page = cursor;
-            var result = await RequestAsync("tools/list", w =>
+            var result = await RequestAsync("packageTools", w =>
             {
                 if (page is not null)
                 {

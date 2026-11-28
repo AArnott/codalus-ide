@@ -7,17 +7,17 @@ namespace Codalus.Projects.Protocol;
 /// </summary>
 public static class BuildDepthMethods
 {
-    public const string Batch = "build/batch";
-    public const string UpToDate = "build/upToDate";
-    public const string Timings = "build/timings";
+    public const string Batch = "buildDepthBatch";
+    public const string UpToDate = "buildDepthUpToDate";
+    public const string Timings = "buildDepthTimings";
 
-    public const string GetBuildEvents = "buildEvents/get";
-    public const string SetBuildEvents = "buildEvents/set";
+    public const string GetBuildEvents = "buildDepthGetBuildEvents";
+    public const string SetBuildEvents = "buildDepthSetBuildEvents";
 
-    public const string OpenBinaryLog = "binlog/open";
-    public const string BinaryLogChildren = "binlog/children";
-    public const string SearchBinaryLog = "binlog/search";
-    public const string CloseBinaryLog = "binlog/close";
+    public const string OpenBinaryLog = "buildDepthOpenBinaryLog";
+    public const string BinaryLogChildren = "buildDepthBinaryLogChildren";
+    public const string SearchBinaryLog = "buildDepthSearchBinaryLog";
+    public const string CloseBinaryLog = "buildDepthCloseBinaryLog";
 }
 
 /// <summary>MSBuild verbosities for the Output window and the build log file.</summary>

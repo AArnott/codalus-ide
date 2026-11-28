@@ -81,6 +81,61 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData(JsonRpcFraming.MessagePack)]
+    [InlineData(JsonRpcFraming.ContentLength)]
+    public async Task A_disposed_connection_that_serialized_a_typed_request_is_collected(JsonRpcFraming framing)
+    {
+        var (facade, library) = await DisposedConnectionAsync(framing, TestContext.Current.CancellationToken);
+        for (var attempt = 0; attempt < 20 && (facade.IsAlive || library.IsAlive); attempt++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+        Assert.False(library.IsAlive, "The disposed Nerdbank.JsonRpc connection is still reachable.");
+        Assert.False(facade.IsAlive, "The disposed supervision facade is still reachable.");
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<(WeakReference Facade, WeakReference Library)> DisposedConnectionAsync(JsonRpcFraming framing, CancellationToken cancellationToken)
+    {
+        var toServer = new Pipe();
+        var toClient = new Pipe();
+        await using var client = new JsonRpcConnection(toClient.Reader.AsStream(), toServer.Writer.AsStream(), framing);
+        await using var server = new JsonRpcConnection(toServer.Reader.AsStream(), toClient.Writer.AsStream(), framing);
+        server.OnRequest("echo", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
+        client.Start();
+        server.Start();
+        await client.InvokeAsync("echo", new Ping("value"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, cancellationToken);
+        var library = typeof(JsonRpcConnection).GetField("_rpc", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(client)!;
+        return (new WeakReference(client), new WeakReference(library));
+    }
+
+    [Theory]
+    [InlineData(JsonRpcFraming.MessagePack)]
+    [InlineData(JsonRpcFraming.ContentLength)]
+    public async Task Generated_requests_preserve_scalar_and_array_arguments_and_accept_supervision_exit(JsonRpcFraming framing)
+    {
+        if (framing == JsonRpcFraming.ContentLength)
+        {
+            await UseJsonAsync();
+        }
+
+        var target = new ArgumentKindsTarget();
+        _b.AddRpcTarget<IArgumentKindsRpc>(target);
+        var client = _a.Attach<IArgumentKindsRpc>();
+        _a.Start();
+        _b.Start();
+
+        Assert.Equal("value", await _a.SendAsync(() => client.EchoAsync("value", Timeout()), Timeout()));
+        var values = await _a.SendAsync(() => client.EchoArrayAsync([1, 2, 3], Timeout()), Timeout());
+        Assert.Equal([1, 2, 3], values);
+        await _a.NotifyAsync("exit", Timeout());
+        await target.Exited.Task.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_submission_after_the_peer_closes_waits_for_its_startup_failure(bool notification)
@@ -438,6 +493,9 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         using var cts = new CancellationTokenSource();
         var cancelling = new CancelOnFirstWriteStream(_aToB.Writer.AsStream(), cts);
         await using var a = new JsonRpcConnection(_bToA.Reader.AsStream(), cancelling);
+        var failures = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        a.HandlerFailed += (_, error) => failures.Enqueue($"client: {error}");
+        _b.HandlerFailed += (_, error) => failures.Enqueue($"server: {error}");
         _b.OnRequest("echo", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
         a.Start();
         _b.Start();
@@ -451,7 +509,18 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         {
         }
 
-        var next = await a.InvokeAsync("echo", new Ping("second"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
+        Pong next;
+        try
+        {
+            next = await a.InvokeAsync("echo", new Ping("second"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
+        }
+        catch (Exception error)
+        {
+            // Preserve the state missing from the macOS failure (CI run 46095112500).
+            throw new InvalidOperationException(
+                $"Second request failed after cancellation during writing. Writes: {cancelling.WriteCount}; client: {a.Describe()}; server: {_b.Describe()}; errors: {string.Join(Environment.NewLine, failures)}",
+                error);
+        }
 
         Assert.Equal("second", next.Text);
     }
@@ -1154,6 +1223,10 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
 
     private sealed class CancelOnFirstWriteStream(Stream inner, CancellationTokenSource cancel) : Stream
     {
+        private int _writeCount;
+
+        public int WriteCount => Volatile.Read(ref _writeCount);
+
         public override bool CanRead => false;
 
         public override bool CanSeek => false;
@@ -1178,6 +1251,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
 
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref _writeCount);
             cancellationToken.ThrowIfCancellationRequested();
             await inner.WriteAsync(buffer, cancellationToken);
             await cancel.CancelAsync();

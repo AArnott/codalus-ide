@@ -21,7 +21,7 @@ internal sealed partial class SolutionSession
     /// <summary>The Entity Framework scaffolders need it (not only <c>Microsoft.EntityFrameworkCore.Design</c>).</summary>
     public const string EfToolsPackage = "Microsoft.EntityFrameworkCore.Tools";
 
-    /// <summary>The generators <c>scaffold/run</c> accepts.</summary>
+    /// <summary>The generators <c>scaffoldRun</c> accepts.</summary>
     internal static readonly string[] Generators = ["controller", "view", "razorpage", "area", "identity", "minimalapi", "blazor", "blazor-identity"];
 
     private static readonly TimeSpan s_scaffoldTimeout = TimeSpan.FromMinutes(10);

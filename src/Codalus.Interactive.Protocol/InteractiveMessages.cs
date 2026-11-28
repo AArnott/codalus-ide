@@ -12,23 +12,23 @@ public static class InteractiveMethods
     public const string ProtocolVersion = "1";
 
     /// <summary>Starts a new script state (references, usings, <c>#load</c> files). Also the first request after a (re)start.</summary>
-    public const string Reset = "repl/reset";
+    public const string Reset = "reset";
 
     /// <summary>Runs one submission on the current state.</summary>
-    public const string Execute = "repl/execute";
+    public const string Execute = "execute";
 
     /// <summary>Host → shell notification: text a submission wrote to <c>Console.Out</c> or <c>Console.Error</c>.</summary>
-    public const string Output = "repl/output";
+    public const string Output = "output";
 
     /// <summary>Whether the text is a complete submission (Enter runs it) or needs more lines.</summary>
-    public const string IsComplete = "repl/isComplete";
+    public const string IsComplete = "isComplete";
 
-    public const string Completion = "repl/completion";
+    public const string Completion = "completion";
 
-    public const string SignatureHelp = "repl/signatureHelp";
+    public const string SignatureHelp = "signatureHelp";
 
     /// <summary>Semantic tokens of a pending submission, LSP-encoded with the legend of <see cref="TokenTypes"/>.</summary>
-    public const string Tokens = "repl/tokens";
+    public const string Tokens = "tokens";
 
     public const string Shutdown = "shutdown";
 

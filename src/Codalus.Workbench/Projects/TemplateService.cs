@@ -34,7 +34,7 @@ public sealed record TemplateExportRequest(
 /// <c>dotnet new</c>'s templates from the workbench (ADR 0033): the item templates for Add New Item, the installed template
 /// packages and their updates, install and uninstall, and Export Template. It runs the <c>dotnet</c> CLI in a neutral
 /// folder: listing and installing run no workspace code. Instantiating a template into a project is the build host's
-/// (<c>templates/instantiate</c>). With a hive (<c>CODALUS_TEMPLATE_HIVE</c>, tests) the CLI uses its own settings folder.
+/// (<c>itemInstantiate</c>). With a hive (<c>CODALUS_TEMPLATE_HIVE</c>, tests) the CLI uses its own settings folder.
 /// It is also New Project's CLI (<see cref="ITemplateCli"/>, ADR 0082): listing templates and creating projects run here,
 /// in the same neutral folder, so both use the same SDK.
 /// </summary>

@@ -8,7 +8,7 @@ using Microsoft.CodeAnalysis.Text;
 namespace Codalus.LanguageServices.Host.Features;
 
 /// <summary>
-/// <c>codalus/testCandidates</c> (ADR 0010): test methods and classes by attribute name, from syntax only. Attribute
+/// <c>testCandidates</c> (ADR 0010): test methods and classes by attribute name, from syntax only. Attribute
 /// names are matched without their namespace and <c>Attribute</c> suffix, so custom attributes that follow the usual
 /// naming (<c>SkippableFact</c>, <c>AvaloniaTheory</c>, <c>UITestMethod</c>) are found too.
 /// </summary>

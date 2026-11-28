@@ -40,7 +40,7 @@ public sealed class HeadlessMcpTests
         await ide.InitializeAsync();
 
         // The same tools as a window's, the desktop app's too.
-        var tools = (await ide.RequestAsync("tools/list", "{}")).GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToList();
+        var tools = (await ide.RequestAsync("packageTools", "{}")).GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToList();
         Assert.Contains("get_solution", tools);
         Assert.Contains("desktop_app_input", tools);
         Assert.Contains("run_command", tools);

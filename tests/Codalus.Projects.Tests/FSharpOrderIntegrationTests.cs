@@ -6,7 +6,7 @@ namespace Codalus.Projects.Tests;
 
 /// <summary>
 /// F#'s compile order (M36, ADR 0067) through the real build host, on a copy of samples/FSharp: items come in compile
-/// order, <c>items/move</c> reorders <c>Compile</c> items in the project file, a new file goes before a program's last
+/// order, <c>itemMove</c> reorders <c>Compile</c> items in the project file, a new file goes before a program's last
 /// file, and a signature file is a <c>Compile</c> item.
 /// </summary>
 public sealed class FSharpOrderIntegrationTests : IAsyncLifetime

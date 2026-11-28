@@ -11,94 +11,94 @@ public static class PluginMethods
 
     // shell → host
     public const string Initialize = "initialize";
-    public const string LoadPlugins = "plugins/load";
-    public const string ActivatePlugin = "plugins/activate";
-    public const string DeactivatePlugin = "plugins/deactivate";
-    public const string ExecuteCommand = "commands/execute";
-    public const string GetTreeChildren = "treeView/getChildren";
-    public const string SettingsDidChange = "settings/didChange";
+    public const string LoadPlugins = "loadPlugins";
+    public const string ActivatePlugin = "activatePlugin";
+    public const string DeactivatePlugin = "deactivatePlugin";
+    public const string ExecuteCommand = "executeCommand";
+    public const string GetTreeChildren = "getTreeChildren";
+    public const string SettingsDidChange = "settingsDidChange";
     public const string Shutdown = "shutdown";
     public const string Exit = "exit";
 
     // host → shell
-    public const string RegisterCommand = "commands/register";
-    public const string UnregisterCommand = "commands/unregister";
-    public const string ExecuteCommandInShell = "commands/executeInShell";
-    public const string ShowNotification = "window/showNotification";
+    public const string RegisterCommand = "registerCommand";
+    public const string UnregisterCommand = "unregisterCommand";
+    public const string ExecuteCommandInShell = "executeCommandInShell";
+    public const string ShowNotification = "showNotification";
 
     /// <summary>Since API 0.1.1.</summary>
-    public const string ShowQuickPick = "window/showQuickPick";
+    public const string ShowQuickPick = "showQuickPick";
 
     /// <summary>Since API 0.1.1.</summary>
-    public const string ShowInputBox = "window/showInputBox";
+    public const string ShowInputBox = "showInputBox";
 
-    /// <summary>Host → shell: a plugin's task starts (API 1.0); <c>window/progressReport</c> and <c>window/progressEnd</c> follow.</summary>
-    public const string ProgressStart = "window/progressStart";
-    public const string ProgressReport = "window/progressReport";
-    public const string ProgressEnd = "window/progressEnd";
+    /// <summary>Host → shell: a plugin's task starts (API 1.0); <c>progressReport</c> and <c>progressEnd</c> follow.</summary>
+    public const string ProgressStart = "progressStart";
+    public const string ProgressReport = "progressReport";
+    public const string ProgressEnd = "progressEnd";
 
     /// <summary>Shell → host: the user cancelled a cancellable task.</summary>
-    public const string ProgressCancel = "window/progressCancel";
+    public const string ProgressCancel = "progressCancel";
 
     /// <summary>Host → shell: a declarative view's content (API 1.0).</summary>
-    public const string ViewSet = "view/set";
+    public const string ViewSet = "viewSet";
 
     /// <summary>Shell → host (request): the user acted in a declarative view.</summary>
-    public const string ViewEvent = "view/event";
+    public const string ViewEvent = "viewEvent";
 
     /// <summary>Shell → host (request): a file opens in the plugin's custom editor.</summary>
-    public const string CustomEditorOpen = "customEditor/open";
+    public const string CustomEditorOpen = "customEditorOpen";
 
     /// <summary>Shell → host: a custom editor's document closed.</summary>
-    public const string CustomEditorClose = "customEditor/close";
+    public const string CustomEditorClose = "customEditorClose";
 
     /// <summary>Host → shell: a custom editor's file has new text.</summary>
-    public const string CustomEditorSetText = "customEditor/setText";
+    public const string CustomEditorSetText = "customEditorSetText";
 
-    /// <summary>Host → shell: a plugin serves a file system scheme (API 1.0), or stops (<c>fs/unregister</c>).</summary>
-    public const string FsRegister = "fs/register";
-    public const string FsUnregister = "fs/unregister";
+    /// <summary>Host → shell: a plugin serves a file system scheme (API 1.0), or stops (<c>fsUnregister</c>).</summary>
+    public const string FsRegister = "fsRegister";
+    public const string FsUnregister = "fsUnregister";
 
     /// <summary>Host → shell: files of a scheme changed.</summary>
-    public const string FsChanged = "fs/changed";
+    public const string FsChanged = "fsChanged";
 
     /// <summary>Host → shell: a source control provider (API 1.0) comes, shows its state, or goes.</summary>
-    public const string ScmRegister = "scm/register";
-    public const string ScmUpdate = "scm/update";
-    public const string ScmUnregister = "scm/unregister";
+    public const string ScmRegister = "scmRegister";
+    public const string ScmUpdate = "scmUpdate";
+    public const string ScmUnregister = "scmUnregister";
 
     /// <summary>Shell → host (requests): commit with the message; a file's original.</summary>
-    public const string ScmAccept = "scm/accept";
-    public const string ScmOriginal = "scm/original";
+    public const string ScmAccept = "scmAccept";
+    public const string ScmOriginal = "scmOriginal";
 
     /// <summary>Host → shell: an authentication provider is offered (API 1.0), withdrawn, or its sessions changed.</summary>
-    public const string AuthRegister = "auth/register";
-    public const string AuthUnregister = "auth/unregister";
-    public const string AuthSessionsChanged = "auth/sessionsChanged";
+    public const string AuthRegister = "authRegister";
+    public const string AuthUnregister = "authUnregister";
+    public const string AuthSessionsChanged = "authSessionsChanged";
 
     /// <summary>Host → shell (request): a plugin asks for a session of a provider.</summary>
-    public const string AuthGetSession = "auth/getSession";
+    public const string AuthGetSession = "authGetSession";
 
     /// <summary>Shell → host (requests): a provider's operations.</summary>
-    public const string AuthGetSessions = "auth/getSessions";
-    public const string AuthCreateSession = "auth/createSession";
-    public const string AuthRemoveSession = "auth/removeSession";
+    public const string AuthGetSessions = "authGetSessions";
+    public const string AuthCreateSession = "authCreateSession";
+    public const string AuthRemoveSession = "authRemoveSession";
 
     /// <summary>Shell → host (requests): the provider's operations.</summary>
-    public const string FsStat = "fs/stat";
-    public const string FsReadDirectory = "fs/readDirectory";
-    public const string FsReadFile = "fs/readFile";
-    public const string FsWriteFile = "fs/writeFile";
-    public const string FsCreateDirectory = "fs/createDirectory";
-    public const string FsDelete = "fs/delete";
-    public const string FsRename = "fs/rename";
-    public const string OutputAppend = "output/append";
-    public const string OutputClear = "output/clear";
-    public const string OutputShow = "output/show";
-    public const string StatusBarUpdate = "statusBar/update";
-    public const string StatusBarRemove = "statusBar/remove";
-    public const string TreeViewRefresh = "treeView/refresh";
-    public const string MarkdownViewSet = "markdownView/set";
+    public const string FsStat = "fsStat";
+    public const string FsReadDirectory = "fsReadDirectory";
+    public const string FsReadFile = "fsReadFile";
+    public const string FsWriteFile = "fsWriteFile";
+    public const string FsCreateDirectory = "fsCreateDirectory";
+    public const string FsDelete = "fsDelete";
+    public const string FsRename = "fsRename";
+    public const string OutputAppend = "outputAppend";
+    public const string OutputClear = "outputClear";
+    public const string OutputShow = "outputShow";
+    public const string StatusBarUpdate = "statusBarUpdate";
+    public const string StatusBarRemove = "statusBarRemove";
+    public const string TreeViewRefresh = "treeViewRefresh";
+    public const string MarkdownViewSet = "markdownViewSet";
     public const string Log = "log";
 }
 

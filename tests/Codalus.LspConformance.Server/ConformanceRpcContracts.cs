@@ -9,13 +9,10 @@ namespace Codalus.LspConformance.Server;
 [GenerateShape(IncludeMethods = MethodShapeFlags.PublicInstance)]
 internal partial interface IConformanceServerRpc
 {
-    [MethodShape(Name = "initialize")]
     Task<JsonElement?> InitializeAsync(JsonElement parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = "initialized")]
     void Initialized(JsonElement parameters);
 
-    [MethodShape(Name = "shutdown")]
     Task<JsonElement?> ShutdownAsync(CancellationToken cancellationToken = default);
 
     [MethodShape(Name = "exit")]

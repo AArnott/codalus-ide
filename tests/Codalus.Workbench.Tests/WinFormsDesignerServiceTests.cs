@@ -339,7 +339,7 @@ public sealed class WinFormsDesignerServiceTests
 
     /// <summary>
     /// For the requests a test expects answered: the fake answers at once, but on Windows every read of its pipe is a
-    /// work item on a thread pool the other tests keep busy. A designer/load the fake had already logged ran out of
+    /// work item on a thread pool the other tests keep busy. A load the fake had already logged ran out of
     /// s_short's second there, with "7 pool threads, 6 work items queued" (job 121852397108).
     /// </summary>
     private static readonly WinFormsDesignerTimeouts s_answered = new() { Start = TimeSpan.FromSeconds(30), Load = TimeSpan.FromSeconds(30), Request = TimeSpan.FromSeconds(30), Status = TimeSpan.FromSeconds(5) };
@@ -347,7 +347,7 @@ public sealed class WinFormsDesignerServiceTests
     [Fact]
     public async Task A_load_that_runs_out_of_time_says_what_the_host_is_doing_and_what_it_wrote()
     {
-        // A host that's ready but whose UI thread never finishes the load: the failure carries designer/status (answered
+        // A host that's ready but whose UI thread never finishes the load: the failure carries status (answered
         // off the UI thread) and the host's last standard error, not just "didn't answer".
         await using var fake = new FakeDesignerHost(ready: true);
         var host = await WinFormsDesignerProcess.StartAsync(fake.Launch, s_short with { Start = s_answered.Start }, TestContext.Current.CancellationToken);
@@ -355,8 +355,8 @@ public sealed class WinFormsDesignerServiceTests
         Assert.Equal(1, fake.ReadyRequests);
         var model = new DesignerModel { ClassName = "Form1", Namespace = "Demo", BaseType = "System.Windows.Forms.Form" };
         var error = await Assert.ThrowsAsync<PreviewerException>(() => host.LoadAsync(new DesignerLoadParams(model, "/app/App.dll", "Demo.Form1", []), TestContext.Current.CancellationToken));
-        Assert.StartsWith("The designer didn't answer designer/load in 1 seconds: the host (process ", error.Message, StringComparison.Ordinal);
-        Assert.Contains("says: UI thread: designer/load for 1.0 s (running line 12 of the designer file). This process waited ", error.Message, StringComparison.Ordinal);
+        Assert.StartsWith("The designer didn't answer load in 1 seconds: the host (process ", error.Message, StringComparison.Ordinal);
+        Assert.Contains("says: UI thread: load for 1.0 s (running line 12 of the designer file). This process waited ", error.Message, StringComparison.Ordinal);
         Assert.Contains(" pool threads, ", error.Message, StringComparison.Ordinal);
         Assert.Contains("; its connection: 0 write(s) pending,", error.Message, StringComparison.Ordinal);
         Assert.Contains("message(s) queued; connection: ", error.Message, StringComparison.Ordinal);
@@ -367,7 +367,7 @@ public sealed class WinFormsDesignerServiceTests
     public async Task A_request_waits_as_long_as_the_host_shows_a_control_librarys_dialog()
     {
         // #461: a control library's designer opened a dialog (the Grid Designer) on the host's UI thread; the request that
-        // opened it waits however long the user keeps it open, past its limit, while designer/status says a dialog is open.
+        // opened it waits however long the user keeps it open, past its limit, while status says a dialog is open.
         await using var fake = new FakeDesignerHost(ready: true, answerLoad: true, dialog: TimeSpan.FromSeconds(3));
         var host = await WinFormsDesignerProcess.StartAsync(fake.Launch, s_short with { Start = s_answered.Start, Status = s_answered.Status }, TestContext.Current.CancellationToken);
         await using var _ = host;
@@ -422,7 +422,7 @@ public sealed class WinFormsDesignerServiceTests
     [Fact]
     public async Task A_host_whose_message_loop_never_runs_fails_to_start_with_its_state_and_is_stopped()
     {
-        // designer/ready never comes: the start fails after its own limit with what the host says (its window's message
+        // ready never comes: the start fails after its own limit with what the host says (its window's message
         // loop hasn't started), and the process is ended rather than left behind.
         await using var fake = new FakeDesignerHost(ready: false);
         var error = await Assert.ThrowsAsync<PreviewerException>(() => WinFormsDesignerProcess.StartAsync(fake.Launch, s_short, TestContext.Current.CancellationToken));
@@ -459,7 +459,7 @@ public sealed class WinFormsDesignerServiceTests
     public async Task A_target_starts_on_the_copys_runtime_loads_the_copy_and_takes_the_copy_with_it()
     {
         // #66 on every OS: the host is launched on the copy's runtimeconfig, deps file and folder (never the build
-        // output's, which would lock it again), designer/load names the copy's assemblies, and the copy goes with the host.
+        // output's, which would lock it again), load names the copy's assemblies, and the copy goes with the host.
         var (folder, target) = AppOutput();
         var root = Path.Combine(folder, "copies");
         var output = Path.GetDirectoryName(target.ProjectAssembly)!;
@@ -678,8 +678,8 @@ public sealed class WinFormsDesignerServiceTests
     }
 
     /// <summary>
-    /// A designer host in this process, over pipes: designer/ready answered (or never), designer/load never answered
-    /// (or answered with an empty drawing), and designer/status saying what a stuck host would.
+    /// A designer host in this process, over pipes: ready answered (or never), load never answered
+    /// (or answered with an empty drawing), and status saying what a stuck host would.
     /// </summary>
     private sealed class FakeDesignerHost : IProcessLauncher, IHostProcess, IFakeDesignerRpc
     {
@@ -696,7 +696,7 @@ public sealed class WinFormsDesignerServiceTests
         private volatile bool _dialogOpen;
         private long _dialogClosed;
 
-        /// <param name="dialog">How long a load shows a control library's dialog first (#461), saying so in designer/status.</param>
+        /// <param name="dialog">How long a load shows a control library's dialog first (#461), saying so in status.</param>
         public FakeDesignerHost(bool ready, bool answerLoad = false, TimeSpan? dialog = null)
         {
             _ready = ready;
@@ -720,7 +720,7 @@ public sealed class WinFormsDesignerServiceTests
         }
 
         public Task<DesignerStatus> StatusAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(new DesignerStatus(_ready ? "UI thread: designer/load for 1.0 s (running line 12 of the designer file)." : "its window's message loop hasn't started.")
+            Task.FromResult(new DesignerStatus(_ready ? "UI thread: load for 1.0 s (running line 12 of the designer file)." : "its window's message loop hasn't started.")
             {
                 DialogOpen = _dialogOpen,
                 SinceDialog = Interlocked.Read(ref _dialogClosed) is var closed and not 0 ? System.Diagnostics.Stopwatch.GetElapsedTime(closed).TotalSeconds : null,
@@ -755,7 +755,7 @@ public sealed class WinFormsDesignerServiceTests
         /// <summary>How the IDE started this host.</summary>
         public ProcessLaunchInfo? Started { get; private set; }
 
-        /// <summary>The last designer/load's parameters.</summary>
+        /// <summary>The last load's parameters.</summary>
         public DesignerLoadParams? LastLoad { get; private set; }
 
         /// <summary>Completes when the IDE ended the host (killed it, or it exited after shutdown).</summary>

@@ -8,13 +8,10 @@ namespace Codalus.Workbench.Ai.Acp;
 [GenerateShape(IncludeMethods = MethodShapeFlags.PublicInstance)]
 public partial interface IAcpAgentRpc
 {
-    [MethodShape(Name = AcpMethods.Initialize)]
     Task<AcpInitializeResponse?> InitializeAsync(AcpInitializeRequest parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = AcpMethods.Authenticate)]
     Task<AcpEmpty?> AuthenticateAsync(AcpAuthenticateRequest parameters, CancellationToken cancellationToken = default);
 
-    [MethodShape(Name = AcpMethods.Logout)]
     Task<AcpEmpty?> LogoutAsync(AcpEmpty parameters, CancellationToken cancellationToken = default);
 
     [MethodShape(Name = AcpMethods.SessionNew)]

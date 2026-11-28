@@ -17,67 +17,67 @@ public static class DiagnosticsMethods
     public const string Exit = "exit";
 
     /// <summary>The .NET processes on this machine with a diagnostics port.</summary>
-    public const string Processes = "diag/processes";
+    public const string Processes = "processes";
 
     /// <summary>Resumes a process started with <c>DOTNET_DefaultDiagnosticPortSuspend=1</c> (profiling from launch).</summary>
-    public const string Resume = "diag/resume";
+    public const string Resume = "resume";
 
-    public const string CountersStart = "diag/counters/start";
-    public const string CountersStop = "diag/counters/stop";
+    public const string CountersStart = "countersStart";
+    public const string CountersStop = "countersStop";
 
     /// <summary>Notification (host → shell): counter values of a session.</summary>
-    public const string CountersUpdate = "diag/counters/update";
+    public const string CountersUpdate = "countersUpdate";
 
     /// <summary>Notification (host → shell): GC and exception events of a session.</summary>
-    public const string RuntimeEvents = "diag/runtimeEvents";
+    public const string RuntimeEvents = "runtimeEvents";
 
     /// <summary>Notification (host → shell): a live session ended (the process exited, or an error).</summary>
-    public const string SessionEnded = "diag/sessionEnded";
+    public const string SessionEnded = "sessionEnded";
 
-    public const string TraceStart = "diag/trace/start";
-    public const string TraceStop = "diag/trace/stop";
-    public const string TraceOpen = "diag/trace/open";
-    public const string TraceClose = "diag/trace/close";
+    public const string TraceStart = "traceStart";
+    public const string TraceStop = "traceStop";
+    public const string TraceOpen = "traceOpen";
+    public const string TraceClose = "traceClose";
 
-    public const string CpuTree = "diag/cpu/tree";
-    public const string CpuCallers = "diag/cpu/callers";
-    public const string CpuFunctions = "diag/cpu/functions";
-    public const string CpuCallerCallee = "diag/cpu/callerCallee";
-    public const string CpuFlame = "diag/cpu/flame";
-    public const string CpuTimeline = "diag/cpu/timeline";
-    public const string CpuFiles = "diag/cpu/files";
-    public const string CpuLines = "diag/cpu/lines";
+    public const string CpuTree = "cpuTree";
+    public const string CpuCallers = "cpuCallers";
+    public const string CpuFunctions = "cpuFunctions";
+    public const string CpuCallerCallee = "cpuCallerCallee";
+    public const string CpuFlame = "cpuFlame";
+    public const string CpuTimeline = "cpuTimeline";
+    public const string CpuFiles = "cpuFiles";
+    public const string CpuLines = "cpuLines";
 
     /// <summary>Two traces' functions side by side (comparing sessions).</summary>
-    public const string CpuCompare = "diag/cpu/compare";
+    public const string CpuCompare = "cpuCompare";
 
     /// <summary>Async methods and tasks from the TPL's events, the longest first.</summary>
-    public const string AsyncTasks = "diag/async/tasks";
+    public const string AsyncTasks = "asyncTasks";
 
     /// <summary>Each thread's state over time, and the thread pool's injections.</summary>
-    public const string Threads = "diag/threads";
+    public const string Threads = "threads";
 
     /// <summary>First-chance exceptions grouped by type and throw site.</summary>
-    public const string Exceptions = "diag/exceptions";
+    public const string Exceptions = "exceptions";
 
     /// <summary>HTTP requests, database commands or <c>Activity</c> spans.</summary>
-    public const string Activities = "diag/activities";
+    public const string Activities = "activities";
 
     /// <summary>The process's read and write activity over time.</summary>
-    public const string FileIo = "diag/fileio";
+    public const string FileIo = "fileIo";
 
     /// <summary>The events viewer: counts by provider and event, and a page of events.</summary>
-    public const string EventStats = "diag/events/stats";
-    public const string Events = "diag/events/list";
+    public const string EventStats = "eventStats";
+    public const string Events = "events";
 
     /// <summary>Writes a profile as Speedscope or Chromium trace JSON.</summary>
-    public const string Export = "diag/trace/export";
+    public const string Export = "export";
 
-    public const string HeapSnapshot = "diag/heap/snapshot";
-    public const string HeapOpen = "diag/heap/open";
-    public const string HeapClose = "diag/heap/close";
-    public const string HeapTypes = "diag/heap/types";
-    public const string HeapRoots = "diag/heap/roots";
+    public const string HeapSnapshot = "heapSnapshot";
+    public const string HeapOpen = "heapOpen";
+    public const string HeapClose = "heapClose";
+    public const string HeapTypes = "heapTypes";
+    public const string HeapRoots = "heapRoots";
 }
 
 /// <summary>What a trace recording collects (<see cref="TraceStartParams.Tools"/>).</summary>

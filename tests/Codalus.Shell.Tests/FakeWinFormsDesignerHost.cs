@@ -34,10 +34,10 @@ internal sealed class FakeWinFormsDesignerHost : IWinFormsDesignerHost
     /// <summary>The properties the fake keeps as the code says them (#68), besides Text, Location, Size, TabIndex, Dock and Anchor.</summary>
     private static readonly HashSet<string> s_kept = new(StringComparer.Ordinal) { "Font", "ForeColor", "BackColor", "TextAlign", "Cursor", "Enabled", "Lines", "FlatAppearance.BorderSize", "AcceptButton", "CancelButton", "ShortcutKeys" };
 
-    /// <summary>The edits of the last designer/setProperties (#68: a font editor's parts come in one request).</summary>
+    /// <summary>The edits of the last setProperties (#68: a font editor's parts come in one request).</summary>
     public List<DesignerPropertyEdit> LastEdits { get; } = [];
 
-    /// <summary>How many designer/setProperties requests came (#68: a Cancel sends none).</summary>
+    /// <summary>How many setProperties requests came (#68: a Cancel sends none).</summary>
     public int SetPropertiesCalls { get; private set; }
 
     /// <summary>
@@ -63,7 +63,7 @@ internal sealed class FakeWinFormsDesignerHost : IWinFormsDesignerHost
     /// <summary>The controls whose designer takes clicks (#461: a control library's design-time buttons).</summary>
     public HashSet<string> ClickTakers { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>The designer/click requests that came, in the frame's coordinates.</summary>
+    /// <summary>The click requests that came, in the frame's coordinates.</summary>
     public List<DesignerClickParams> Clicks { get; } = [];
 
     /// <summary>What a click a designer takes changes, when not the default (its control's Text): a library's level tree, say.</summary>
@@ -1169,10 +1169,10 @@ internal sealed class FakeWinFormsDesignerHost : IWinFormsDesignerHost
         });
     }
 
-    /// <summary>Held, every designer/actions request waits for it (#67: an answer that comes after the selection moved on).</summary>
+    /// <summary>Held, every actions request waits for it (#67: an answer that comes after the selection moved on).</summary>
     public TaskCompletionSource? ActionsGate { get; set; }
 
-    /// <summary>How many designer/actions requests this host answered (#67: the verbs fetched ahead).</summary>
+    /// <summary>How many actions requests this host answered (#67: the verbs fetched ahead).</summary>
     public int ActionsCalls { get; private set; }
 
     public async Task<DesignerActionsResult> ActionsAsync(DesignerComponentsParams parameters, CancellationToken cancellationToken)

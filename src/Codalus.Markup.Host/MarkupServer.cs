@@ -12,11 +12,11 @@ namespace Codalus.Markup.Host;
 /// <summary>
 /// The markup language server (ADR 0016, docs/protocol.md): LSP for JSON, XML and MSBuild, YAML and
 /// <c>.editorconfig</c>. Diagnostics are published 250 ms after the last edit. MSBuild hover asks the shell for evaluated
-/// values (<c>codalus/msbuild/property</c>), which it gets from the build host.
+/// values (<c>evaluateProperty</c>), which it gets from the build host.
 /// </summary>
 internal sealed class MarkupServer : IMarkupLanguageServerRpc
 {
-    public const string EvaluatePropertyMethod = "codalus/msbuild/property";
+    public const string EvaluatePropertyMethod = "evaluateProperty";
     private static readonly TimeSpan s_debounce = TimeSpan.FromMilliseconds(250);
 
     private readonly JsonRpcConnection _connection;

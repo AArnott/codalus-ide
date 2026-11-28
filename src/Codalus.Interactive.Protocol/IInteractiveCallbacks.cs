@@ -1,6 +1,5 @@
 using Nerdbank.JsonRpc;
 using PolyType;
-using PolyType.Abstractions;
 using Codalus.LanguageServices.Protocol;
 
 namespace Codalus.Interactive.Protocol;
@@ -10,7 +9,6 @@ namespace Codalus.Interactive.Protocol;
 [GenerateShape(IncludeMethods = MethodShapeFlags.PublicInstance)]
 public partial interface IInteractiveCallbacks
 {
-    [MethodShape(Name = InteractiveMethods.Output)]
     void Output(OutputParams p);
 
 }

@@ -5,6 +5,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Nerdbank.JsonRpc" />
+    <PackageReference Include="Nerdbank.Json" />
+    <PackageReference Include="Nerdbank.MessagePack" />
     <ProjectReference Include="..\..\src\Codalus.Workbench\Codalus.Workbench.csproj" />
     <ProjectReference Include="..\..\src\Codalus.Platform\Codalus.Platform.csproj" />
     <!-- Built so the tests can launch it; not referenced as an assembly. -->

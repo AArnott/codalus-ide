@@ -12,42 +12,42 @@ public static class ProjectMethods
     public const string Exit = "exit";
 
     // shell → host
-    public const string OpenSolution = "solution/open";
-    public const string CloseSolution = "solution/close";
-    public const string SetConfiguration = "solution/setConfiguration";
-    public const string Trust = "solution/trust";
-    public const string Reevaluate = "project/reevaluate";
-    public const string Restore = "restore/run";
-    public const string ListDirectory = "fs/list";
-    public const string CreateFile = "fs/createFile";
-    public const string CreateFolder = "fs/createFolder";
-    public const string Rename = "fs/rename";
-    public const string Move = "fs/move";
-    public const string Delete = "fs/delete";
-    public const string AddProject = "solution/addProject";
-    public const string RemoveProject = "solution/removeProject";
-    public const string AddSolutionFolder = "solution/addFolder";
-    public const string RenameSolutionFolder = "solution/renameFolder";
-    public const string RemoveSolutionFolder = "solution/removeFolder";
-    public const string MoveInSolution = "solution/move";
-    public const string AddProjectReference = "project/addReference";
-    public const string RemoveProjectReference = "project/removeReference";
-    public const string SetActiveFramework = "project/setActiveFramework";
-    public const string DesignTimeBuild = "project/designTimeBuild";
-    public const string Build = "build/run";
-    public const string CancelBuild = "build/cancel";
-    public const string RunInfo = "project/runInfo";
+    public const string OpenSolution = "openSolution";
+    public const string CloseSolution = "closeSolution";
+    public const string SetConfiguration = "setConfiguration";
+    public const string Trust = "trust";
+    public const string Reevaluate = "reevaluate";
+    public const string Restore = "restore";
+    public const string ListDirectory = "listDirectory";
+    public const string CreateFile = "createFile";
+    public const string CreateFolder = "createFolder";
+    public const string Rename = "rename";
+    public const string Move = "move";
+    public const string Delete = "delete";
+    public const string AddProject = "addProject";
+    public const string RemoveProject = "removeProject";
+    public const string AddSolutionFolder = "addSolutionFolder";
+    public const string RenameSolutionFolder = "renameSolutionFolder";
+    public const string RemoveSolutionFolder = "removeSolutionFolder";
+    public const string MoveInSolution = "moveInSolution";
+    public const string AddProjectReference = "addProjectReference";
+    public const string RemoveProjectReference = "removeProjectReference";
+    public const string SetActiveFramework = "setActiveFramework";
+    public const string DesignTimeBuild = "designTimeBuild";
+    public const string Build = "build";
+    public const string CancelBuild = "cancelBuild";
+    public const string RunInfo = "runInfo";
 
     // host → shell
-    public const string SolutionChanged = "solution/changed";
-    public const string ProjectEvaluated = "project/evaluated";
-    public const string EvaluationProgress = "solution/evaluationProgress";
-    public const string RestoreOutput = "restore/output";
-    public const string RestoreState = "restore/state";
-    public const string CompilerInputs = "project/compilerInputs";
-    public const string DesignTimeProgress = "solution/designTimeProgress";
-    public const string BuildOutput = "build/output";
-    public const string BuildDiagnostic = "build/diagnostic";
+    public const string SolutionChanged = "solutionChanged";
+    public const string ProjectEvaluated = "projectEvaluated";
+    public const string EvaluationProgress = "evaluationProgress";
+    public const string RestoreOutput = "restoreOutput";
+    public const string RestoreState = "restoreState";
+    public const string CompilerInputs = "compilerInputs";
+    public const string DesignTimeProgress = "designTimeProgress";
+    public const string BuildOutput = "buildOutput";
+    public const string BuildDiagnostic = "buildDiagnostic";
     public const string Log = "log";
 }
 
@@ -257,7 +257,7 @@ public sealed record ReferenceInfo(string Kind, string Name, string? Version, st
 
 public sealed record ProjectPathParams(string Path);
 
-/// <summary><c>project/runInfo</c>: <see cref="TargetFramework"/> picks a framework of a multi-targeted project (default: the active one).</summary>
+/// <summary><c>runInfo</c>: <see cref="TargetFramework"/> picks a framework of a multi-targeted project (default: the active one).</summary>
 public sealed record RunInfoParams(string Path, string? TargetFramework = null);
 
 // ------------------------------------------------------------------ restore
@@ -276,7 +276,7 @@ public sealed record ListDirectoryParams(string Path);
 public sealed record DirectoryEntry(string Path, bool IsDirectory)
 {
     /// <summary>
-    /// <c>fs/listTree</c>: a folder the listing goes into only when <see cref="ListTreeParams.Folders"/> names it, as the
+    /// <c>itemListTree</c>: a folder the listing goes into only when <see cref="ListTreeParams.Folders"/> names it, as the
     /// project discovery and the watcher skip it (<c>node_modules</c>, <c>.vs</c>, <c>.idea</c>); the Solution Explorer
     /// shows it dimmed (M57). Left out when false.
     /// </summary>
@@ -395,14 +395,14 @@ public static class BuildTargets
 /// <summary>
 /// Builds the solution (<see cref="Project"/> null) or one project (and the projects it references) with the active
 /// configuration. <see cref="Target"/> is <c>build</c>, <c>rebuild</c> or <c>clean</c>. A restore runs first unless
-/// <see cref="Restore"/> is false (never for clean). <c>build/cancel</c> stops it; the result then says so.
+/// <see cref="Restore"/> is false (never for clean). <c>cancelBuild</c> stops it; the result then says so.
 /// <see cref="Options"/> (ADR 0034) sets verbosity, logs, parallelism and the fast up-to-date check; without them the
 /// build runs as before (minimal verbosity, no up-to-date check).
 /// </summary>
 public sealed record BuildParams(string Target, string? Project, bool Restore = true, BuildOptions? Options = null);
 
 /// <summary>
-/// Sent once every <c>build/output</c> and <c>build/diagnostic</c> of the build has been sent. <see cref="UpToDate"/>:
+/// Sent once every <c>buildOutput</c> and <c>buildDiagnostic</c> of the build has been sent. <see cref="UpToDate"/>:
 /// the fast up-to-date check found nothing to build, so MSBuild didn't run. <see cref="BinaryLog"/>: the binary log
 /// the build wrote, when the options asked for one.
 /// </summary>
@@ -434,7 +434,7 @@ public sealed record BuildDiagnosticInfo(
     string? HelpLink);
 
 /// <summary>
-/// How to start a project (<c>project/runInfo</c>), from the SDK's <c>RunCommand</c>, <c>RunArguments</c> and
+/// How to start a project (<c>runInfo</c>), from the SDK's <c>RunCommand</c>, <c>RunArguments</c> and
 /// <c>RunWorkingDirectory</c> properties (what <c>dotnet run</c> uses) for the active configuration and framework.
 /// <see cref="LaunchSettings"/> is <c>Properties/launchSettings.json</c> when it exists.
 /// </summary>

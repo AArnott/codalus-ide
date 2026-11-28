@@ -12,24 +12,24 @@ public static class CompanionMethods
     public const string Initialize = "initialize";
 
     /// <summary>The debugger attributes of a type, read from the debuggee's assemblies' metadata.</summary>
-    public const string TypeDisplay = "codalus/debug/typeDisplay";
+    public const string TypeDisplay = "typeDisplay";
 
     /// <summary>Opens a dump (a Windows minidump or a Linux or macOS core dump) with ClrMD.</summary>
-    public const string OpenDump = "codalus/debug/openDump";
+    public const string OpenDump = "openDump";
 
     /// <summary>The managed heap's types by total size.</summary>
-    public const string DumpHeap = "codalus/debug/dumpHeap";
+    public const string DumpHeap = "dumpHeap";
 
     /// <summary>The addresses of a type's objects.</summary>
-    public const string DumpInstances = "codalus/debug/dumpInstances";
+    public const string DumpInstances = "dumpInstances";
 
     /// <summary>An object's fields.</summary>
-    public const string DumpObject = "codalus/debug/dumpObject";
+    public const string DumpObject = "dumpObject";
 
-    public const string CloseDump = "codalus/debug/closeDump";
+    public const string CloseDump = "closeDump";
 
     /// <summary>Writes a dump of a running .NET process (DiagnosticsClient).</summary>
-    public const string CreateDump = "codalus/debug/createDump";
+    public const string CreateDump = "createDump";
 }
 
 public sealed record CompanionInitializeParams(string ProtocolVersion);

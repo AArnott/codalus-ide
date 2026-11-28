@@ -6,6 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Nerdbank.JsonRpc" />
+    <PackageReference Include="Nerdbank.Json" />
+    <PackageReference Include="Nerdbank.MessagePack" />
     <ProjectReference Include="..\Codalus.Platform\Codalus.Platform.csproj" />
     <ProjectReference Include="..\Codalus.Terminal\Codalus.Terminal.csproj" />
     <ProjectReference Include="..\Codalus.Interactive.Protocol\Codalus.Interactive.Protocol.csproj" />

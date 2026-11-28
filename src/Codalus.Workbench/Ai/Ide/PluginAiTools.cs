@@ -9,7 +9,7 @@ namespace Codalus.Workbench.Ai.Ide;
 /// <summary>
 /// Plugins' tools for AI agents (proposed, ADR 0092): declared in a manifest's <c>contributes.aiTools</c>, so agents see
 /// them before the plugin runs; the first call activates the plugin (<c>onAiTool:&lt;name&gt;</c>) and waits for it to
-/// register the tool, then sends <c>aiTools/invoke</c>. A tool whose name the IDE uses already is left out.
+/// register the tool, then sends <c>aiToolInvoke</c>. A tool whose name the IDE uses already is left out.
 /// </summary>
 public sealed class PluginAiTools : IAiToolSink
 {

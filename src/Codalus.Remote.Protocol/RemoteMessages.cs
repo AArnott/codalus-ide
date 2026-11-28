@@ -3,7 +3,7 @@ namespace Codalus.Remote.Protocol;
 /// <summary>
 /// The remote development server's control channel (M21, ADR 0050 and 0051; docs/remote-protocol.md): JSON-RPC on
 /// channel 0 of the multiplexed stdio stream. The client opens every other channel by id before naming it in a
-/// request (<c>process/spawn</c>, <c>pty/open</c>, <c>tunnel/open</c>).
+/// request (<c>spawn</c>, <c>ptyOpen</c>, <c>openTunnel</c>).
 /// </summary>
 public static class RemoteMethods
 {
@@ -16,34 +16,34 @@ public static class RemoteMethods
     /// </summary>
     public const string Preamble = "CODALUS-SERVER";
 
-    public const string Hello = "server/hello";
+    public const string Hello = "hello";
     public const string Shutdown = "shutdown";
     public const string Exit = "exit";
 
-    public const string Spawn = "process/spawn";
-    public const string Kill = "process/kill";
-    public const string Stderr = "process/stderr";
-    public const string Exited = "process/exited";
+    public const string Spawn = "spawn";
+    public const string Kill = "kill";
+    public const string Stderr = "stderr";
+    public const string Exited = "exited";
 
-    public const string PtyOpen = "pty/open";
-    public const string PtyResize = "pty/resize";
+    public const string PtyOpen = "ptyOpen";
+    public const string PtyResize = "ptyResize";
 
-    public const string Stat = "fs/stat";
-    public const string ReadFile = "fs/readFile";
-    public const string WriteFile = "fs/writeFile";
-    public const string ReadDirectory = "fs/readDirectory";
-    public const string CreateDirectory = "fs/createDirectory";
-    public const string Delete = "fs/delete";
-    public const string Rename = "fs/rename";
-    public const string Watch = "fs/watch";
-    public const string Unwatch = "fs/unwatch";
-    public const string Changed = "fs/changed";
+    public const string Stat = "stat";
+    public const string ReadFile = "readFile";
+    public const string WriteFile = "writeFile";
+    public const string ReadDirectory = "readDirectory";
+    public const string CreateDirectory = "createDirectory";
+    public const string Delete = "delete";
+    public const string Rename = "rename";
+    public const string Watch = "watch";
+    public const string Unwatch = "unwatch";
+    public const string Changed = "changed";
 
-    public const string ListPorts = "ports/list";
-    public const string WatchPorts = "ports/watch";
-    public const string PortsChanged = "ports/changed";
+    public const string ListPorts = "listPorts";
+    public const string WatchPorts = "watchPorts";
+    public const string PortsChanged = "portsChanged";
 
-    public const string OpenTunnel = "tunnel/open";
+    public const string OpenTunnel = "openTunnel";
 
     /// <summary>The server's error code for a path that doesn't exist (a client maps it to FileNotFoundException).</summary>
     public const int FileNotFound = -32010;

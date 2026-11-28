@@ -1783,7 +1783,7 @@ public sealed class PluginManager : IAsyncDisposable
 
         async Task<EmptyResult> IPluginCallbacks.HostingSecretsStoreAsync(SecretParams p, CancellationToken cancellationToken)
         {
-            await Secrets.StoreAsync(SecretOwner(p.PluginId), p.Key, p.Value ?? throw new JsonRpcHandlerException(PluginErrorCodes.CommandFailed, "secrets/store needs a value."), cancellationToken).ConfigureAwait(false);
+            await Secrets.StoreAsync(SecretOwner(p.PluginId), p.Key, p.Value ?? throw new JsonRpcHandlerException(PluginErrorCodes.CommandFailed, "hostingSecretsStore needs a value."), cancellationToken).ConfigureAwait(false);
             return new EmptyResult();
         }
 

@@ -25,6 +25,8 @@
 
   <ItemGroup>
     <PackageReference Include="Nerdbank.JsonRpc" />
+    <PackageReference Include="Nerdbank.Json" />
+    <PackageReference Include="Nerdbank.MessagePack" />
     <!--
       The RPC netstandard2.0 asset references the version 11 forwarding assembly. Its netstandard2.1 runtime asset
       forwards every public API to .NET 8's CoreLib; retain it rather than downgrading that assembly reference.

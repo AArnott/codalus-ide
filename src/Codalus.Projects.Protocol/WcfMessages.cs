@@ -11,25 +11,25 @@ namespace Codalus.Projects.Protocol;
 public static class WcfReferenceMethods
 {
     /// <summary>Whether <c>dotnet-svcutil</c> runs in the project's folder, local or global, and its version.</summary>
-    public const string Status = "wcfReferences/status";
+    public const string Status = "wcfReferenceStatus";
 
     /// <summary>Installs <c>dotnet-svcutil</c> as a local tool (a manifest first), or restores the manifest's tools.</summary>
-    public const string Install = "wcfReferences/install";
+    public const string Install = "wcfReferenceInstall";
 
     /// <summary>The project's references: each <c>ConnectedService.json</c> (or <c>dotnet-svcutil.params.json</c>) below it.</summary>
-    public const string List = "wcfReferences/list";
+    public const string List = "wcfReferenceList";
 
     /// <summary>Generates a new reference from a URL or a WSDL file.</summary>
-    public const string Add = "wcfReferences/add";
+    public const string Add = "wcfReferenceAdd";
 
     /// <summary>Writes changed options into the reference's <c>ConnectedService.json</c>, then generates it again.</summary>
-    public const string Update = "wcfReferences/update";
+    public const string Update = "wcfReferenceUpdate";
 
     /// <summary>Sends the reference's folder to the trash and answers the references left. The packages stay.</summary>
-    public const string Remove = "wcfReferences/remove";
+    public const string Remove = "wcfReferenceRemove";
 
     /// <summary>Host → shell notification: a line of the running <c>dotnet-svcutil</c> (<see cref="ScaffoldOutputParams"/>).</summary>
-    public const string Output = "wcfReferences/output";
+    public const string Output = "wcfReferenceOutput";
 }
 
 public sealed record WcfToolStatusParams(string Project);
@@ -58,7 +58,7 @@ public sealed record WcfReferencesParams(string Project);
 /// <see cref="CollectionType"/> and <see cref="DictionaryCollectionType"/>: full type names (<c>System.Array</c>,
 /// <c>System.Collections.Generic.List`1</c>, <c>System.Collections.Generic.Dictionary`2</c>). <see cref="Sync"/>: synchronous
 /// methods as well as task-based ones. <see cref="ReuseTypes"/>: reuse types from the project's references.
-/// <see cref="Internal"/>: internal classes. For <c>wcfReferences/update</c>, a null <see cref="Input"/> keeps the reference's.
+/// <see cref="Internal"/>: internal classes. For <c>wcfReferenceUpdate</c>, a null <see cref="Input"/> keeps the reference's.
 /// </summary>
 public sealed record WcfReferenceParams(
     string Project,

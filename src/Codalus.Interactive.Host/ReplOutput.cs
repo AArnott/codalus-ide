@@ -5,7 +5,7 @@ using Codalus.Rpc;
 namespace Codalus.Interactive.Host;
 
 /// <summary>
-/// <c>Console.Out</c> (or <c>Console.Error</c>) of scripts: text goes to the shell as <c>repl/output</c>, tagged with the
+/// <c>Console.Out</c> (or <c>Console.Error</c>) of scripts: text goes to the shell as <c>output</c>, tagged with the
 /// running submission. Complete lines are sent at once (the writing thread waits, as it would on a console); a partial
 /// line goes after a short delay or when the submission ends.
 /// </summary>

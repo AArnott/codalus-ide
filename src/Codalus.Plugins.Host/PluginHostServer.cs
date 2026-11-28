@@ -222,7 +222,7 @@ internal sealed class PluginHostServer : IAsyncDisposable, IPluginRpc
 
     internal string NewProgressId() => Interlocked.Increment(ref _nextProgress).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-    /// <summary>A running task's cancellation, for <c>window/progressCancel</c>.</summary>
+    /// <summary>A running task's cancellation, for <c>progressCancel</c>.</summary>
     internal IDisposable RegisterProgress(string id, CancellationTokenSource cancel)
     {
         _progress[id] = cancel;

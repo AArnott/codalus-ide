@@ -6,7 +6,7 @@ using Location = Codalus.LanguageServices.Protocol.Location;
 namespace Codalus.LanguageServices.Host.Features;
 
 /// <summary>
-/// <c>codalus/ef/contexts</c> (M27a, ADR 0036): every non-abstract class that derives from EF Core's <c>DbContext</c>,
+/// <c>efContexts</c> (M27a, ADR 0036): every non-abstract class that derives from EF Core's <c>DbContext</c>,
 /// with the provider and connection name its configuration uses. The configuration is looked for in the context's
 /// <c>OnConfiguring</c> and in <c>AddDbContext&lt;T&gt;</c>-style registrations anywhere in the solution (the startup
 /// project usually registers a library's context), including Aspire's <c>Add…DbContext&lt;T&gt;("name")</c>.

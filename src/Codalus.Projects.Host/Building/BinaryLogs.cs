@@ -8,7 +8,7 @@ namespace Codalus.Projects.Host.Building;
 
 /// <summary>
 /// Open binary logs (ADR 0034), read with MSBuild Structured Log Viewer's <c>StructuredLogger</c> library. The tree goes to
-/// the shell a level at a time (<c>binlog/children</c>), so a large log shows its root at once; nodes get ids as they are
+/// the shell a level at a time (<c>buildDepthBinaryLogChildren</c>), so a large log shows its root at once; nodes get ids as they are
 /// sent. Search matches node text (and, for diagnostics, their file) case-insensitively.
 /// </summary>
 internal sealed class BinaryLogs

@@ -8,15 +8,15 @@ namespace Codalus.Plugins.Protocol;
 public static class LanguageModelMethods
 {
     // host → shell (notifications)
-    public const string RegisterProvider = "languageModels/registerProvider";
-    public const string UnregisterProvider = "languageModels/unregisterProvider";
-    public const string ChatPart = "languageModels/chatPart";
+    public const string RegisterProvider = "languageModelRegisterProvider";
+    public const string UnregisterProvider = "languageModelUnregisterProvider";
+    public const string ChatPart = "languageModelChatPart";
 
     // shell → host (requests)
-    public const string Models = "languageModels/models";
-    public const string Status = "languageModels/status";
-    public const string Configure = "languageModels/configure";
-    public const string Chat = "languageModels/chat";
+    public const string Models = "languageModelModels";
+    public const string Status = "languageModelStatus";
+    public const string Configure = "languageModelConfigure";
+    public const string Chat = "languageModelChat";
 }
 
 /// <summary>JSON-RPC error codes of the language model requests.</summary>
@@ -32,7 +32,7 @@ public static class LanguageModelErrorCodes
     public const int NeedsConfiguration = -33022;
 }
 
-/// <summary><c>languageModels/registerProvider</c> and <c>unregisterProvider</c>.</summary>
+/// <summary><c>languageModelRegisterProvider</c> and <c>unregisterProvider</c>.</summary>
 public sealed record LanguageModelProviderParams(string PluginId, string ProviderId);
 
 /// <summary>A request that only names the provider (<c>models</c>, <c>status</c>, <c>configure</c>).</summary>
@@ -51,7 +51,7 @@ public sealed record ChatToolCallDto(string Id, string Name, string Arguments);
 /// <summary>A message; <see cref="Role"/> is <c>system</c>, <c>user</c>, <c>assistant</c> or <c>tool</c>.</summary>
 public sealed record ChatMessageDto(string Role, string Content, ChatToolCallDto[]? ToolCalls, string? ToolCallId, bool IsError);
 
-/// <summary><c>languageModels/chat</c>: the parts come as <c>languageModels/chatPart</c> with the same <see cref="RequestId"/>.</summary>
+/// <summary><c>languageModelChat</c>: the parts come as <c>languageModelChatPart</c> with the same <see cref="RequestId"/>.</summary>
 public sealed record ChatParams(
     string ProviderId,
     string RequestId,
@@ -62,7 +62,7 @@ public sealed record ChatParams(
     string[]? Stop,
     Dictionary<string, string>? Options);
 
-/// <summary><c>languageModels/chatPart</c>: text to append, or a complete tool call.</summary>
+/// <summary><c>languageModelChatPart</c>: text to append, or a complete tool call.</summary>
 public sealed record ChatPartParams(string RequestId, string? Text, ChatToolCallDto? ToolCall);
 
 /// <summary>

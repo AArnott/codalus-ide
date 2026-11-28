@@ -39,6 +39,28 @@ internal partial interface IJsonValueRpc
     Task<JsonElement> EchoAsync(JsonElement value, CancellationToken cancellationToken);
 }
 
+[JsonRpcContract]
+[GenerateShape(IncludeMethods = MethodShapeFlags.PublicInstance)]
+internal partial interface IArgumentKindsRpc
+{
+    Task<string> EchoAsync(string value, CancellationToken cancellationToken);
+
+    Task<int[]> EchoArrayAsync(int[] values, CancellationToken cancellationToken);
+
+    void ExitNotification();
+}
+
+internal sealed class ArgumentKindsTarget : IArgumentKindsRpc
+{
+    public TaskCompletionSource Exited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public Task<string> EchoAsync(string value, CancellationToken cancellationToken) => Task.FromResult(value);
+
+    public Task<int[]> EchoArrayAsync(int[] values, CancellationToken cancellationToken) => Task.FromResult(values);
+
+    public void ExitNotification() => Exited.TrySetResult();
+}
+
 internal sealed class JsonValueTarget(JsonRpcConnection connection) : IJsonValueRpc
 {
     public Task<JsonElement> EchoAsync(JsonElement value, CancellationToken cancellationToken) =>

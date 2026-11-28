@@ -65,7 +65,7 @@ internal sealed partial class DesignerSession : IDisposable
 
     private Control Root => _root ?? throw new InvalidOperationException("No form is loaded.");
 
-    /// <summary>Where a load or a drawing is (read off the UI thread by <c>designer/status</c>), or null.</summary>
+    /// <summary>Where a load or a drawing is (read off the UI thread by <c>status</c>), or null.</summary>
     public string? Phase => Volatile.Read(ref _phase);
 
     private void Enter(string? phase) => Volatile.Write(ref _phase, phase);

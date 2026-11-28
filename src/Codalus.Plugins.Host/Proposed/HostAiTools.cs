@@ -6,7 +6,7 @@ using Codalus.Rpc;
 namespace Codalus.Plugins.Host.Proposed;
 
 /// <summary>
-/// The host's tools for AI agents (ADR 0092): registrations go to the shell, and the shell's <c>aiTools/invoke</c>
+/// The host's tools for AI agents (ADR 0092): registrations go to the shell, and the shell's <c>aiToolInvoke</c>
 /// requests come to the tool they name.
 /// </summary>
 internal sealed class HostAiToolRegistry(PluginHostServer server) : IPluginAiToolsRpc

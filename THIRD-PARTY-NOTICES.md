@@ -13,8 +13,8 @@ only and are excluded from Codalus compilations; no native binaries are introduc
 | Package | Version | License | Used by |
 |---|---|---|---|
 | Nerdbank.JsonRpc | 0.2.94-alpha | MIT | typed RPC contracts and generated proxies in the shell and hosts |
-| Nerdbank.Json, Nerdbank.MessagePack, Nerdbank.Streams, PolyType (transitive) | 0.2.1-alpha / 1.5.22-alpha / 2.15.4-alpha / 1.4.1 | MIT | RPC serializers, streams and generated type shapes |
-| Microsoft.VisualStudio.Threading, .Validation (transitive) | 18.12.1 / 17.13.22 | MIT | RPC library |
+| Nerdbank.Json, Nerdbank.MessagePack, Nerdbank.Streams, PolyType | 0.2.56-alpha-gdd793c2c26 / 1.5.94-alpha.gddd9a634b7 / 2.15.4-alpha / 2.0.0-rc.4 | MIT | RPC serializers, streams and generated type shapes |
+| Microsoft.VisualStudio.Threading, .Validation (transitive) | 18.12.1 / 18.7.19 | MIT | RPC library |
 | Microsoft.Bcl.AsyncInterfaces, Microsoft.Bcl.HashCode | 11.0.0 / 6.0.0 | MIT | compatible forwarding assemblies for the RPC runtime in the .NET 8 Windows Forms designer |
 | Microsoft.CodeAnalysis.CSharp.Workspaces, .CSharp.Features, .Features, .Common, .CSharp, .Workspaces.Common, .Scripting.Common (Roslyn, the .NET 11 SDK's compiler, M30b, M50) | 5.12.0 | MIT | language service host |
 | Microsoft.CodeAnalysis.Analyzers (transitive via Roslyn) | 5.12.0-1.26465.4 | MIT | language service, C# Interactive and T4 hosts |
