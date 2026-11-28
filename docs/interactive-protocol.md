@@ -1,6 +1,6 @@
 # Shell ↔ C# Interactive host protocol
 
-C# Interactive runs submissions in **`codalus-replhost`** ([ADR 0015](adr/0015-interactive-host.md)), a supervised process using **Nerdbank.JsonRpc with MessagePack** over **stdio**. `IInteractiveRpc` and `IInteractiveCallbacks` are shaped contracts: the server implements them and the client uses generated proxies with explicit wire names. The binary wire is incompatible with the earlier JSON transport. `reset` carries `protocolVersion` (`1`); a mismatch is rejected before resetting state. `shutdown` and `exit` have no parameters. Object notation below describes DTOs, not JSON framing; RPC-only JSON source generation is removed.
+C# Interactive runs submissions in **`codalus-replhost`** ([ADR 0015](adr/0015-interactive-host.md)), a supervised process using **Nerdbank.JsonRpc with MessagePack** over **stdio**. `IInteractiveRpc` and `IInteractiveCallbacks` are shaped contracts: the server implements them and the client uses generated proxies with default camelCase wire names. The binary wire is incompatible with the earlier JSON transport. `reset` carries `protocolVersion` (`1`); a mismatch is rejected before resetting state. `shutdown` and `exit` have no parameters. Object notation below describes DTOs, not JSON framing; RPC-only JSON source generation is removed.
 - The shell's client is `InteractiveService` in `src/Codalus.Workbench/Interactive` (AOT-safe).
 - The host is `src/Codalus.Interactive.Host` (Roslyn scripting).
 - The contracts are in `src/Codalus.Interactive.Protocol`.

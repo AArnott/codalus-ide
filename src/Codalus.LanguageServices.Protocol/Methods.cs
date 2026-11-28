@@ -1,8 +1,7 @@
 namespace Codalus.LanguageServices.Protocol;
 
 /// <summary>
-/// JSON-RPC method names: LSP 3.17 where it has a message, and <c>codalus/</c> extensions (docs/protocol.md) where it
-/// doesn't.
+/// LSP 3.17 method names and default camelCase names for Codalus-owned extensions (docs/protocol.md).
 /// </summary>
 public static class Methods
 {

@@ -1,10 +1,10 @@
 # Shell ↔ language service protocol
 
-Language services run out of process and use **LSP 3.17** methods over **stdio**, with a few `codalus/` extensions where LSP has no message ([ADR 0005](adr/0005-editor-and-language-services.md)). Codalus-owned hosts use **MessagePack** with a four-byte big-endian length header. External LSP servers retain **JSON-RPC 2.0, `Content-Length` framing**. The shell's client is generic (`LanguageHostClient` in `src/Codalus.LanguageServices.Client`, AOT-safe), so any LSP server can serve a language; the C# service is `codalus-lshost` (`src/Codalus.LanguageServices.Host`, Roslyn). Contracts are in `src/Codalus.LanguageServices.Protocol`.
+Language services run out of process and use **LSP 3.17** methods over **stdio**, with Codalus-owned extensions where LSP has no message ([ADR 0005](adr/0005-editor-and-language-services.md)). Codalus-owned hosts use **MessagePack** with a four-byte big-endian length header. External LSP servers retain **JSON-RPC 2.0, `Content-Length` framing**. The shell's client is generic (`LanguageHostClient` in `src/Codalus.LanguageServices.Client`, AOT-safe), so any LSP server can serve a language; the C# service is `codalus-lshost` (`src/Codalus.LanguageServices.Host`, Roslyn). Contracts are in `src/Codalus.LanguageServices.Protocol`.
 
 ## Typed contracts and external interoperability
 
-`ILanguageServerRpc`, its lifecycle/markup subsets, and `ILanguageClientRpc` are Nerdbank.JsonRpc `0.2.94-alpha` contracts. Servers implement these interfaces; clients attach generated proxies. `MethodShape` preserves the protocol's wire names, and PolyType generates the method and reachable DTO shapes without an RPC-specific System.Text.Json context. `shutdown` and `exit` take no payload.
+`ILanguageServerRpc`, its lifecycle/markup subsets, and `ILanguageClientRpc` are Nerdbank.JsonRpc `0.2.94-alpha` contracts. Servers implement these interfaces; clients attach generated proxies. `MethodShape` preserves standard LSP wire names; owned extensions use the default camelCase method names without the former `codalus/` prefix. PolyType generates the method and reachable DTO shapes without an RPC-specific System.Text.Json context. `shutdown` and `exit` take no payload.
 
 Generated proxies encode each method's single DTO as positional `[dto]`. The external JSON boundary unwraps it to LSP's `params: dto` and wraps incoming object parameters before typed dispatch. It does not expose the positional wrapper to external peers. Responses and diagnostic notifications pass through the existing LSP union normalizers before typed decoding: completion arrays, location links, marked strings, numeric diagnostic codes, symbol variants and workspace-edit maps still work. Third-party callback methods use a generated one-`JsonElement` extension contract registered under their configured wire names; they do not bypass typed target registration.
 
@@ -156,7 +156,7 @@ The same client talks to every language server: the C# host, the markup host and
 
 **Server settings.** A server is sent the shell's settings with `workspace/didChangeConfiguration`, unless its descriptor has its own (`LanguageServiceDescriptor.Settings`): FsAutoComplete gets an `FSharp` section built from the `fsharp.*` settings (M36). `testCandidates`, `documentOptions` and the other `codalus/` requests aren't sent to servers that don't have them, or their failure is ignored.
 
-Servers that implement `documentSymbol`, the hierarchies, `inlayHint` and `codeLens` get the Document Outline, the navigation bar, sticky scroll, the Hierarchy window, inlay hints and CodeLens (ADR 0017). The `codalus/` extensions (classified references, Go to Base, the inheritance margin, F1 help) are C# only.
+Servers that implement `documentSymbol`, the hierarchies, `inlayHint` and `codeLens` get the Document Outline, the navigation bar, sticky scroll, the Hierarchy window, inlay hints and CodeLens (ADR 0017). The owned extensions (classified references, Go to Base, the inheritance margin, F1 help) are C# only.
 
 ## Markup host
 

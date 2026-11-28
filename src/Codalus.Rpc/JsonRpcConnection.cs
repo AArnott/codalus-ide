@@ -649,6 +649,12 @@ public sealed partial class JsonRpcConnection : IAsyncDisposable
         Interlocked.Exchange(ref _watchdog, null)?.Dispose();
         await _completion.ConfigureAwait(false);
         _dispatch.Dispose();
+        await _dispatch.Completion.ConfigureAwait(false);
+        if (!ReferenceEquals(s_notification.Value, this))
+        {
+            await _notifications.ConfigureAwait(false);
+        }
+
         _ = ReleaseLifetimeAsync();
     }
 
@@ -757,7 +763,9 @@ public sealed partial class JsonRpcConnection : IAsyncDisposable
         private readonly Channel<(SendOrPostCallback Callback, object? State)> _queue = Channel.CreateUnbounded<(SendOrPostCallback, object?)>(
             new UnboundedChannelOptions { SingleReader = true, AllowSynchronousContinuations = false });
 
-        public RpcDispatchContext(JsonRpcConnection connection) => _ = Task.Run(async () =>
+        public Task Completion { get; }
+
+        public RpcDispatchContext(JsonRpcConnection connection) => Completion = Task.Run(async () =>
         {
             await foreach (var (callback, state) in _queue.Reader.ReadAllAsync().ConfigureAwait(false))
             {

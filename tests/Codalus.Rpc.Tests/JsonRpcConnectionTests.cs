@@ -298,10 +298,35 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         await dispatched.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
         Assert.True(dispatched.IsCompletedSuccessfully);
         await _a.WhenDispatchedAsync().WaitAsync(s_timeout, TestContext.Current.CancellationToken);
+        try
+        {
+            await _a.Completion.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
+            await Assert.ThrowsAsync<TimeoutException>(() =>
+                disposing.WaitAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
 
-        release.SetResult();
         await disposing.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
         await _a.WhenDispatchedAsync().WaitAsync(s_timeout, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task A_notification_can_dispose_its_own_connection_without_waiting_for_itself()
+    {
+        var handled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _a.OnNotification("note", RpcTestShapes.Default.Ping, async _ =>
+        {
+            await _a.DisposeAsync();
+            handled.TrySetResult();
+        });
+        _a.Start();
+        _b.Start();
+
+        await _b.NotifyAsync("note", new Ping("x"), RpcTestShapes.Default.Ping, Timeout());
+        await handled.Task.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
     }
 
     [Fact]
