@@ -26,12 +26,12 @@ internal sealed class PluginFileSystem(string scheme, Func<JsonRpcConnection?> c
     private string ToLocal(string providerPath) =>
         providerPath is "/" or "" ? Root : Root + (OperatingSystem.IsWindows() ? "\\" : "/") + providerPath.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
 
-    private async Task<TResult> CallAsync<TResult>(string method, FsRequestParams parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> result, CancellationToken cancellationToken)
+    private async Task<TResult> CallAsync<TResult>(FsRequestParams parameters, Func<IPluginRpc, FsRequestParams, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
     {
         var rpc = connection() ?? throw new IOException($"The plugin serving '{scheme}' isn't running.");
         try
         {
-            return await rpc.InvokeAsync(method, parameters, PluginJsonContext.Default.FsRequestParams, result, cancellationToken).ConfigureAwait(false);
+            return await rpc.SendAsync(() => operation(rpc.Attach<IPluginRpc>(), parameters, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         catch (JsonRpcRemoteException ex)
         {
@@ -50,28 +50,28 @@ internal sealed class PluginFileSystem(string scheme, Func<JsonRpcConnection?> c
 
     public async Task<FileEntryInfo> StatAsync(string path, CancellationToken cancellationToken)
     {
-        var stat = await CallAsync(PluginMethods.FsStat, new FsRequestParams(scheme, ToProvider(path)), PluginJsonContext.Default.FsStatResult, cancellationToken).ConfigureAwait(false);
+        var stat = await CallAsync(new FsRequestParams(scheme, ToProvider(path)), (rpc, p, ct) => rpc.FsStatAsync(p, ct), cancellationToken).ConfigureAwait(false);
         return stat.Exists ? new FileEntryInfo(true, stat.IsDirectory, stat.Size, stat.Modified.UtcDateTime) : FileEntryInfo.Missing;
     }
 
     public async Task<byte[]> ReadAllBytesAsync(string path, CancellationToken cancellationToken) =>
-        (await CallAsync(PluginMethods.FsReadFile, new FsRequestParams(scheme, ToProvider(path)), PluginJsonContext.Default.FsReadFileResult, cancellationToken).ConfigureAwait(false)).Content;
+        (await CallAsync(new FsRequestParams(scheme, ToProvider(path)), (rpc, p, ct) => rpc.FsReadFileAsync(p, ct), cancellationToken).ConfigureAwait(false)).Content;
 
     public async Task WriteAllBytesAsync(string path, byte[] content, CancellationToken cancellationToken) =>
-        await CallAsync(PluginMethods.FsWriteFile, new FsRequestParams(scheme, ToProvider(path)) { Content = content }, PluginJsonContext.Default.EmptyResult, cancellationToken).ConfigureAwait(false);
+        await CallAsync(new FsRequestParams(scheme, ToProvider(path)) { Content = content }, (rpc, p, ct) => rpc.FsWriteFileAsync(p, ct), cancellationToken).ConfigureAwait(false);
 
     public async Task<IReadOnlyList<FileSystemEntry>> ReadDirectoryAsync(string path, CancellationToken cancellationToken) =>
-        [.. (await CallAsync(PluginMethods.FsReadDirectory, new FsRequestParams(scheme, ToProvider(path)), PluginJsonContext.Default.FsReadDirectoryResult, cancellationToken).ConfigureAwait(false))
+        [.. (await CallAsync(new FsRequestParams(scheme, ToProvider(path)), (rpc, p, ct) => rpc.FsReadDirectoryAsync(p, ct), cancellationToken).ConfigureAwait(false))
             .Entries.Select(e => new FileSystemEntry(e.Name, e.IsDirectory, e.Size, e.Modified.UtcDateTime))];
 
     public async Task CreateDirectoryAsync(string path, CancellationToken cancellationToken) =>
-        await CallAsync(PluginMethods.FsCreateDirectory, new FsRequestParams(scheme, ToProvider(path)), PluginJsonContext.Default.EmptyResult, cancellationToken).ConfigureAwait(false);
+        await CallAsync(new FsRequestParams(scheme, ToProvider(path)), (rpc, p, ct) => rpc.FsCreateDirectoryAsync(p, ct), cancellationToken).ConfigureAwait(false);
 
     public async Task DeleteAsync(string path, bool recursive, CancellationToken cancellationToken) =>
-        await CallAsync(PluginMethods.FsDelete, new FsRequestParams(scheme, ToProvider(path)) { Recursive = recursive }, PluginJsonContext.Default.EmptyResult, cancellationToken).ConfigureAwait(false);
+        await CallAsync(new FsRequestParams(scheme, ToProvider(path)) { Recursive = recursive }, (rpc, p, ct) => rpc.FsDeleteAsync(p, ct), cancellationToken).ConfigureAwait(false);
 
     public async Task RenameAsync(string source, string target, bool overwrite, CancellationToken cancellationToken) =>
-        await CallAsync(PluginMethods.FsRename, new FsRequestParams(scheme, ToProvider(source)) { Target = ToProvider(target), Overwrite = overwrite }, PluginJsonContext.Default.EmptyResult, cancellationToken).ConfigureAwait(false);
+        await CallAsync(new FsRequestParams(scheme, ToProvider(source)) { Target = ToProvider(target), Overwrite = overwrite }, (rpc, p, ct) => rpc.FsRenameAsync(p, ct), cancellationToken).ConfigureAwait(false);
 
     public IDisposable Watch(string path, bool recursive, Action<IReadOnlyList<FileChangeEvent>> changed)
     {

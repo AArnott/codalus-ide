@@ -52,9 +52,9 @@ internal sealed class PluginContext : IPluginContext, ICommands, IWindow, IPlugi
             own(server.RegisterSourceControl(pluginId, id, label, root, provider));
 
         public void Update(string id, SourceControlState state) =>
-            server.Post(PluginMethods.ScmUpdate, new ScmUpdateParams(id,
+            server.Post(rpc => rpc.ScmUpdate(new ScmUpdateParams(id,
                 [.. state.Groups.Select(g => new ScmGroupDto(g.Id, g.Label, [.. g.Resources.Select(r => new ScmResourceDto(r.Path, r.Status, r.Tooltip))]))],
-                state.InputPlaceholder, state.AcceptLabel, state.Status), PluginJsonContext.Default.ScmUpdateParams);
+                state.InputPlaceholder, state.AcceptLabel, state.Status)));
     }
 
     private PluginAuthentication? _authentication;
@@ -67,13 +67,12 @@ internal sealed class PluginContext : IPluginContext, ICommands, IWindow, IPlugi
 
         public async Task<AuthenticationSession?> GetSessionAsync(string providerId, IReadOnlyList<string> scopes, bool createIfNone, CancellationToken cancellationToken)
         {
-            var result = await server.RequestAsync(PluginMethods.AuthGetSession, new AuthGetSessionParams(pluginId, providerId, [.. scopes], createIfNone),
-                PluginJsonContext.Default.AuthGetSessionParams, PluginJsonContext.Default.AuthSessionResult, cancellationToken).ConfigureAwait(false);
+            var result = await server.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().AuthGetSessionAsync(new AuthGetSessionParams(pluginId, providerId, [.. scopes], createIfNone), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
             return result.Session is { } s ? new AuthenticationSession(s.Id, s.AccessToken, s.Account, s.Scopes) : null;
         }
 
         public void NotifySessionsChanged(string providerId) =>
-            server.Post(PluginMethods.AuthSessionsChanged, new AuthProviderParams(pluginId, providerId, string.Empty), PluginJsonContext.Default.AuthProviderParams);
+            server.Post(rpc => rpc.AuthSessionsChanged(new AuthProviderParams(pluginId, providerId, string.Empty)));
     }
 
     private PluginFileSystems? _fileSystems;
@@ -94,7 +93,7 @@ internal sealed class PluginContext : IPluginContext, ICommands, IWindow, IPlugi
         public string RootOf(string scheme) => FileSystemRoots.RootOf(scheme);
 
         public void NotifyChanged(string scheme, IReadOnlyList<string> paths, string kind = "changed") =>
-            server.Post(PluginMethods.FsChanged, new FsChangedParams(scheme, [.. paths], kind), PluginJsonContext.Default.FsChangedParams);
+            server.Post(rpc => rpc.FsChanged(new FsChangedParams(scheme, [.. paths], kind)));
     }
 
     /// <summary>New proposals (none at 1.0), for plugins that enable them.</summary>
@@ -164,12 +163,7 @@ internal sealed class PluginContext : IPluginContext, ICommands, IWindow, IPlugi
 
     public async Task<JsonElement?> ExecuteAsync(string commandId, CancellationToken cancellationToken, params object?[] args)
     {
-        var result = await _server.RequestAsync(
-            PluginMethods.ExecuteCommandInShell,
-            new ExecuteCommandParams(commandId, [.. args.Select(PluginHostServer.ToJson)]),
-            PluginJsonContext.Default.ExecuteCommandParams,
-            PluginJsonContext.Default.ExecuteCommandResult,
-            cancellationToken).ConfigureAwait(false);
+        var result = await _server.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ExecuteCommandInShellAsync(new ExecuteCommandParams(commandId, [.. args.Select(PluginHostServer.ToJson)]), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         return result.Result;
     }
 
@@ -177,57 +171,41 @@ internal sealed class PluginContext : IPluginContext, ICommands, IWindow, IPlugi
 
     public async Task<string?> ShowNotificationAsync(NotificationSeverity severity, string message, IReadOnlyList<string>? actions = null, CancellationToken cancellationToken = default)
     {
-        var result = await _server.RequestAsync(
-            PluginMethods.ShowNotification,
-            new ShowNotificationParams(Id, severity.ToString().ToLowerInvariant(), message, [.. actions ?? []]),
-            PluginJsonContext.Default.ShowNotificationParams,
-            PluginJsonContext.Default.ShowNotificationResult,
-            cancellationToken).ConfigureAwait(false);
+        var result = await _server.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ShowNotificationAsync(new ShowNotificationParams(Id, severity.ToString().ToLowerInvariant(), message, [.. actions ?? []]), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         return result.Action;
     }
 
     public async Task<QuickPickItem?> ShowQuickPickAsync(IReadOnlyList<QuickPickItem> items, string? placeholder = null, CancellationToken cancellationToken = default)
     {
-        var result = await _server.RequestAsync(
-            PluginMethods.ShowQuickPick,
-            new ShowQuickPickParams(Id, [.. items.Select(i => new QuickPickItemDto(i.Label, i.Description, i.Detail))], placeholder),
-            PluginJsonContext.Default.ShowQuickPickParams,
-            PluginJsonContext.Default.ShowQuickPickResult,
-            cancellationToken).ConfigureAwait(false);
+        var result = await _server.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ShowQuickPickAsync(new ShowQuickPickParams(Id, [.. items.Select(i => new QuickPickItemDto(i.Label, i.Description, i.Detail))], placeholder), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         return result.Index is int index && index >= 0 && index < items.Count ? items[index] : null;
     }
 
     public async Task<string?> ShowInputBoxAsync(InputBoxOptions options, CancellationToken cancellationToken = default)
     {
-        var result = await _server.RequestAsync(
-            PluginMethods.ShowInputBox,
-            new ShowInputBoxParams(Id, options.Title, options.Prompt, options.Value, options.Browse switch
+        var result = await _server.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ShowInputBoxAsync(new ShowInputBoxParams(Id, options.Title, options.Prompt, options.Value, options.Browse switch
             {
                 InputBoxBrowse.Folder => "folder",
                 InputBoxBrowse.File => "file",
                 _ => null,
-            }),
-            PluginJsonContext.Default.ShowInputBoxParams,
-            PluginJsonContext.Default.ShowInputBoxResult,
-            cancellationToken).ConfigureAwait(false);
+            }), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         return result.Value;
     }
 
     public async Task<T> WithProgressAsync<T>(string title, Func<IProgress<ProgressReport>, CancellationToken, Task<T>> work, bool cancellable = false, CancellationToken cancellationToken = default)
     {
-        var json = PluginJsonContext.Default;
         var id = _server.NewProgressId();
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var registration = _server.RegisterProgress(id, cancel);
-        _server.Post(PluginMethods.ProgressStart, new ProgressStartParams(Id, id, title, cancellable), json.ProgressStartParams);
+        _server.Post(rpc => rpc.ProgressStart(new ProgressStartParams(Id, id, title, cancellable)));
         try
         {
-            var progress = new Progress(report => _server.Post(PluginMethods.ProgressReport, new ProgressReportParams(Id, id, report.Message, report.Percent), json.ProgressReportParams));
+            var progress = new Progress(report => _server.Post(rpc => rpc.ProgressReport(new ProgressReportParams(Id, id, report.Message, report.Percent))));
             return await work(progress, cancel.Token).ConfigureAwait(false);
         }
         finally
         {
-            _server.Post(PluginMethods.ProgressEnd, new ProgressIdParams(Id, id), json.ProgressIdParams);
+            _server.Post(rpc => rpc.ProgressEnd(new ProgressIdParams(Id, id)));
         }
     }
 
@@ -240,7 +218,7 @@ internal sealed class PluginContext : IPluginContext, ICommands, IWindow, IPlugi
     public IOutputChannel CreateOutputChannel(string name) => new OutputChannel(_server, Id, name);
 
     public void SetView(string viewId, ViewNode root) =>
-        _server.Post(PluginMethods.ViewSet, new ViewSetParams(Id, viewId, ToDto(root)), PluginJsonContext.Default.ViewSetParams);
+        _server.Post(rpc => rpc.ViewSet(new ViewSetParams(Id, viewId, ToDto(root))));
 
     public IDisposable OnViewEvent(string viewId, Func<ViewEvent, CancellationToken, Task> handler) =>
         Own(_server.RegisterViewHandler(viewId, handler));
@@ -249,7 +227,7 @@ internal sealed class PluginContext : IPluginContext, ICommands, IWindow, IPlugi
         Own(_server.RegisterCustomEditor(viewType, provider));
 
     public void SetCustomEditorText(string viewId, string text) =>
-        _server.Post(PluginMethods.CustomEditorSetText, new CustomEditorTextParams(Id, viewId, text), PluginJsonContext.Default.CustomEditorTextParams);
+        _server.Post(rpc => rpc.CustomEditorSetText(new CustomEditorTextParams(Id, viewId, text)));
 
     private static ViewNodeDto ToDto(ViewNode node) => new(node.Kind)
     {
@@ -275,7 +253,7 @@ internal sealed class PluginContext : IPluginContext, ICommands, IWindow, IPlugi
     {
         var adapter = new TreeAdapter<T>(_server, Id, viewId, provider);
         var registration = _server.RegisterTree(viewId, adapter);
-        _server.Post(PluginMethods.TreeViewRefresh, new TreeViewRefreshParams(viewId, null), PluginJsonContext.Default.TreeViewRefreshParams);
+        _server.Post(rpc => rpc.TreeViewRefresh(new TreeViewRefreshParams(viewId, null)));
         return Own(new PluginHostServer.Disposable(() =>
         {
             adapter.Dispose();
@@ -284,7 +262,7 @@ internal sealed class PluginContext : IPluginContext, ICommands, IWindow, IPlugi
     }
 
     public void SetMarkdown(string viewId, string markdown) =>
-        _server.Post(PluginMethods.MarkdownViewSet, new MarkdownViewSetParams(viewId, markdown), PluginJsonContext.Default.MarkdownViewSetParams);
+        _server.Post(rpc => rpc.MarkdownViewSet(new MarkdownViewSetParams(viewId, markdown)));
 
     // ------------------------------------------------------------------ log
 
@@ -294,16 +272,13 @@ internal sealed class PluginContext : IPluginContext, ICommands, IWindow, IPlugi
     {
         public string Name { get; } = name;
 
-        public void Append(string text) => Send(PluginMethods.OutputAppend, text);
+        public void Append(string text) => server.Post(rpc => rpc.OutputAppend(new OutputParams(pluginId, Name, text)));
 
-        public void AppendLine(string line) => Send(PluginMethods.OutputAppend, line + "\n");
+        public void AppendLine(string line) => Append(line + "\n");
 
-        public void Clear() => Send(PluginMethods.OutputClear, null);
+        public void Clear() => server.Post(rpc => rpc.OutputClear(new OutputParams(pluginId, Name, null)));
 
-        public void Show() => Send(PluginMethods.OutputShow, null);
-
-        private void Send(string method, string? text) =>
-            server.Post(method, new OutputParams(pluginId, Name, text), PluginJsonContext.Default.OutputParams);
+        public void Show() => server.Post(rpc => rpc.OutputShow(new OutputParams(pluginId, Name, null)));
     }
 
     private sealed class StatusBarItem(PluginHostServer server, string pluginId, string itemId, StatusBarAlignment alignment, int priority) : IStatusBarItem
@@ -361,7 +336,7 @@ internal sealed class PluginContext : IPluginContext, ICommands, IWindow, IPlugi
             if (!_disposed)
             {
                 _disposed = true;
-                server.Post(PluginMethods.StatusBarRemove, new StatusBarRemoveParams(pluginId, itemId), PluginJsonContext.Default.StatusBarRemoveParams);
+                server.Post(rpc => rpc.StatusBarRemove(new StatusBarRemoveParams(pluginId, itemId)));
             }
         }
 
@@ -372,10 +347,7 @@ internal sealed class PluginContext : IPluginContext, ICommands, IWindow, IPlugi
                 return;
             }
 
-            server.Post(
-                PluginMethods.StatusBarUpdate,
-                new StatusBarUpdateParams(pluginId, itemId, _text, _tooltip, _command, alignment == StatusBarAlignment.Right ? "right" : "left", priority, _visible),
-                PluginJsonContext.Default.StatusBarUpdateParams);
+            server.Post(rpc => rpc.StatusBarUpdate(new StatusBarUpdateParams(pluginId, itemId, _text, _tooltip, _command, alignment == StatusBarAlignment.Right ? "right" : "left", priority, _visible)));
         }
     }
 }

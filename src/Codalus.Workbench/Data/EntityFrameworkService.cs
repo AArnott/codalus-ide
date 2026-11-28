@@ -26,7 +26,6 @@ public sealed class EntityFrameworkService : IDisposable
     public const string OutputChannelId = "codalus.ef";
 
     private static readonly TimeSpan s_timeout = TimeSpan.FromMinutes(10);
-    private static EntityFrameworkJsonContext Json => EntityFrameworkJsonContext.Default;
 
     private readonly SolutionService _solutions;
     private readonly BuildService _builds;
@@ -133,27 +132,33 @@ public sealed class EntityFrameworkService : IDisposable
     public async Task<IReadOnlyList<EfContextItem>> ToolContextsAsync(string project, CancellationToken cancellationToken)
     {
         var target = await PrepareAsync(new EfTarget(project, StartupFor(project)), cancellationToken).ConfigureAwait(false);
-        return (await RequestAsync(EfMethods.Contexts, target, Json.EfTarget, Json.EfContextsResult, cancellationToken).ConfigureAwait(false)).Contexts;
+        return (await RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().EfContextsAsync(target, rpcCancellationToken), cancellationToken).ConfigureAwait(false)).Contexts;
     }
 
     public Task<EfStatusResult> StatusAsync(string project, CancellationToken cancellationToken) =>
-        RequestAsync(EfMethods.Status, new EfStatusParams(project, StartupFor(project)), Json.EfStatusParams, Json.EfStatusResult, cancellationToken);
+        RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().EfStatusAsync(new EfStatusParams(project, StartupFor(project)), rpcCancellationToken), cancellationToken);
 
     // ------------------------------------------------------------------ commands
 
     /// <summary>The target of a context: its project, the startup project, and the connection (null: the app's configuration).</summary>
     public EfTarget Target(EfContextEntry context, string? connection = null) => new(context.Project, StartupFor(context.Project), context.FullName, connection);
 
-    public async Task<EfContextInfoResult> ContextInfoAsync(EfTarget target, CancellationToken cancellationToken) =>
-        await RequestAsync(EfMethods.ContextInfo, await PrepareAsync(target, cancellationToken).ConfigureAwait(false), Json.EfTarget, Json.EfContextInfoResult, cancellationToken).ConfigureAwait(false);
+    public async Task<EfContextInfoResult> ContextInfoAsync(EfTarget target, CancellationToken cancellationToken)
+    {
+        var prepared = await PrepareAsync(target, cancellationToken).ConfigureAwait(false);
+        return await RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().EfContextInfoAsync(prepared, rpcCancellationToken), cancellationToken).ConfigureAwait(false);
+    }
 
-    public async Task<EfMigrationsResult> MigrationsAsync(EfTarget target, CancellationToken cancellationToken) =>
-        await RequestAsync(EfMethods.Migrations, await PrepareAsync(target, cancellationToken).ConfigureAwait(false), Json.EfTarget, Json.EfMigrationsResult, cancellationToken).ConfigureAwait(false);
+    public async Task<EfMigrationsResult> MigrationsAsync(EfTarget target, CancellationToken cancellationToken)
+    {
+        var prepared = await PrepareAsync(target, cancellationToken).ConfigureAwait(false);
+        return await RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().EfMigrationsAsync(prepared, rpcCancellationToken), cancellationToken).ConfigureAwait(false);
+    }
 
     public async Task<IReadOnlyList<string>> AddMigrationAsync(EfTarget target, string name, string? outputDir, CancellationToken cancellationToken)
     {
         var prepared = await PrepareAsync(target, cancellationToken).ConfigureAwait(false);
-        var result = await RequestAsync(EfMethods.AddMigration, new EfAddMigrationParams(prepared, name, outputDir), Json.EfAddMigrationParams, Json.EfFilesResult, cancellationToken).ConfigureAwait(false);
+        var result = await RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().EfAddMigrationAsync(new EfAddMigrationParams(prepared, name, outputDir), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         Invalidate();
         Changed?.Invoke(this, EventArgs.Empty);
         return result.Files;
@@ -162,7 +167,7 @@ public sealed class EntityFrameworkService : IDisposable
     public async Task<IReadOnlyList<string>> RemoveMigrationAsync(EfTarget target, bool force, CancellationToken cancellationToken)
     {
         var prepared = await PrepareAsync(target, cancellationToken).ConfigureAwait(false);
-        var result = await RequestAsync(EfMethods.RemoveMigration, new EfRemoveMigrationParams(prepared, force), Json.EfRemoveMigrationParams, Json.EfFilesResult, cancellationToken).ConfigureAwait(false);
+        var result = await RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().EfRemoveMigrationAsync(new EfRemoveMigrationParams(prepared, force), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         Invalidate();
         Changed?.Invoke(this, EventArgs.Empty);
         return result.Files;
@@ -171,7 +176,7 @@ public sealed class EntityFrameworkService : IDisposable
     public async Task<string> ScriptAsync(EfTarget target, string? from, string? to, bool idempotent, bool noTransactions, CancellationToken cancellationToken)
     {
         var prepared = await PrepareAsync(target, cancellationToken).ConfigureAwait(false);
-        return (await RequestAsync(EfMethods.Script, new EfScriptParams(prepared, from, to, idempotent, noTransactions), Json.EfScriptParams, Json.EfScriptResult, cancellationToken).ConfigureAwait(false)).Sql;
+        return (await RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().EfScriptAsync(new EfScriptParams(prepared, from, to, idempotent, noTransactions), rpcCancellationToken), cancellationToken).ConfigureAwait(false)).Sql;
     }
 
     /// <summary>
@@ -196,14 +201,14 @@ public sealed class EntityFrameworkService : IDisposable
     public async Task UpdateDatabaseAsync(EfTarget target, string? migration, CancellationToken cancellationToken)
     {
         var prepared = await PrepareAsync(target, cancellationToken).ConfigureAwait(false);
-        await RequestAsync(EfMethods.UpdateDatabase, new EfUpdateDatabaseParams(prepared, migration), Json.EfUpdateDatabaseParams, Json.EmptyResult, cancellationToken).ConfigureAwait(false);
+        await RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().EfUpdateDatabaseAsync(new EfUpdateDatabaseParams(prepared, migration), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
     public async Task<string?> BundleAsync(EfTarget target, string output, bool selfContained, string? runtime, CancellationToken cancellationToken)
     {
         var prepared = await PrepareAsync(target, cancellationToken).ConfigureAwait(false);
-        var result = await RequestAsync(EfMethods.Bundle, new EfBundleParams(prepared, output, selfContained, runtime), Json.EfBundleParams, Json.EfFilesResult, cancellationToken).ConfigureAwait(false);
+        var result = await RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().EfBundleAsync(new EfBundleParams(prepared, output, selfContained, runtime), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         return result.Files.FirstOrDefault();
     }
 
@@ -211,7 +216,7 @@ public sealed class EntityFrameworkService : IDisposable
     {
         var startup = parameters.StartupProject ?? StartupFor(parameters.Project);
         await EnsureBuiltAsync(startup, cancellationToken).ConfigureAwait(false);
-        var result = await RequestAsync(EfMethods.Scaffold, parameters with { StartupProject = startup, NoBuild = true }, Json.EfScaffoldParams, Json.EfFilesResult, cancellationToken).ConfigureAwait(false);
+        var result = await RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().EfScaffoldAsync(parameters with { StartupProject = startup, NoBuild = true }, rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         Invalidate();
         Changed?.Invoke(this, EventArgs.Empty);
         return result.Files;
@@ -220,13 +225,16 @@ public sealed class EntityFrameworkService : IDisposable
     public async Task<IReadOnlyList<string>> OptimizeAsync(EfTarget target, string? outputDir, string? @namespace, CancellationToken cancellationToken)
     {
         var prepared = await PrepareAsync(target, cancellationToken).ConfigureAwait(false);
-        var result = await RequestAsync(EfMethods.Optimize, new EfOptimizeParams(prepared, outputDir, @namespace), Json.EfOptimizeParams, Json.EfFilesResult, cancellationToken).ConfigureAwait(false);
+        var result = await RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().EfOptimizeAsync(new EfOptimizeParams(prepared, outputDir, @namespace), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         Invalidate();
         return result.Files;
     }
 
-    public async Task<EfModelResult> ModelAsync(EfTarget target, CancellationToken cancellationToken) =>
-        await RequestAsync(EfMethods.Model, await PrepareAsync(target, cancellationToken).ConfigureAwait(false), Json.EfTarget, Json.EfModelResult, cancellationToken).ConfigureAwait(false);
+    public async Task<EfModelResult> ModelAsync(EfTarget target, CancellationToken cancellationToken)
+    {
+        var prepared = await PrepareAsync(target, cancellationToken).ConfigureAwait(false);
+        return await RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().EfModelAsync(prepared, rpcCancellationToken), cancellationToken).ConfigureAwait(false);
+    }
 
     // ------------------------------------------------------------------ building
 
@@ -293,6 +301,6 @@ public sealed class EntityFrameworkService : IDisposable
 
     public void Dispose() => _buildGate.Dispose();
 
-    private Task<TResult> RequestAsync<TParams, TResult>(string method, TParams parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TParams> parametersInfo, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> resultInfo, CancellationToken cancellationToken) =>
-        _solutions.RequestAsync(method, parameters, parametersInfo, resultInfo, cancellationToken, s_timeout);
+    private Task<TResult> RequestAsync<TResult>(Func<Codalus.Rpc.JsonRpcConnection, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken) =>
+        _solutions.RequestAsync(operation, cancellationToken, s_timeout);
 }

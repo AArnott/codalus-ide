@@ -272,7 +272,7 @@ public sealed class LanguageService : IAsyncDisposable
             launch = placed;
         }
 
-        var client = new LanguageHostClient(descriptor.DisplayName + " language service", launch, policy: _policy)
+        var client = new LanguageHostClient(descriptor.DisplayName + " language service", launch, policy: _policy, framing: descriptor.Framing)
         {
             ProjectsProvider = () =>
             {

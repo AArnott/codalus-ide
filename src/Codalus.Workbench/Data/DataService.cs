@@ -69,7 +69,6 @@ public sealed class DataService : IAsyncDisposable
     public const int MaxHistory = 200;
 
     private static readonly SupervisionPolicy s_policy = new() { MaxRestarts = 5 };
-    private static DataJsonContext Json => DataJsonContext.Default;
 
     private readonly Func<ProcessLaunchInfo?> _launch;
     private readonly string _connectionsFile;
@@ -275,7 +274,7 @@ public sealed class DataService : IAsyncDisposable
     {
         var connectionString = await ConnectionStringAsync(connection, cancellationToken).ConfigureAwait(false);
         var host = await ConnectionToHostAsync(cancellationToken).ConfigureAwait(false);
-        var result = await host.InvokeAsync(DataMethods.Connect, new ConnectParams(connection.Id, connection.Engine, connectionString), Json.ConnectParams, Json.ConnectResult, cancellationToken).ConfigureAwait(false);
+        var result = await host.SendAsync(() => host.Attach<IDataRpc>().ConnectAsync(new ConnectParams(connection.Id, connection.Engine, connectionString), cancellationToken), cancellationToken).ConfigureAwait(false);
         _connected[connection.Id] = (connection.Engine, connectionString);
         Changed?.Invoke(this, EventArgs.Empty);
         return result;
@@ -292,7 +291,7 @@ public sealed class DataService : IAsyncDisposable
         {
             try
             {
-                await process.Connection.InvokeAsync(DataMethods.Disconnect, new ConnectionIdParams(id), Json.ConnectionIdParams, Json.DataEmpty, CancellationToken.None).ConfigureAwait(false);
+                await process.Connection.SendAsync(() => process.Connection.Attach<IDataRpc>().DisconnectAsync(new ConnectionIdParams(id), CancellationToken.None), CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is JsonRpcConnectionLostException or JsonRpcRemoteException or ObjectDisposedException)
             {
@@ -305,13 +304,13 @@ public sealed class DataService : IAsyncDisposable
     public async Task<TestResult> TestAsync(string engine, string connectionString, CancellationToken cancellationToken)
     {
         var host = await ConnectionToHostAsync(cancellationToken).ConfigureAwait(false);
-        return await host.InvokeAsync(DataMethods.Test, new TestParams(engine, connectionString), Json.TestParams, Json.TestResult, cancellationToken).ConfigureAwait(false);
+        return await host.SendAsync(() => host.Attach<IDataRpc>().TestAsync(new TestParams(engine, connectionString), cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     // ------------------------------------------------------------------ requests
 
     public Task<DatabasesResult> DatabasesAsync(string id, CancellationToken cancellationToken) =>
-        RequestAsync(id, DataMethods.Databases, new ConnectionIdParams(id), Json.ConnectionIdParams, Json.DatabasesResult, cancellationToken);
+        RequestAsync(id, (rpc, rpcCancellationToken) => rpc.Attach<IDataRpc>().DatabasesAsync(new ConnectionIdParams(id), rpcCancellationToken), cancellationToken);
 
     /// <summary>A database's objects, cached until <paramref name="refresh"/>.</summary>
     public async Task<SchemaResult> SchemaAsync(string id, string? database, bool refresh, CancellationToken cancellationToken)
@@ -321,26 +320,26 @@ public sealed class DataService : IAsyncDisposable
             return cached;
         }
 
-        var schema = await RequestAsync(id, DataMethods.Schema, new SchemaParams(id, database), Json.SchemaParams, Json.SchemaResult, cancellationToken).ConfigureAwait(false);
+        var schema = await RequestAsync(id, (rpc, rpcCancellationToken) => rpc.Attach<IDataRpc>().SchemaAsync(new SchemaParams(id, database), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         _schemas[(id, database)] = schema;
         Changed?.Invoke(this, EventArgs.Empty);
         return schema;
     }
 
     public Task<ReadResult> ReadAsync(ReadParams parameters, CancellationToken cancellationToken) =>
-        RequestAsync(parameters.Id, DataMethods.Read, parameters, Json.ReadParams, Json.ReadResult, cancellationToken);
+        RequestAsync(parameters.Id, (rpc, rpcCancellationToken) => rpc.Attach<IDataRpc>().ReadAsync(parameters, rpcCancellationToken), cancellationToken);
 
     public Task<CountResult> CountAsync(CountParams parameters, CancellationToken cancellationToken) =>
-        RequestAsync(parameters.Id, DataMethods.Count, parameters, Json.CountParams, Json.CountResult, cancellationToken);
+        RequestAsync(parameters.Id, (rpc, rpcCancellationToken) => rpc.Attach<IDataRpc>().CountAsync(parameters, rpcCancellationToken), cancellationToken);
 
     public Task<CommitResult> CommitAsync(CommitParams parameters, CancellationToken cancellationToken) =>
-        RequestAsync(parameters.Id, DataMethods.Commit, parameters, Json.CommitParams, Json.CommitResult, cancellationToken);
+        RequestAsync(parameters.Id, (rpc, rpcCancellationToken) => rpc.Attach<IDataRpc>().CommitAsync(parameters, rpcCancellationToken), cancellationToken);
 
     public Task<TransferResult> ExportAsync(ExportParams parameters, CancellationToken cancellationToken) =>
-        RequestAsync(parameters.Id, DataMethods.Export, parameters, Json.ExportParams, Json.TransferResult, cancellationToken);
+        RequestAsync(parameters.Id, (rpc, rpcCancellationToken) => rpc.Attach<IDataRpc>().ExportAsync(parameters, rpcCancellationToken), cancellationToken);
 
     public Task<TransferResult> ImportAsync(ImportParams parameters, CancellationToken cancellationToken) =>
-        RequestAsync(parameters.Id, DataMethods.Import, parameters, Json.ImportParams, Json.TransferResult, cancellationToken);
+        RequestAsync(parameters.Id, (rpc, rpcCancellationToken) => rpc.Attach<IDataRpc>().ImportAsync(parameters, rpcCancellationToken), cancellationToken);
 
     /// <summary>Runs a query; cancelling the token cancels it in the database. The run goes to the history.</summary>
     public async Task<ExecuteResult> ExecuteAsync(ExecuteParams parameters, CancellationToken cancellationToken)
@@ -348,7 +347,7 @@ public sealed class DataService : IAsyncDisposable
         var label = Find(parameters.Id)?.Label ?? parameters.Id;
         try
         {
-            var result = await RequestAsync(parameters.Id, DataMethods.Execute, parameters, Json.ExecuteParams, Json.ExecuteResult, cancellationToken).ConfigureAwait(false);
+            var result = await RequestAsync(parameters.Id, (rpc, rpcCancellationToken) => rpc.Attach<IDataRpc>().ExecuteAsync(parameters, rpcCancellationToken), cancellationToken).ConfigureAwait(false);
             AddHistory(new QueryHistoryEntry(DateTimeOffset.Now, label, parameters.Text, result.ElapsedMilliseconds, !result.Messages.Any(m => m.Kind == "error"), result.ResultSets.Length));
             return result;
         }
@@ -365,7 +364,7 @@ public sealed class DataService : IAsyncDisposable
         {
             try
             {
-                await process.Connection.InvokeAsync(DataMethods.CloseSession, new SessionParams(id, session), Json.SessionParams, Json.DataEmpty, CancellationToken.None).ConfigureAwait(false);
+                await process.Connection.SendAsync(() => process.Connection.Attach<IDataRpc>().CloseSessionAsync(new SessionParams(id, session), CancellationToken.None), CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is JsonRpcConnectionLostException or JsonRpcRemoteException or ObjectDisposedException)
             {
@@ -397,7 +396,7 @@ public sealed class DataService : IAsyncDisposable
     }
 
     /// <summary>Sends a request for a connection, connecting it first when it isn't (or when the host restarted).</summary>
-    private async Task<TResult> RequestAsync<TParams, TResult>(string id, string method, TParams parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TParams> parametersInfo, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> resultInfo, CancellationToken cancellationToken)
+    private async Task<TResult> RequestAsync<TResult>(string id, Func<JsonRpcConnection, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
     {
         if (!_connected.ContainsKey(id))
         {
@@ -408,12 +407,12 @@ public sealed class DataService : IAsyncDisposable
         var host = await ConnectionToHostAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await host.InvokeAsync(method, parameters, parametersInfo, resultInfo, cancellationToken).ConfigureAwait(false);
+            return await host.SendAsync(() => operation(host, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         catch (JsonRpcRemoteException ex) when (ex.Code == DataErrorCodes.UnknownConnection && Find(id) is { } connection)
         {
             await ConnectAsync(connection, cancellationToken).ConfigureAwait(false);
-            return await host.InvokeAsync(method, parameters, parametersInfo, resultInfo, cancellationToken).ConfigureAwait(false);
+            return await host.SendAsync(() => operation(host, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -458,7 +457,7 @@ public sealed class DataService : IAsyncDisposable
     /// <summary>After every (re)start: the handshake, then the open connections again (their sessions are gone).</summary>
     private async Task InitializeAsync(JsonRpcConnection connection, bool isRestart, CancellationToken cancellationToken)
     {
-        await connection.InvokeAsync(DataMethods.Initialize, new DataInitializeParams(Environment.ProcessId, DataMethods.ProtocolVersion), Json.DataInitializeParams, Json.DataInitializeResult, cancellationToken).ConfigureAwait(false);
+        await connection.SendAsync(() => connection.Attach<IDataRpc>().InitializeAsync(new DataInitializeParams(Environment.ProcessId, DataMethods.ProtocolVersion), cancellationToken), cancellationToken).ConfigureAwait(false);
         if (!isRestart)
         {
             return;
@@ -468,7 +467,7 @@ public sealed class DataService : IAsyncDisposable
         {
             try
             {
-                await connection.InvokeAsync(DataMethods.Connect, new ConnectParams(id, engine, connectionString), Json.ConnectParams, Json.ConnectResult, cancellationToken).ConfigureAwait(false);
+                await connection.SendAsync(() => connection.Attach<IDataRpc>().ConnectAsync(new ConnectParams(id, engine, connectionString), cancellationToken), cancellationToken).ConfigureAwait(false);
             }
             catch (JsonRpcRemoteException)
             {

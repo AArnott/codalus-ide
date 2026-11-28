@@ -9,78 +9,89 @@ public sealed partial class RemoteServer
 {
     private readonly ConcurrentDictionary<int, Watcher> _watchers = new();
 
-    private void RegisterFileSystem()
+    public Task<FileStat> StatAsync(PathParams parameters, CancellationToken cancellationToken) =>
+        Task.FromResult(Stat(parameters.Path));
+
+    public async Task<ReadFileResult> ReadFileAsync(PathParams parameters, CancellationToken cancellationToken) =>
+        new ReadFileResult(await Guard(parameters.Path, () => File.ReadAllBytesAsync(parameters.Path, cancellationToken)).ConfigureAwait(false));
+
+    public async Task<EmptyResult> WriteFileAsync(WriteFileParams parameters, CancellationToken cancellationToken)
     {
-        connection.OnRequest(RemoteMethods.Stat, Json.PathParams, Json.FileStat, (p, _) => Task.FromResult(Stat(p.Path)));
-        connection.OnRequest(RemoteMethods.ReadFile, Json.PathParams, Json.ReadFileResult, async (p, ct) => new ReadFileResult(await Guard(p.Path, () => File.ReadAllBytesAsync(p.Path, ct)).ConfigureAwait(false)));
-        connection.OnRequest(RemoteMethods.WriteFile, Json.WriteFileParams, Json.EmptyResult, async (p, ct) =>
-        {
-            await Guard(p.Path, async () =>
+            await Guard(parameters.Path, async () =>
             {
                 // Atomic: a temporary file in the same folder replaces the target, as the editor saves locally.
-                var folder = Path.GetDirectoryName(p.Path)!;
+                var folder = Path.GetDirectoryName(parameters.Path)!;
                 Directory.CreateDirectory(folder);
-                var temporary = Path.Combine(folder, "." + Path.GetFileName(p.Path) + "." + Environment.ProcessId + ".tmp");
-                await File.WriteAllBytesAsync(temporary, p.Content, ct).ConfigureAwait(false);
-                File.Move(temporary, p.Path, overwrite: true);
+                var temporary = Path.Combine(folder, "." + Path.GetFileName(parameters.Path) + "." + Environment.ProcessId + ".tmp");
+                await File.WriteAllBytesAsync(temporary, parameters.Content, cancellationToken).ConfigureAwait(false);
+                File.Move(temporary, parameters.Path, overwrite: true);
                 return 0;
             }).ConfigureAwait(false);
             return new EmptyResult();
-        });
-        connection.OnRequest(RemoteMethods.ReadDirectory, Json.PathParams, Json.ReadDirectoryResult, (p, _) => Guard(p.Path, () =>
+        }
+
+    public Task<ReadDirectoryResult> ReadDirectoryAsync(PathParams parameters, CancellationToken cancellationToken) =>
+        Guard(parameters.Path, () =>
         {
-            var entries = new DirectoryInfo(p.Path).EnumerateFileSystemInfos()
+            var entries = new DirectoryInfo(parameters.Path).EnumerateFileSystemInfos()
                 .Select(i => new DirectoryEntry(i.Name, i is DirectoryInfo, i is FileInfo f ? f.Length : 0, new DateTimeOffset(i.LastWriteTimeUtc).ToUnixTimeMilliseconds()))
                 .OrderBy(e => e.Name, StringComparer.Ordinal)
                 .ToList();
             return Task.FromResult(new ReadDirectoryResult(entries));
-        }));
-        connection.OnRequest(RemoteMethods.CreateDirectory, Json.PathParams, Json.EmptyResult, (p, _) =>
+        });
+
+    public Task<EmptyResult> CreateDirectoryAsync(PathParams parameters, CancellationToken cancellationToken)
+    {
+            Directory.CreateDirectory(parameters.Path);
+            return Task.FromResult(new EmptyResult());
+        }
+
+    public Task<EmptyResult> DeleteAsync(DeleteParams parameters, CancellationToken cancellationToken) =>
+        Guard(parameters.Path, () =>
         {
-            Directory.CreateDirectory(p.Path);
+            if (Directory.Exists(parameters.Path))
+            {
+                Directory.Delete(parameters.Path, parameters.Recursive);
+            }
+            else if (File.Exists(parameters.Path))
+            {
+                File.Delete(parameters.Path);
+            }
+            else
+            {
+                throw new FileNotFoundException(parameters.Path);
+            }
+
             return Task.FromResult(new EmptyResult());
         });
-        connection.OnRequest(RemoteMethods.Delete, Json.DeleteParams, Json.EmptyResult, (p, _) => Guard(p.Path, () =>
+
+    public Task<EmptyResult> RenameAsync(RenameParams parameters, CancellationToken cancellationToken) =>
+        Guard(parameters.Source, () =>
         {
-            if (Directory.Exists(p.Path))
+            if (Directory.Exists(parameters.Source))
             {
-                Directory.Delete(p.Path, p.Recursive);
-            }
-            else if (File.Exists(p.Path))
-            {
-                File.Delete(p.Path);
+                Directory.Move(parameters.Source, parameters.Target);
             }
             else
             {
-                throw new FileNotFoundException(p.Path);
+                File.Move(parameters.Source, parameters.Target, parameters.Overwrite);
             }
 
             return Task.FromResult(new EmptyResult());
-        }));
-        connection.OnRequest(RemoteMethods.Rename, Json.RenameParams, Json.EmptyResult, (p, _) => Guard(p.Source, () =>
-        {
-            if (Directory.Exists(p.Source))
-            {
-                Directory.Move(p.Source, p.Target);
-            }
-            else
-            {
-                File.Move(p.Source, p.Target, p.Overwrite);
-            }
+        });
 
-            return Task.FromResult(new EmptyResult());
-        }));
-        connection.OnRequest(RemoteMethods.Watch, Json.WatchParams, Json.EmptyResult, (p, _) => Task.FromResult(Watch(p)));
-        connection.OnRequest(RemoteMethods.Unwatch, Json.UnwatchParams, Json.EmptyResult, (p, _) =>
-        {
-            if (_watchers.TryRemove(p.Id, out var watcher))
+    public Task<EmptyResult> WatchAsync(WatchParams parameters, CancellationToken cancellationToken) =>
+        Task.FromResult(Watch(parameters));
+
+    public Task<EmptyResult> UnwatchAsync(UnwatchParams parameters, CancellationToken cancellationToken)
+    {
+            if (_watchers.TryRemove(parameters.Id, out var watcher))
             {
                 watcher.Dispose();
             }
 
             return Task.FromResult(new EmptyResult());
-        });
-    }
+        }
 
     internal static FileStat Stat(string path)
     {
@@ -129,7 +140,7 @@ public sealed partial class RemoteServer
         return new EmptyResult();
 
         void Send(int id, IReadOnlyList<FileChange> changes) =>
-            _ = Notify(RemoteMethods.Changed, new FileChangesParams(id, changes), Json.FileChangesParams);
+            _ = Notify(() => connection.Attach<IRemoteClient>().Changed(new FileChangesParams(id, changes)));
     }
 
     private void StopWatchers()

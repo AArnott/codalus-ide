@@ -36,7 +36,7 @@ public sealed class RestoreRaceTests
         var log = new List<string>();
         await using var solutions = new SolutionService(() => RepoPaths.BuildHostAssembly, policy, Environment);
         var registry = new LanguageServiceRegistry();
-        registry.Register(new LanguageServiceDescriptor("csharp", "C#", [".cs"], "C#", () => ProcessLaunchInfo.FromPath(RepoPaths.HostAssembly)) { Languages = ["csharp", "vb"], MoreProjectLanguages = ["VB"] });
+        registry.Register(new LanguageServiceDescriptor("csharp", "C#", [".cs"], "C#", () => ProcessLaunchInfo.Host(RepoPaths.HostAssembly)) { Languages = ["csharp", "vb"], MoreProjectLanguages = ["VB"] });
         await using var languages = new LanguageService(registry, solutions, policy);
         languages.Log += (_, line) => { lock (log) { log.Add(line); } };
         solutions.Log += (_, line) => { lock (log) { log.Add("[build] " + line); } };

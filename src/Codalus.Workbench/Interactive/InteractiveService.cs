@@ -98,7 +98,7 @@ public static class InteractiveProjects
 /// references and usings and an empty state, and <see cref="HostRestarted"/> says so. <see cref="ResetAsync"/> always
 /// starts a fresh process, which is also how a runaway submission is interrupted (loaded assemblies can't be unloaded).
 /// </summary>
-public sealed class InteractiveService : IAsyncDisposable
+public sealed class InteractiveService : IAsyncDisposable, IInteractiveCallbacks
 {
     private static readonly SupervisionPolicy Policy = new() { ShutdownRequest = null, MaxRestarts = 5 };
 
@@ -178,11 +178,9 @@ public sealed class InteractiveService : IAsyncDisposable
     public async Task<ExecuteResult> ExecuteAsync(string code, CancellationToken cancellationToken)
     {
         var connection = await ConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var json = InteractiveJsonContext.Default;
         try
         {
-            var result = await connection.InvokeAsync(
-                InteractiveMethods.Execute, new ExecuteParams(Interlocked.Increment(ref _submission), code), json.ExecuteParams, json.ExecuteResult, cancellationToken).ConfigureAwait(false);
+            var result = await connection.SendAsync(() => connection.Attach<IInteractiveRpc>().ExecuteAsync(new ExecuteParams(Interlocked.Increment(ref _submission), code), cancellationToken), cancellationToken).ConfigureAwait(false);
 
             // The host flushes the submission's output before its result, but the result completes this call as soon
             // as it is read, ahead of the output notifications still being dispatched: wait for them.
@@ -197,31 +195,27 @@ public sealed class InteractiveService : IAsyncDisposable
 
     public async Task<bool> IsCompleteAsync(string code, CancellationToken cancellationToken)
     {
-        var json = InteractiveJsonContext.Default;
         var connection = await ConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return (await connection.InvokeAsync(InteractiveMethods.IsComplete, new CodeParams(code), json.CodeParams, json.IsCompleteResult, cancellationToken).ConfigureAwait(false)).Complete;
+        return (await connection.SendAsync(() => connection.Attach<IInteractiveRpc>().IsCompleteAsync(new CodeParams(code), cancellationToken), cancellationToken).ConfigureAwait(false)).Complete;
     }
 
     public async Task<ReplCompletionResult> CompletionAsync(string code, int position, CancellationToken cancellationToken)
     {
-        var json = InteractiveJsonContext.Default;
         var connection = await ConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.InvokeAsync(InteractiveMethods.Completion, new CodePositionParams(code, position), json.CodePositionParams, json.ReplCompletionResult, cancellationToken).ConfigureAwait(false);
+        return await connection.SendAsync(() => connection.Attach<IInteractiveRpc>().CompletionAsync(new CodePositionParams(code, position), cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<SignatureHelp?> SignatureHelpAsync(string code, int position, CancellationToken cancellationToken)
     {
-        var json = InteractiveJsonContext.Default;
         var connection = await ConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.InvokeAsync(InteractiveMethods.SignatureHelp, new CodePositionParams(code, position), json.CodePositionParams, json.SignatureHelp, cancellationToken).ConfigureAwait(false);
+        return await connection.SendAsync(() => connection.Attach<IInteractiveRpc>().SignatureHelpAsync(new CodePositionParams(code, position), cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>LSP-encoded semantic tokens of the pending input (<see cref="TokenTypes"/> legend).</summary>
     public async Task<int[]> TokensAsync(string code, CancellationToken cancellationToken)
     {
-        var json = InteractiveJsonContext.Default;
         var connection = await ConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return (await connection.InvokeAsync(InteractiveMethods.Tokens, new CodeParams(code), json.CodeParams, json.TokensResult, cancellationToken).ConfigureAwait(false)).Data;
+        return (await connection.SendAsync(() => connection.Attach<IInteractiveRpc>().TokensAsync(new CodeParams(code), cancellationToken), cancellationToken).ConfigureAwait(false)).Data;
     }
 
     private async Task<JsonRpcConnection> ConnectionAsync(CancellationToken cancellationToken)
@@ -259,13 +253,14 @@ public sealed class InteractiveService : IAsyncDisposable
         await _process.StartAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private void Configure(JsonRpcConnection connection) =>
-        connection.OnNotification(InteractiveMethods.Output, InteractiveJsonContext.Default.OutputParams, p => Output?.Invoke(this, p));
+    private void Configure(JsonRpcConnection connection)
+    {
+        connection.AddRpcTarget<IInteractiveCallbacks>(this);
+    }
 
     private async Task InitializeAsync(JsonRpcConnection connection, bool isRestart, CancellationToken cancellationToken)
     {
-        var json = InteractiveJsonContext.Default;
-        var result = await connection.InvokeAsync(InteractiveMethods.Reset, Configuration, json.ResetParams, json.ResetResult, cancellationToken).ConfigureAwait(false);
+        var result = await connection.SendAsync(() => connection.Attach<IInteractiveRpc>().ResetAsync(Configuration, cancellationToken), cancellationToken).ConfigureAwait(false);
         Reset?.Invoke(this, result);
     }
 
@@ -278,4 +273,6 @@ public sealed class InteractiveService : IAsyncDisposable
 
         _gate.Dispose();
     }
+
+    void IInteractiveCallbacks.Output(OutputParams p) => Output?.Invoke(this, p);
 }

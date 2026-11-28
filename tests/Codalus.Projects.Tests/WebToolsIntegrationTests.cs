@@ -75,7 +75,7 @@ public sealed class WebToolsIntegrationTests : IAsyncLifetime
     public async Task Scaffolders_run_the_code_generator_item_templates_and_the_built_in_endpoints()
     {
         var scaffolding = new ScaffoldingService(_solutions, new ProjectManagementService(_solutions), _output);
-        var restored = await _solutions.RequestAsync(PackageMethods.ToolCommand, new ToolCommandParams(ToolActions.Restore), PackageJsonContext.Default.ToolCommandParams, PackageJsonContext.Default.ToolCommandResult, Timeout());
+        var restored = await _solutions.RequestAsync((rpc, ct) => rpc.Attach<IProjectsRpc>().PackageToolCommandAsync(new ToolCommandParams(ToolActions.Restore), ct), Timeout());
         Assert.True(restored.Succeeded, restored.Output);
         await BuildAsync(Shop); // restored and built through the build host, as the IDE does before scaffolding
 

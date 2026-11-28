@@ -5,7 +5,7 @@ namespace Codalus.Projects.Protocol;
 /// <summary>Method names of the shell ↔ build host protocol (docs/project-protocol.md).</summary>
 public static class ProjectMethods
 {
-    public const string ProtocolVersion = "0.1";
+    public const string ProtocolVersion = "1.0";
 
     public const string Initialize = "initialize";
     public const string Shutdown = "shutdown";
@@ -460,44 +460,7 @@ public sealed record RunInfo(
 /// <summary><see cref="Level"/> is <c>debug</c>, <c>info</c>, <c>warning</c> or <c>error</c>.</summary>
 public sealed record LogParams(string Level, string Message);
 
+/// <summary>JSON metadata for structural project comparisons.</summary>
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(EmptyParams))]
-[JsonSerializable(typeof(EmptyResult))]
-[JsonSerializable(typeof(InitializeParams))]
-[JsonSerializable(typeof(InitializeResult))]
-[JsonSerializable(typeof(OpenSolutionParams))]
-[JsonSerializable(typeof(SolutionInfo))]
-[JsonSerializable(typeof(SetConfigurationParams))]
-[JsonSerializable(typeof(TrustParams))]
-[JsonSerializable(typeof(EvaluationProgressParams))]
 [JsonSerializable(typeof(ProjectInfo))]
-[JsonSerializable(typeof(ProjectPathParams))]
-[JsonSerializable(typeof(RestoreParams))]
-[JsonSerializable(typeof(RestoreOutputParams))]
-[JsonSerializable(typeof(RestoreStateParams))]
-[JsonSerializable(typeof(ListDirectoryParams))]
-[JsonSerializable(typeof(ListDirectoryResult))]
-[JsonSerializable(typeof(CreateFileParams))]
-[JsonSerializable(typeof(CreateFolderParams))]
-[JsonSerializable(typeof(RenameParams))]
-[JsonSerializable(typeof(MoveParams))]
-[JsonSerializable(typeof(DeleteParams))]
-[JsonSerializable(typeof(FileOperationResult))]
-[JsonSerializable(typeof(AddProjectParams))]
-[JsonSerializable(typeof(SolutionFolderParams))]
-[JsonSerializable(typeof(RenameSolutionFolderParams))]
-[JsonSerializable(typeof(RemoveSolutionFolderParams))]
-[JsonSerializable(typeof(MoveInSolutionParams))]
-[JsonSerializable(typeof(ProjectReferenceParams))]
-[JsonSerializable(typeof(LogParams))]
-[JsonSerializable(typeof(SetActiveFrameworkParams))]
-[JsonSerializable(typeof(DesignTimeBuildParams))]
-[JsonSerializable(typeof(CompilerInputsInfo))]
-[JsonSerializable(typeof(DesignTimeProgressParams))]
-[JsonSerializable(typeof(BuildParams))]
-[JsonSerializable(typeof(BuildResultInfo))]
-[JsonSerializable(typeof(BuildOutputParams))]
-[JsonSerializable(typeof(BuildDiagnosticInfo))]
-[JsonSerializable(typeof(RunInfo))]
-[JsonSerializable(typeof(RunInfoParams))]
 public sealed partial class ProjectJsonContext : JsonSerializerContext;

@@ -1,0 +1,147 @@
+name: Typed RPC validation
+
+on:
+  push:
+    branches: [rpc-validation-6d2af3c5]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  AVALONIA_TELEMETRY_OPTOUT: "1"
+  TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
+  DOTNET_SVCUTIL_TELEMETRY_OPTOUT: "1"
+  MSBUILDDISABLENODEREUSE: "1"
+
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+        with:
+          extra-sdks: "true"
+          nuget-cache: "true"
+          netcoredbg: "true"
+          devtools: "true"
+      - name: Build the candidate
+        shell: bash
+        run: |
+          mkdir -p artifacts/rpc-validation artifacts/rpc-ab
+          dotnet --info > artifacts/rpc-validation/dotnet-info.txt
+          dotnet build Codalus.slnx -c Release --verbosity quiet \
+            | tee artifacts/rpc-validation/build.log
+          dotnet build benchmarks/Codalus.Benchmarks.Rpc -c Release --verbosity quiet
+      - name: Check out the unchanged baseline
+        if: runner.os == 'Linux'
+        uses: actions/checkout@v6
+        with:
+          ref: d88278c80dc366a073f1c60cda0b70b125fadfd6
+          path: rpc-baseline
+      - name: Build the baseline benchmark
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          dotnet build rpc-baseline/benchmarks/Codalus.Benchmarks.Rpc -c Release --verbosity quiet \
+            | tee artifacts/rpc-validation/baseline-build.log
+      - name: Alternating same-runner RPC comparison
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          lscpu > artifacts/rpc-ab/cpu.txt
+          uname -a > artifacts/rpc-ab/os.txt
+          git rev-parse HEAD > artifacts/rpc-ab/candidate-sha.txt
+          git -C rpc-baseline rev-parse HEAD > artifacts/rpc-ab/baseline-sha.txt
+          round=0
+          for revision in baseline candidate candidate baseline baseline candidate candidate baseline; do
+            if [ "$revision" = baseline ]; then root=rpc-baseline/; else root=""; fi
+            dotnet "${root}benchmarks/Codalus.Benchmarks.Rpc/bin/Release/net11.0/codalus-rpcbench.dll" 7 \
+              > "artifacts/rpc-ab/${revision}-${round}.jsonl"
+            round=$((round + 1))
+          done
+          python3 - <<'PY'
+          import collections
+          import json
+          import pathlib
+          import statistics
+
+          root = pathlib.Path("artifacts/rpc-ab")
+          groups = collections.defaultdict(list)
+          for revision in ("baseline", "candidate"):
+              files = sorted(root.glob(f"{revision}-*.jsonl"))
+              assert len(files) == 4, (revision, files)
+              for path in files:
+                  rows = [json.loads(line) for line in path.read_text().splitlines()]
+                  assert len(rows) == 5, (path, rows)
+                  for row in rows:
+                      groups[(revision, row["payload"])].append(row)
+
+          results = []
+          for payload in ("1kb", "1kb-markup", "1mb", "1mb-markup", "15mb"):
+              baseline = groups[("baseline", payload)]
+              candidate = groups[("candidate", payload)]
+              assert len(baseline) == len(candidate) == 4
+              assert len({(r["bytes"], r["round_trips"]) for r in baseline + candidate}) == 1
+              old = [r["median_microseconds"] for r in baseline]
+              new = [r["median_microseconds"] for r in candidate]
+              old_bytes = statistics.median(r["allocated_bytes_per_round_trip"] for r in baseline)
+              new_bytes = statistics.median(r["allocated_bytes_per_round_trip"] for r in candidate)
+              results.append({
+                  "payload": payload,
+                  "baseline_median_us": statistics.median(old),
+                  "candidate_median_us": statistics.median(new),
+                  "baseline_median_range_us": [min(old), max(old)],
+                  "candidate_median_range_us": [min(new), max(new)],
+                  "latency_ratio": statistics.median(new) / statistics.median(old),
+                  "baseline_allocated_bytes": old_bytes,
+                  "candidate_allocated_bytes": new_bytes,
+                  "allocation_ratio": new_bytes / old_bytes,
+              })
+          (root / "comparison.json").write_text(json.dumps(results, indent=2) + "\n")
+          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("## Same-runner RPC A/B\n\n")
+              summary.write("Four fresh processes per revision, ABBA/ABBA; seven measured rounds per process. ")
+              summary.write("Ranges are the minimum and maximum process medians, not confidence intervals.\n\n")
+              summary.write("| Payload | JSON baseline (us) | Typed MessagePack (us) | Latency ratio | Baseline bytes/op | Candidate bytes/op |\n")
+              summary.write("|---|---:|---:|---:|---:|---:|\n")
+              for row in results:
+                  summary.write(f'| {row["payload"]} | {row["baseline_median_us"]:.2f} | {row["candidate_median_us"]:.2f} | {row["latency_ratio"]:.3f} | {row["baseline_allocated_bytes"]:.0f} | {row["candidate_allocated_bytes"]:.0f} |\n')
+          PY
+      - name: Transport and real protocol peers
+        shell: bash
+        run: |
+          dotnet test --project tests/Codalus.Rpc.Tests/Codalus.Rpc.Tests.csproj -c Release --no-build \
+            | tee artifacts/rpc-validation/rpc-tests.log
+          dotnet test --project tests/Codalus.LanguageServices.Tests/Codalus.LanguageServices.Tests.csproj -c Release --no-build \
+            | tee artifacts/rpc-validation/language-tests.log
+          dotnet test --project tests/Codalus.Projects.Tests/Codalus.Projects.Tests.csproj -c Release --no-build \
+            | tee artifacts/rpc-validation/project-tests.log
+          dotnet test --project tests/Codalus.Workbench.Tests/Codalus.Workbench.Tests.csproj -c Release --no-build \
+            --filter-class '*RemoteServerTests' --filter-class '*AcpAgentTests' \
+            --filter-class '*MarkupHostTests' --filter-class '*SqlLanguageServerTests' \
+            --filter-class '*WinFormsDesignerServiceTests' \
+            | tee artifacts/rpc-validation/workbench-tests.log
+      - name: Native AOT shell and actual MessagePack round trips
+        shell: bash
+        run: |
+          rid="$(dotnet --info | awk '/RID:/ {print $2; exit}')"
+          dotnet publish src/Codalus.Shell -c Release -r "$rid" -o artifacts/shell --verbosity quiet \
+            | tee artifacts/rpc-validation/shell-aot-build.log
+          artifacts/shell/codalus --help > artifacts/rpc-validation/shell-aot-help.txt
+          dotnet publish benchmarks/Codalus.Benchmarks.Rpc -c Release -r "$rid" \
+            -p:PublishAot=true -o artifacts/rpc-aot --verbosity quiet \
+            | tee artifacts/rpc-validation/roundtrip-aot-build.log
+          artifacts/rpc-aot/codalus-rpcbench 1 > artifacts/rpc-validation/aot-roundtrip.jsonl
+      - name: Preserve every job's evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: rpc-validation-${{ runner.os }}
+          path: |
+            artifacts/rpc-validation/
+            artifacts/rpc-ab/

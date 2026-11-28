@@ -43,12 +43,7 @@ public sealed class PluginAiTools : IAiToolSink
         var connection = await ConnectAsync(name, cancellationToken).ConfigureAwait(false);
         try
         {
-            var result = await connection.InvokeAsync(
-                AiToolMethods.Invoke,
-                new AiToolInvokeParams(name, arguments.ValueKind == JsonValueKind.Object ? arguments : JsonElement.Parse("{}")),
-                PluginJsonContext.Default.AiToolInvokeParams,
-                PluginJsonContext.Default.AiToolResultDto,
-                cancellationToken).ConfigureAwait(false);
+            var result = await connection.InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginAiToolsRpc>().AiToolInvokeAsync(new AiToolInvokeParams(name, arguments.ValueKind == JsonValueKind.Object ? arguments : JsonElement.Parse("{}")), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
             return new IdeToolResult(result.Text, result.IsError);
         }
         catch (JsonRpcRemoteException ex)

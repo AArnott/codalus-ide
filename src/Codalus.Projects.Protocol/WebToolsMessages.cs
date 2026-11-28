@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization;
 
 namespace Codalus.Projects.Protocol;
 
@@ -147,18 +146,3 @@ public sealed record ServiceReferenceParams(
 public sealed record ServiceReferenceEditResult(string[] ChangedFiles, string[] AddedPackages);
 
 public sealed record ServiceReferenceRemoveParams(string Project, string Kind, string File, bool DeleteFile = false);
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(ScaffoldStatusParams))]
-[JsonSerializable(typeof(ScaffoldStatusResult))]
-[JsonSerializable(typeof(ScaffoldInstallParams))]
-[JsonSerializable(typeof(ScaffoldRunParams))]
-[JsonSerializable(typeof(ScaffoldRunResult))]
-[JsonSerializable(typeof(ScaffoldOutputParams))]
-[JsonSerializable(typeof(ServiceReferencesParams))]
-[JsonSerializable(typeof(ServiceReferencesResult))]
-[JsonSerializable(typeof(ServiceReferenceParams))]
-[JsonSerializable(typeof(ServiceReferenceEditResult))]
-[JsonSerializable(typeof(ServiceReferenceRemoveParams))]
-[JsonSerializable(typeof(EmptyResult))]
-public sealed partial class WebToolsJsonContext : JsonSerializerContext;

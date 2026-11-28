@@ -40,7 +40,7 @@ public sealed class EntityFrameworkIntegrationTests : IAsyncLifetime
         await WaitUntilAsync(() => _solutions.Progress is { Completed: true } && _solutions.Projects.Count == solution.Projects.Length);
 
         // The fixture's local dotnet-ef, as the Entity Framework window restores it.
-        var restored = await _solutions.RequestAsync(PackageMethods.ToolCommand, new ToolCommandParams(ToolActions.Restore), PackageJsonContext.Default.ToolCommandParams, PackageJsonContext.Default.ToolCommandResult, Timeout());
+        var restored = await _solutions.RequestAsync((rpc, ct) => rpc.Attach<IProjectsRpc>().PackageToolCommandAsync(new ToolCommandParams(ToolActions.Restore), ct), Timeout());
         Assert.True(restored.Succeeded, restored.Output);
     }
 
@@ -199,8 +199,7 @@ public sealed class EntityFrameworkIntegrationTests : IAsyncLifetime
         // #507's run 44952891931).
         Assert.Single(await _ef.ToolContextsAsync(Blogging, Timeout())); // built and restored, as the window does first
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(Blogging)!, "Broken.cs"), "namespace Blogging; internal static class Broken { private static readonly int s_number = \"not a number\"; }");
-        var json = EntityFrameworkJsonContext.Default;
-        var failure = await Assert.ThrowsAnyAsync<Exception>(() => _solutions.RequestAsync(EfMethods.ContextInfo, new EfTarget(Blogging, Blogging, "Blogging.Data.BloggingContext", NoBuild: false), json.EfTarget, json.EfContextInfoResult, Timeout()));
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => _solutions.RequestAsync((rpc, ct) => rpc.Attach<IProjectsRpc>().EfContextInfoAsync(new EfTarget(Blogging, Blogging, "Blogging.Data.BloggingContext", NoBuild: false), ct), Timeout()));
         Assert.True(failure.Message.Contains("Build failed", StringComparison.Ordinal), failure.Message + "\n" + _ef.Channel.GetText());
         Assert.Contains("error CS0029", failure.Message, StringComparison.Ordinal);
         Assert.Contains("Broken.cs", failure.Message, StringComparison.Ordinal);
@@ -212,8 +211,7 @@ public sealed class EntityFrameworkIntegrationTests : IAsyncLifetime
         // Straight to the host, without the window's build first: the host's one new child is dotnet ef (which builds).
         var host = _solutions.HostProcessId ?? throw new InvalidOperationException("No build host.");
         var before = Codalus.Platform.ProcessTree.Children(host).ToHashSet();
-        var json = EntityFrameworkJsonContext.Default;
-        var running = _solutions.RequestAsync(EfMethods.ContextInfo, new EfTarget(Blogging, Blogging, "Blogging.Data.BloggingContext"), json.EfTarget, json.EfContextInfoResult, CancellationToken.None);
+        var running = _solutions.RequestAsync((rpc, ct) => rpc.Attach<IProjectsRpc>().EfContextInfoAsync(new EfTarget(Blogging, Blogging, "Blogging.Data.BloggingContext"), ct), CancellationToken.None);
         int[] ef = [];
         // The host queues the command's line for the shell and starts it at once, so its process can show before the
         // line reaches the channel (Windows CI, run 40579144922): both are waited for.

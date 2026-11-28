@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace Codalus.Data.Protocol;
 
@@ -10,7 +9,7 @@ namespace Codalus.Data.Protocol;
 /// </summary>
 public static class DataMethods
 {
-    public const string ProtocolVersion = "1";
+    public const string ProtocolVersion = "2";
 
     public const string Initialize = "initialize";
     public const string Shutdown = "shutdown";
@@ -184,30 +183,3 @@ public sealed record ImportParams(string Id, string? Database, DbTableRef Table,
 public sealed record TransferResult(long Rows);
 
 public sealed record DataEmpty;
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(DataInitializeParams))]
-[JsonSerializable(typeof(DataInitializeResult))]
-[JsonSerializable(typeof(ConnectParams))]
-[JsonSerializable(typeof(ConnectResult))]
-[JsonSerializable(typeof(ConnectionIdParams))]
-[JsonSerializable(typeof(TestParams))]
-[JsonSerializable(typeof(TestResult))]
-[JsonSerializable(typeof(DatabasesResult))]
-[JsonSerializable(typeof(SchemaParams))]
-[JsonSerializable(typeof(SchemaResult))]
-[JsonSerializable(typeof(ReadParams))]
-[JsonSerializable(typeof(ReadResult))]
-[JsonSerializable(typeof(CountParams))]
-[JsonSerializable(typeof(CountResult))]
-[JsonSerializable(typeof(CommitParams))]
-[JsonSerializable(typeof(CommitResult))]
-[JsonSerializable(typeof(ExecuteParams))]
-[JsonSerializable(typeof(ExecuteResult))]
-[JsonSerializable(typeof(SessionParams))]
-[JsonSerializable(typeof(ExportParams))]
-[JsonSerializable(typeof(ImportParams))]
-[JsonSerializable(typeof(TransferResult))]
-[JsonSerializable(typeof(DataEmpty))]
-[JsonSerializable(typeof(JsonElement))]
-public sealed partial class DataJsonContext : JsonSerializerContext;

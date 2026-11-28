@@ -13,7 +13,7 @@ namespace Codalus.Data.Host;
 /// The data host's request handlers (ADR 0037, docs/data-protocol.md). Connections are registered by id; each request
 /// opens a pooled connection, except query sessions, which keep theirs. Cancelling a request cancels its command.
 /// </summary>
-internal sealed class DataServer : IAsyncDisposable
+internal sealed class DataServer : IAsyncDisposable, IDataRpc
 {
     private readonly JsonRpcConnection _connection;
     private readonly TaskCompletionSource _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -26,26 +26,7 @@ internal sealed class DataServer : IAsyncDisposable
 
     public void Register()
     {
-        var json = DataJsonContext.Default;
-        _connection.OnRequest(DataMethods.Initialize, json.DataInitializeParams, json.DataInitializeResult, (_, _) => Task.FromResult(new DataInitializeResult(
-            "codalus-datahost",
-            typeof(DataServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
-            DataMethods.ProtocolVersion,
-            [DataEngines.SqlServer, DataEngines.PostgreSql, DataEngines.MySql, DataEngines.Sqlite])));
-        _connection.OnRequest(DataMethods.Connect, json.ConnectParams, json.ConnectResult, (p, ct) => Guard(() => ConnectAsync(p, ct)));
-        _connection.OnRequest(DataMethods.Disconnect, json.ConnectionIdParams, json.DataEmpty, (p, _) => Guard(() => DisconnectAsync(p.Id)));
-        _connection.OnRequest(DataMethods.Test, json.TestParams, json.TestResult, (p, ct) => Task.Run(() => TestAsync(p, ct), ct));
-        _connection.OnRequest(DataMethods.Databases, json.ConnectionIdParams, json.DatabasesResult, (p, ct) => Guard(() => WithConnectionAsync(p.Id, null, (e, c) => e.DatabasesAsync(c, ct), ct)));
-        _connection.OnRequest(DataMethods.Schema, json.SchemaParams, json.SchemaResult, (p, ct) => Guard(() => WithConnectionAsync(p.Id, p.Database, (e, c) => e.SchemaAsync(c, ct), ct)));
-        _connection.OnRequest(DataMethods.Read, json.ReadParams, json.ReadResult, (p, ct) => Guard(() => ReadAsync(p, ct)));
-        _connection.OnRequest(DataMethods.Count, json.CountParams, json.CountResult, (p, ct) => Guard(() => CountAsync(p, ct)));
-        _connection.OnRequest(DataMethods.Commit, json.CommitParams, json.CommitResult, (p, ct) => Guard(() => CommitAsync(p, ct)));
-        _connection.OnRequest(DataMethods.Execute, json.ExecuteParams, json.ExecuteResult, (p, ct) => Guard(() => ExecuteAsync(p, ct)));
-        _connection.OnRequest(DataMethods.CloseSession, json.SessionParams, json.DataEmpty, (p, _) => Guard(() => CloseSessionAsync(p.Id, p.Session)));
-        _connection.OnRequest(DataMethods.Export, json.ExportParams, json.TransferResult, (p, ct) => Guard(() => Transfer.ExportAsync(this, p, ct)));
-        _connection.OnRequest(DataMethods.Import, json.ImportParams, json.TransferResult, (p, ct) => Guard(() => Transfer.ImportAsync(this, p, ct)));
-        _connection.OnRequest(DataMethods.Shutdown, (_, _) => Task.FromResult<JsonElement?>(null));
-        _connection.OnNotification(DataMethods.Exit, json.DataEmpty, _ => _exit.TrySetResult());
+        _connection.AddRpcTarget<IDataRpc>(this);
     }
 
     /// <summary>
@@ -463,4 +444,46 @@ internal sealed class DataServer : IAsyncDisposable
             Gate.Dispose();
         }
     }
+
+    Task<DataInitializeResult> IDataRpc.InitializeAsync(DataInitializeParams p, CancellationToken cancellationToken)
+    {
+        if (p.ProtocolVersion != DataMethods.ProtocolVersion)
+        {
+            throw new JsonRpcHandlerException(JsonRpcConnection.InvalidParams, $"Unsupported data protocol {p.ProtocolVersion}; expected {DataMethods.ProtocolVersion}.");
+        }
+
+        return Task.FromResult(new DataInitializeResult(
+            "codalus-datahost",
+            typeof(DataServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
+            DataMethods.ProtocolVersion,
+            [DataEngines.SqlServer, DataEngines.PostgreSql, DataEngines.MySql, DataEngines.Sqlite]));
+    }
+
+    Task<ConnectResult> IDataRpc.ConnectAsync(ConnectParams p, CancellationToken cancellationToken) => Guard(() => ConnectAsync(p, cancellationToken));
+
+    Task<DataEmpty> IDataRpc.DisconnectAsync(ConnectionIdParams p, CancellationToken cancellationToken) => Guard(() => DisconnectAsync(p.Id));
+
+    Task<TestResult> IDataRpc.TestAsync(TestParams p, CancellationToken cancellationToken) => Task.Run(() => TestAsync(p, cancellationToken), cancellationToken);
+
+    Task<DatabasesResult> IDataRpc.DatabasesAsync(ConnectionIdParams p, CancellationToken cancellationToken) => Guard(() => WithConnectionAsync(p.Id, null, (e, c) => e.DatabasesAsync(c, cancellationToken), cancellationToken));
+
+    Task<SchemaResult> IDataRpc.SchemaAsync(SchemaParams p, CancellationToken cancellationToken) => Guard(() => WithConnectionAsync(p.Id, p.Database, (e, c) => e.SchemaAsync(c, cancellationToken), cancellationToken));
+
+    Task<ReadResult> IDataRpc.ReadAsync(ReadParams p, CancellationToken cancellationToken) => Guard(() => ReadAsync(p, cancellationToken));
+
+    Task<CountResult> IDataRpc.CountAsync(CountParams p, CancellationToken cancellationToken) => Guard(() => CountAsync(p, cancellationToken));
+
+    Task<CommitResult> IDataRpc.CommitAsync(CommitParams p, CancellationToken cancellationToken) => Guard(() => CommitAsync(p, cancellationToken));
+
+    Task<ExecuteResult> IDataRpc.ExecuteAsync(ExecuteParams p, CancellationToken cancellationToken) => Guard(() => ExecuteAsync(p, cancellationToken));
+
+    Task<DataEmpty> IDataRpc.CloseSessionAsync(SessionParams p, CancellationToken cancellationToken) => Guard(() => CloseSessionAsync(p.Id, p.Session));
+
+    Task<TransferResult> IDataRpc.ExportAsync(ExportParams p, CancellationToken cancellationToken) => Guard(() => Transfer.ExportAsync(this, p, cancellationToken));
+
+    Task<TransferResult> IDataRpc.ImportAsync(ImportParams p, CancellationToken cancellationToken) => Guard(() => Transfer.ImportAsync(this, p, cancellationToken));
+
+    Task IDataRpc.ShutdownAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    void IDataRpc.ExitNotification() => _exit.TrySetResult();
 }

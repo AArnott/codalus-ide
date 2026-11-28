@@ -46,7 +46,9 @@ The `shell` target is the published product shell in `artifacts/shell` (`CODALUS
 
 ## The wire: `codalus-rpcbench`
 
-`dotnet run --project benchmarks/Codalus.Benchmarks.Rpc -c Release -- [rounds]` times JSON-RPC round trips over an in-memory pipe: an echo of 1 KB (a completion request), 1 MB (a large file's semantic tokens) and 15 MB (a large file's `didOpen`), as code and as markup (the characters the default JSON encoder escapes). Each size prints one JSON line: the median and best microseconds per round trip and the bytes allocated per round trip. It uses only `JsonRpcConnection`'s public raw API, so the same source builds against an older `Codalus.Rpc` for a same-runner comparison; like every number here, only CI's decide anything.
+`dotnet run --project benchmarks/Codalus.Benchmarks.Rpc -c Release -- [rounds]` times RPC round trips over an in-memory pipe: an echo of 1 KB (a completion request), 1 MB (a large file's semantic tokens) and 15 MB (a large file's `didOpen`), as code and as markup. Each size prints one JSON line: the median and best microseconds per round trip and the bytes allocated per round trip. The current benchmark exercises the production submission queue, a generated `IEcho` proxy and a typed target over Nerdbank.JsonRpc's MessagePack channel; it verifies the exact echoed payload during warm-up.
+
+The pre-migration benchmark uses the former raw JSON API. For an A/B comparison, build each revision's own benchmark, retaining identical payload generation, warm-up and iteration counts, and run the binaries in alternating rounds on the same CI runner. JSON result output is unchanged and still uses System.Text.Json generation: it is a benchmark report, not an RPC contract. Local measurements diagnose behavior; no performance improvement is claimed without the CI comparison.
 
 ## Methods
 

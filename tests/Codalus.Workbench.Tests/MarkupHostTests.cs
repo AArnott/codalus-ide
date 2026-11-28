@@ -38,7 +38,7 @@ public sealed class MarkupHostTests : IAsyncLifetime
             _languages.Register(new LanguageDefinition(id, id) { Extensions = extensions, FileNames = names });
         }
 
-        _servers.Register(new LanguageServiceDescriptor("markup", "Markup", [], null, () => ProcessLaunchInfo.FromPath(HostPath))
+        _servers.Register(new LanguageServiceDescriptor("markup", "Markup", [], null, () => ProcessLaunchInfo.Host(HostPath))
         {
             Languages = MarkupHostLaunch.Languages,
             InitializationOptions = System.Text.Json.JsonElement.Parse("""{ "schemaDownload": false }"""),

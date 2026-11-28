@@ -4,6 +4,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Nerdbank.JsonRpc" />
     <ProjectReference Include="..\..\src\Codalus.Workbench\Codalus.Workbench.csproj" />
     <ProjectReference Include="..\..\src\Codalus.Platform\Codalus.Platform.csproj" />
     <!-- Built so the tests can launch it; not referenced as an assembly. -->
@@ -12,6 +13,7 @@
     <ProjectReference Include="..\Codalus.AcpAgent.Fake\Codalus.AcpAgent.Fake.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Codalus.PreviewerHost.Fake\Codalus.PreviewerHost.Fake.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\..\src\Codalus.Markup.Host\Codalus.Markup.Host.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Codalus.WinForms.Designer\Codalus.WinForms.Designer.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="TargetFramework" />
     <ProjectReference Include="..\..\src\Codalus.Remote.Server\Codalus.Remote.Server.csproj" ReferenceOutputAssembly="false" />
     <!-- Launched by the tests, and referenced for its plan parsers (internals visible to these tests). -->
     <ProjectReference Include="..\..\src\Codalus.Data.Host\Codalus.Data.Host.csproj" />
@@ -27,6 +29,7 @@
     <!-- Recorded template packages' files (New Project, ADR 0082): data, not code of the tests. -->
     <Compile Remove="TestData\**" />
     <Compile Include="..\Shared\MockHttpServer.cs" Link="Shared\MockHttpServer.cs" />
+    <Compile Include="..\Shared\RpcPayloads.cs" Link="Shared\RpcPayloads.cs" />
     <!-- External agents' Connect (ADR 0083): stand-in node and npx, and a credential store that says it persists. -->
     <Compile Include="..\Shared\StandInNode.cs" Link="Shared\StandInNode.cs" />
     <Compile Include="..\Shared\StandInAcpAgentLog.cs" Link="Shared\StandInAcpAgentLog.cs" />

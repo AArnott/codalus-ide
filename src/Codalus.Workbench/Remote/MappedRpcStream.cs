@@ -1,19 +1,23 @@
 using System.Globalization;
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Text;
 using System.Threading.Channels;
 using Codalus.Rpc;
+using Nerdbank.MessagePack;
 
 namespace Codalus.Workbench.Remote;
 
 /// <summary>
-/// A <c>Content-Length</c>-framed JSON stream (JSON-RPC, LSP, DAP) whose paths are rewritten on the way: messages
+/// A framed JSON or MessagePack stream whose paths are rewritten on the way: messages
 /// read from <paramref name="inner"/> get local paths, messages written get remote ones (<see cref="RemotePathMap"/>).
 /// The hosts on the remote machine see their own paths; the shell sees its own.
 /// </summary>
-public sealed class MappedJsonStream : Stream
+public sealed class MappedRpcStream : Stream
 {
     private readonly Stream _inner;
     private readonly RemotePathMap _map;
+    private readonly JsonRpcFraming _framing;
     private readonly Channel<byte[]> _incoming = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
     private readonly MemoryStream _outgoing = new();
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -21,11 +25,19 @@ public sealed class MappedJsonStream : Stream
     private byte[]? _current;
     private int _offset;
 
-    public MappedJsonStream(Stream inner, RemotePathMap map)
+    public MappedRpcStream(Stream inner, RemotePathMap map, JsonRpcFraming framing = JsonRpcFraming.ContentLength)
     {
         _inner = inner;
         _map = map;
-        _ = Task.Run(PumpAsync);
+        _framing = framing;
+        if (inner.CanRead)
+        {
+            _ = Task.Run(PumpAsync);
+        }
+        else
+        {
+            _incoming.Writer.TryComplete();
+        }
     }
 
     private async Task PumpAsync()
@@ -33,17 +45,17 @@ public sealed class MappedJsonStream : Stream
         var reader = new FramedMessageReader(_inner);
         try
         {
-            while (await reader.ReadMessageAsync(_shutdown.Token).ConfigureAwait(false) is { } message)
+            while (await ReadMessageAsync(reader, _shutdown.Token).ConfigureAwait(false) is { } message)
             {
-                var body = _map.MessageToLocal(message);
-                await _incoming.Writer.WriteAsync([.. FramedMessageWriter.Header(body.Length), .. body], _shutdown.Token).ConfigureAwait(false);
+                var body = MapMessage(message, incoming: true);
+                await _incoming.Writer.WriteAsync([.. Header(body.Length), .. body], _shutdown.Token).ConfigureAwait(false);
             }
 
             _incoming.Writer.TryComplete();
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or ObjectDisposedException or OperationCanceledException or System.Text.Json.JsonException)
+        catch (Exception ex)
         {
-            _incoming.Writer.TryComplete();
+            _incoming.Writer.TryComplete(ex);
         }
     }
 
@@ -58,7 +70,7 @@ public sealed class MappedJsonStream : Stream
                     return 0;
                 }
             }
-            catch (ChannelClosedException)
+            catch (ChannelClosedException ex) when (ex.InnerException is null)
             {
                 return 0;
             }
@@ -85,10 +97,10 @@ public sealed class MappedJsonStream : Stream
             _outgoing.Write(buffer.Span);
             while (TakeMessage() is { } body)
             {
-                var mapped = _map.MessageToRemote(body);
+                var mapped = MapMessage(body, incoming: false);
 
                 // The header and the body in one write, from a rented buffer: two writes each crossed the link apart.
-                var header = FramedMessageWriter.Header(mapped.Length);
+                var header = Header(mapped.Length);
                 var frame = System.Buffers.ArrayPool<byte>.Shared.Rent(header.Length + mapped.Length);
                 try
                 {
@@ -114,6 +126,27 @@ public sealed class MappedJsonStream : Stream
     private byte[]? TakeMessage()
     {
         var data = _outgoing.GetBuffer().AsSpan(0, (int)_outgoing.Length);
+        if (_framing == JsonRpcFraming.MessagePack)
+        {
+            if (data.Length < 4)
+            {
+                return null;
+            }
+
+            var size = BinaryPrimitives.ReadInt32BigEndian(data);
+            ValidateSize(size);
+            if (data.Length - 4 < size)
+            {
+                return null;
+            }
+
+            var payload = data.Slice(4, size).ToArray();
+            var remaining = data[(4 + size)..].ToArray();
+            _outgoing.SetLength(0);
+            _outgoing.Write(remaining);
+            return payload;
+        }
+
         var headerEnd = data.IndexOf("\r\n\r\n"u8);
         if (headerEnd < 0)
         {
@@ -148,6 +181,117 @@ public sealed class MappedJsonStream : Stream
         return body;
     }
 
+    private byte[] Header(int length)
+    {
+        if (_framing != JsonRpcFraming.MessagePack)
+        {
+            return FramedMessageWriter.Header(length);
+        }
+
+        var header = new byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(header, length);
+        return header;
+    }
+
+    private async Task<byte[]?> ReadMessageAsync(FramedMessageReader jsonReader, CancellationToken cancellationToken)
+    {
+        if (_framing != JsonRpcFraming.MessagePack)
+        {
+            return await jsonReader.ReadMessageAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        var header = new byte[4];
+        var count = await _inner.ReadAsync(header, cancellationToken).ConfigureAwait(false);
+        if (count == 0)
+        {
+            return null;
+        }
+
+        await _inner.ReadExactlyAsync(header.AsMemory(count), cancellationToken).ConfigureAwait(false);
+        var length = BinaryPrimitives.ReadInt32BigEndian(header);
+        ValidateSize(length);
+        var body = new byte[length];
+        await _inner.ReadExactlyAsync(body, cancellationToken).ConfigureAwait(false);
+        return body;
+    }
+
+    private static void ValidateSize(int length)
+    {
+        if (length <= 0 || length > 256 * 1024 * 1024)
+        {
+            throw new InvalidDataException("Invalid MessagePack frame length.");
+        }
+    }
+
+    private byte[] MapMessage(byte[] body, bool incoming)
+    {
+        if (_framing != JsonRpcFraming.MessagePack)
+        {
+            return incoming ? _map.MessageToLocal(body) : _map.MessageToRemote(body);
+        }
+
+        var source = new ReadOnlySequence<byte>(body);
+        var reader = new MessagePackReader(source);
+        var output = new ArrayBufferWriter<byte>(body.Length);
+        var writer = new MessagePackWriter(output);
+        Rewrite(ref reader, ref writer, source, incoming ? _map.StringToLocal : _map.StringToRemote, 0);
+        if (!reader.End)
+        {
+            throw new InvalidDataException("Trailing data in a MessagePack frame.");
+        }
+
+        writer.Flush();
+        return output.WrittenSpan.ToArray();
+    }
+
+    private static void Rewrite(ref MessagePackReader reader, ref MessagePackWriter writer, ReadOnlySequence<byte> source, Func<string, string?> map, int depth)
+    {
+        if (depth > 128)
+        {
+            throw new InvalidDataException("MessagePack nesting exceeds the path mapper's limit.");
+        }
+
+        switch (reader.NextMessagePackType)
+        {
+            case MessagePackType.Array:
+                var items = reader.ReadArrayHeader();
+                writer.WriteArrayHeader(items);
+                for (var i = 0; i < items; i++)
+                {
+                    Rewrite(ref reader, ref writer, source, map, depth + 1);
+                }
+
+                break;
+            case MessagePackType.Map:
+                var entries = reader.ReadMapHeader();
+                writer.WriteMapHeader(entries);
+                for (var i = 0; i < entries; i++)
+                {
+                    writer.WriteRaw(reader.ReadRaw(new SerializationContext()));
+                    Rewrite(ref reader, ref writer, source, map, depth + 1);
+                }
+
+                break;
+            case MessagePackType.String:
+                var start = reader.Position;
+                var bytes = reader.ReadStringSequence()!.Value;
+                if (bytes.Length > RemotePathMap.RawStringLength)
+                {
+                    writer.WriteRaw(source.Slice(start, reader.Position));
+                }
+                else
+                {
+                    var text = Encoding.UTF8.GetString(bytes.ToArray());
+                    writer.Write(map(text) ?? text);
+                }
+
+                break;
+            default:
+                writer.WriteRaw(reader.ReadRaw(new SerializationContext()));
+                break;
+        }
+    }
+
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
         ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
@@ -158,11 +302,11 @@ public sealed class MappedJsonStream : Stream
 
     public override void Write(byte[] buffer, int offset, int count) => WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
 
-    public override bool CanRead => true;
+    public override bool CanRead => _inner.CanRead;
 
     public override bool CanSeek => false;
 
-    public override bool CanWrite => true;
+    public override bool CanWrite => _inner.CanWrite;
 
     public override long Length => throw new NotSupportedException();
 

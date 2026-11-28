@@ -25,7 +25,6 @@ public sealed class ScaffoldingService
     public const string OutputChannelId = "codalus.scaffolding";
 
     private static readonly TimeSpan s_runTimeout = TimeSpan.FromMinutes(10);
-    private static WebToolsJsonContext Json => WebToolsJsonContext.Default;
 
     /// <summary>Templates whose <c>--namespace</c> option the IDE fills from the project and the folder.</summary>
     private static readonly HashSet<string> s_namespacedTemplates = new(StringComparer.Ordinal) { "apicontroller", "mvccontroller", "page" };
@@ -48,11 +47,11 @@ public sealed class ScaffoldingService
     public event EventHandler<ScaffoldResult>? Scaffolded;
 
     public Task<ScaffoldStatusResult> StatusAsync(string project, CancellationToken cancellationToken) =>
-        _solutions.RequestAsync(ScaffoldMethods.Status, new ScaffoldStatusParams(project), Json.ScaffoldStatusParams, Json.ScaffoldStatusResult, cancellationToken);
+        _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ScaffoldStatusAsync(new ScaffoldStatusParams(project), rpcCancellationToken), cancellationToken);
 
     /// <summary>Installs (or restores) <c>dotnet-aspnet-codegenerator</c> and adds the design package.</summary>
     public Task<ScaffoldStatusResult> InstallAsync(string project, CancellationToken cancellationToken) =>
-        _solutions.RequestAsync(ScaffoldMethods.Install, new ScaffoldInstallParams(project), Json.ScaffoldInstallParams, Json.ScaffoldStatusResult, cancellationToken, s_runTimeout);
+        _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ScaffoldInstallAsync(new ScaffoldInstallParams(project), rpcCancellationToken), cancellationToken, s_runTimeout);
 
     public async Task<ScaffoldResult> RunAsync(string project, Scaffolder scaffolder, IReadOnlyDictionary<string, string?> values, CancellationToken cancellationToken)
     {
@@ -71,12 +70,7 @@ public sealed class ScaffoldingService
                 }
 
                 Channel.AppendLine($"> dotnet new {plan.Command} --name {plan.Name} --output {folder} {string.Join(' ', arguments)}");
-                var created = await _solutions.RequestAsync(
-                    ItemMethods.Instantiate,
-                    new InstantiateTemplateParams(plan.Command, plan.Name!, folder, project, "C#", [.. arguments]),
-                    ItemJsonContext.Default.InstantiateTemplateParams,
-                    ItemJsonContext.Default.InstantiateTemplateResult,
-                    cancellationToken).ConfigureAwait(false);
+                var created = await _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ItemInstantiateAsync(new InstantiateTemplateParams(plan.Command, plan.Name!, folder, project, "C#", [.. arguments]), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
                 Channel.AppendLine(created.Output.Trim());
                 result = new ScaffoldResult(created.CreatedPaths, []);
                 break;
@@ -121,13 +115,7 @@ public sealed class ScaffoldingService
                     arguments.AddRange(["-dbProvider", provider]);
                 }
 
-                var run = await _solutions.RequestAsync(
-                    ScaffoldMethods.Run,
-                    new ScaffoldRunParams(project, plan.Command, [.. arguments]),
-                    Json.ScaffoldRunParams,
-                    Json.ScaffoldRunResult,
-                    cancellationToken,
-                    s_runTimeout).ConfigureAwait(false);
+                var run = await _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ScaffoldRunAsync(new ScaffoldRunParams(project, plan.Command, [.. arguments]), rpcCancellationToken), cancellationToken, s_runTimeout).ConfigureAwait(false);
                 result = new ScaffoldResult(run.Created, run.Modified);
                 break;
             }

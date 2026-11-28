@@ -33,13 +33,12 @@ public sealed class ServiceReferenceService(SolutionService solutions)
     private const long MaxDocumentBytes = 16 * 1024 * 1024;
 
     private static readonly HttpClient s_http = new() { Timeout = TimeSpan.FromSeconds(60) };
-    private static WebToolsJsonContext Json => WebToolsJsonContext.Default;
 
     /// <summary>A reference was added, changed, removed or refreshed in the project.</summary>
     public event EventHandler<string>? Changed;
 
     public Task<ServiceReferencesResult> ListAsync(string project, CancellationToken cancellationToken) =>
-        solutions.RequestAsync(ServiceReferenceMethods.List, new ServiceReferencesParams(project), Json.ServiceReferencesParams, Json.ServiceReferencesResult, cancellationToken);
+        solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ServiceReferenceListAsync(new ServiceReferencesParams(project), rpcCancellationToken), cancellationToken);
 
     public static bool IsUrl(string source) =>
         Uri.TryCreate(source.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";
@@ -94,13 +93,7 @@ public sealed class ServiceReferenceService(SolutionService solutions)
             }
         }
 
-        var edit = await solutions.RequestAsync(
-            ServiceReferenceMethods.Add,
-            new ServiceReferenceParams(request.Project, request.Kind, file, sourceUrl, Empty(request.Namespace), Empty(request.ClassName), Empty(request.CodeGenerator), Empty(request.Options), Empty(request.GrpcServices), Empty(request.Access), request.Restore, request.Versions),
-            Json.ServiceReferenceParams,
-            Json.ServiceReferenceEditResult,
-            cancellationToken,
-            TimeSpan.FromMinutes(3)).ConfigureAwait(false);
+        var edit = await solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ServiceReferenceAddAsync(new ServiceReferenceParams(request.Project, request.Kind, file, sourceUrl, Empty(request.Namespace), Empty(request.ClassName), Empty(request.CodeGenerator), Empty(request.Options), Empty(request.GrpcServices), Empty(request.Access), request.Restore, request.Versions), rpcCancellationToken), cancellationToken, TimeSpan.FromMinutes(3)).ConfigureAwait(false);
         Changed?.Invoke(this, request.Project);
         return (file, edit);
     }
@@ -119,19 +112,14 @@ public sealed class ServiceReferenceService(SolutionService solutions)
 
     public async Task<ServiceReferenceEditResult> UpdateAsync(ServiceReferenceParams parameters, CancellationToken cancellationToken)
     {
-        var edit = await solutions.RequestAsync(ServiceReferenceMethods.Update, parameters, Json.ServiceReferenceParams, Json.ServiceReferenceEditResult, cancellationToken).ConfigureAwait(false);
+        var edit = await solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ServiceReferenceUpdateAsync(parameters, rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         Changed?.Invoke(this, parameters.Project);
         return edit;
     }
 
     public async Task<ServiceReferenceEditResult> RemoveAsync(string project, ServiceReferenceInfo reference, bool deleteFile, CancellationToken cancellationToken)
     {
-        var edit = await solutions.RequestAsync(
-            ServiceReferenceMethods.Remove,
-            new ServiceReferenceRemoveParams(project, reference.Kind, reference.Path, deleteFile),
-            Json.ServiceReferenceRemoveParams,
-            Json.ServiceReferenceEditResult,
-            cancellationToken).ConfigureAwait(false);
+        var edit = await solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ServiceReferenceRemoveAsync(new ServiceReferenceRemoveParams(project, reference.Kind, reference.Path, deleteFile), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         Changed?.Invoke(this, project);
         return edit;
     }

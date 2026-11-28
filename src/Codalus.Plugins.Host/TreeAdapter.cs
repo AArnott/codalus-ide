@@ -108,7 +108,7 @@ internal sealed class TreeAdapter<T> : ITreeAdapter, IDisposable
             }
         }
 
-        _server.Post(PluginMethods.TreeViewRefresh, new TreeViewRefreshParams(_viewId, handle), PluginJsonContext.Default.TreeViewRefreshParams);
+        _server.Post(rpc => rpc.TreeViewRefresh(new TreeViewRefreshParams(_viewId, handle)));
     }
 
     public void Dispose() => _provider.Changed -= OnChanged;

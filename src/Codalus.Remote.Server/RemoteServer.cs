@@ -16,13 +16,12 @@ namespace Codalus.Remote.Server;
 /// hosts, netcoredbg), pseudo-terminals, the file system, listening ports and TCP tunnels to them. Everything it
 /// started ends with the session: when stdin ends, or on <c>shutdown</c>.
 /// </summary>
-public sealed partial class RemoteServer(ChannelMultiplexer multiplexer, JsonRpcConnection connection) : IAsyncDisposable
+public sealed partial class RemoteServer(ChannelMultiplexer multiplexer, JsonRpcConnection connection) : IAsyncDisposable, IRemoteServer
 {
     private readonly ConcurrentDictionary<uint, Process> _processes = new();
     private readonly ConcurrentDictionary<uint, PseudoTerminal> _terminals = new();
     private readonly TaskCompletionSource _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _lifetime = new();
-    private static readonly RemoteJsonContext Json = RemoteJsonContext.Default;
 
     public static string Version { get; } =
         (typeof(RemoteServer).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0").Split('+')[0];
@@ -31,20 +30,27 @@ public sealed partial class RemoteServer(ChannelMultiplexer multiplexer, JsonRpc
 
     public void Register()
     {
-        connection.OnRequest(RemoteMethods.Hello, Json.HelloParams, Json.HelloResult, (p, _) => Task.FromResult(Hello(p)));
-        connection.OnRequest(RemoteMethods.Shutdown, async (_, _) =>
-        {
-            await StopAllAsync().ConfigureAwait(false);
-            return null;
-        });
-        connection.OnNotification(RemoteMethods.Exit, Json.EmptyResult, _ => _exit.TrySetResult());
-        connection.OnRequest(RemoteMethods.Spawn, Json.SpawnParams, Json.SpawnResult, (p, _) => Task.FromResult(Spawn(p)));
-        connection.OnRequest(RemoteMethods.Kill, Json.ChannelParams, Json.EmptyResult, (p, _) => Task.FromResult(Kill(p)));
-        connection.OnRequest(RemoteMethods.PtyOpen, Json.PtyOpenParams, Json.SpawnResult, (p, _) => Task.FromResult(OpenTerminal(p)));
-        connection.OnRequest(RemoteMethods.PtyResize, Json.PtyResizeParams, Json.EmptyResult, (p, _) => Task.FromResult(Resize(p)));
-        RegisterFileSystem();
-        RegisterPorts();
+        connection.AddRpcTarget<IRemoteServer>(this);
     }
+
+    public Task ShutdownAsync(CancellationToken cancellationToken) => StopAllAsync();
+
+    public void ExitHost() => _exit.TrySetResult();
+
+    public Task<HelloResult> HelloAsync(HelloParams parameters, CancellationToken cancellationToken) =>
+        Task.FromResult(Hello(parameters));
+
+    public Task<SpawnResult> SpawnAsync(SpawnParams parameters, CancellationToken cancellationToken) =>
+        Task.FromResult(Spawn(parameters));
+
+    public Task<EmptyResult> KillAsync(ChannelParams parameters, CancellationToken cancellationToken) =>
+        Task.FromResult(Kill(parameters));
+
+    public Task<SpawnResult> PtyOpenAsync(PtyOpenParams parameters, CancellationToken cancellationToken) =>
+        Task.FromResult(OpenTerminal(parameters));
+
+    public Task<EmptyResult> PtyResizeAsync(PtyResizeParams parameters, CancellationToken cancellationToken) =>
+        Task.FromResult(Resize(parameters));
 
     // ------------------------------------------------------------------ hello
 
@@ -212,7 +218,7 @@ public sealed partial class RemoteServer(ChannelMultiplexer multiplexer, JsonRpc
         {
             if (e.Data is { } line)
             {
-                _ = Notify(RemoteMethods.Stderr, new StderrParams(p.Channel, line), Json.StderrParams);
+                _ = Notify(() => connection.Attach<IRemoteClient>().Stderr(new StderrParams(p.Channel, line)));
             }
         };
         process.BeginErrorReadLine();
@@ -232,7 +238,7 @@ public sealed partial class RemoteServer(ChannelMultiplexer multiplexer, JsonRpc
 
             _processes.TryRemove(p.Channel, out _);
             process.Dispose();
-            await Notify(RemoteMethods.Exited, new ExitedParams(p.Channel, code), Json.ExitedParams).ConfigureAwait(false);
+            await Notify(() => connection.Attach<IRemoteClient>().Exited(new ExitedParams(p.Channel, code))).ConfigureAwait(false);
         });
         return new SpawnResult(process.Id);
     }
@@ -323,7 +329,7 @@ public sealed partial class RemoteServer(ChannelMultiplexer multiplexer, JsonRpc
                 try
                 {
                     // The code goes before the output ends: the client asks for it once its reading ends.
-                    await Notify(RemoteMethods.Exited, new ExitedParams(p.Channel, code), Json.ExitedParams).ConfigureAwait(false);
+                    await Notify(() => connection.Attach<IRemoteClient>().Exited(new ExitedParams(p.Channel, code))).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -392,11 +398,11 @@ public sealed partial class RemoteServer(ChannelMultiplexer multiplexer, JsonRpc
 
     // ------------------------------------------------------------------ helpers
 
-    private async Task Notify<T>(string method, T parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info)
+    private async Task Notify(Action notification)
     {
         try
         {
-            await connection.NotifyAsync(method, parameters, info, CancellationToken.None).ConfigureAwait(false);
+            await connection.SendAsync(notification).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or JsonRpcConnectionLostException or OperationCanceledException)
         {

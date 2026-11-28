@@ -3,6 +3,9 @@ namespace Codalus.Rpc;
 /// <summary>How to start a service process. A <c>.dll</c> is launched with <c>dotnet</c>.</summary>
 public sealed record ProcessLaunchInfo(string FileName, IReadOnlyList<string> Arguments)
 {
+    /// <summary>Wire encoding of a launched service; user-supplied LSP and DAP processes speak JSON.</summary>
+    public JsonRpcFraming RpcFraming { get; init; } = JsonRpcFraming.ContentLength;
+
     public IReadOnlyDictionary<string, string>? Environment { get; init; }
 
     /// <summary>
@@ -34,7 +37,11 @@ public sealed record ProcessLaunchInfo(string FileName, IReadOnlyList<string> Ar
             : new ProcessLaunchInfo(path, arguments);
 
     /// <summary>One of the IDE's hosts at <paramref name="path"/> (<see cref="FromPath"/>), with the tools' telemetry opt-outs (M59).</summary>
-    public static ProcessLaunchInfo Host(string path, params string[] arguments) => FromPath(path, arguments) with { ToolTelemetryOptOut = true };
+    public static ProcessLaunchInfo Host(string path, params string[] arguments) => FromPath(path, arguments) with
+    {
+        ToolTelemetryOptOut = true,
+        RpcFraming = JsonRpcFraming.MessagePack,
+    };
 }
 
 /// <summary>Restart policy of a <see cref="SupervisedProcess"/>.</summary>
@@ -137,6 +144,7 @@ public sealed class SupervisedProcess : IAsyncDisposable
         Name = name;
         _launch = launch;
         _policy = policy ?? SupervisionPolicy.Default;
+        Framing = launch.RpcFraming;
     }
 
     public string Name { get; }

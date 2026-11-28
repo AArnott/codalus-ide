@@ -10,7 +10,7 @@ namespace Codalus.Diagnostics.Protocol;
 public static class DiagnosticsMethods
 {
     /// <summary>2 (M63b): a session's target can be a diagnostic port's socket (<c>diagnosticPort</c>) instead of a process id.</summary>
-    public const string ProtocolVersion = "2";
+    public const string ProtocolVersion = "3";
 
     public const string Initialize = "initialize";
     public const string Shutdown = "shutdown";
@@ -479,62 +479,7 @@ public sealed record HeapReferrer(int Id, string Name, int Count, long Bytes, bo
 
 public sealed record HeapRootsResult(IReadOnlyList<HeapReferrer> Referrers, int More);
 
+/// <summary>JSON metadata for persisted I/O recording sidecars.</summary>
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(DiagnosticsInitializeParams))]
-[JsonSerializable(typeof(DiagnosticsInitializeResult))]
-[JsonSerializable(typeof(DiagnosticsEmpty))]
-[JsonSerializable(typeof(ProcessIdParams))]
-[JsonSerializable(typeof(ProcessesResult))]
-[JsonSerializable(typeof(CountersStartParams))]
-[JsonSerializable(typeof(SessionStartResult))]
-[JsonSerializable(typeof(SessionParams))]
-[JsonSerializable(typeof(CountersUpdate))]
-[JsonSerializable(typeof(RuntimeEventsUpdate))]
-[JsonSerializable(typeof(SessionEndedParams))]
-[JsonSerializable(typeof(TraceStartParams))]
-[JsonSerializable(typeof(TraceStopResult))]
-[JsonSerializable(typeof(TraceOpenParams))]
-[JsonSerializable(typeof(TraceIdParams))]
-[JsonSerializable(typeof(TraceSummary))]
-[JsonSerializable(typeof(CpuTreeParams))]
-[JsonSerializable(typeof(CpuTreeResult))]
-[JsonSerializable(typeof(CpuCallersParams))]
-[JsonSerializable(typeof(CpuFunctionsParams))]
-[JsonSerializable(typeof(CpuFunctionsResult))]
-[JsonSerializable(typeof(CpuCallerCalleeParams))]
-[JsonSerializable(typeof(CpuCallerCalleeResult))]
-[JsonSerializable(typeof(CpuFlameParams))]
-[JsonSerializable(typeof(CpuFlameResult))]
-[JsonSerializable(typeof(CpuTimelineParams))]
-[JsonSerializable(typeof(CpuTimelineResult))]
-[JsonSerializable(typeof(CpuFilesParams))]
-[JsonSerializable(typeof(CpuFilesResult))]
-[JsonSerializable(typeof(CpuLinesParams))]
-[JsonSerializable(typeof(CpuLinesResult))]
-[JsonSerializable(typeof(CpuCompareParams))]
-[JsonSerializable(typeof(CpuCompareResult))]
-[JsonSerializable(typeof(AsyncTasksParams))]
-[JsonSerializable(typeof(AsyncTasksResult))]
-[JsonSerializable(typeof(ThreadsParams))]
-[JsonSerializable(typeof(ThreadsResult))]
-[JsonSerializable(typeof(ExceptionsParams))]
-[JsonSerializable(typeof(ExceptionsResult))]
-[JsonSerializable(typeof(ActivitiesParams))]
-[JsonSerializable(typeof(ActivitiesResult))]
 [JsonSerializable(typeof(IoRecording))]
-[JsonSerializable(typeof(FileIoResult))]
-[JsonSerializable(typeof(EventStatsResult))]
-[JsonSerializable(typeof(EventsParams))]
-[JsonSerializable(typeof(EventsResult))]
-[JsonSerializable(typeof(ExportParams))]
-[JsonSerializable(typeof(ExportResult))]
-[JsonSerializable(typeof(HeapSnapshotParams))]
-[JsonSerializable(typeof(HeapSnapshotResult))]
-[JsonSerializable(typeof(HeapOpenParams))]
-[JsonSerializable(typeof(HeapSummary))]
-[JsonSerializable(typeof(HeapIdParams))]
-[JsonSerializable(typeof(HeapTypesParams))]
-[JsonSerializable(typeof(HeapTypesResult))]
-[JsonSerializable(typeof(HeapRootsParams))]
-[JsonSerializable(typeof(HeapRootsResult))]
 public sealed partial class DiagnosticsJsonContext : JsonSerializerContext;

@@ -55,7 +55,25 @@ Messages are source-generated JSON (`RemoteJsonContext`), so the shell stays Nat
 
 **Host channels are rewritten for paths** on the client (`MappedJsonStream`, ADR 0050). The server relays bytes and never parses host traffic.
 
-## Threat model
+## Amendment: typed RPC and MessagePack
+
+Codalus-owned control and host channels now use Nerdbank.JsonRpc `0.2.94-alpha` with MessagePack, framed by a
+four-byte big-endian message length. The outer multiplexer and its flow-control protocol are unchanged. The remote
+preamble advertises protocol **2**; a client rejects a different protocol before starting the binary RPC channel.
+External LSP, ACP and DAP processes retain their standard JSON encodings and framing.
+
+RPC contracts are interfaces with generated proxies and PolyType method/DTO shapes. The RPC-only
+`RemoteJsonContext` is removed; source-generated System.Text.Json metadata remains only where non-RPC serialization
+still requires it. File contents are MessagePack binary values rather than base64 JSON strings. `MappedRpcStream`
+rewrites JSON or MessagePack host paths according to the explicitly selected framing.
+
+The supervision facade retains ordered, off-thread message construction and flushing, queued notification coalescing,
+request cancellation, notification-completion barriers and loss diagnostics. Requests start after earlier notifications
+finish but do not hold later requests until their response completes. Message payloads are capped at 256 MiB.
+Performance claims require the same-runner CI A/B procedure in `benchmarks/README.md`; the original measurements
+in Consequences describe the earlier transport, not this amendment.
+
+## Threat model (unchanged)
 
 Security is ADR 0050's. For the transport:
 - The server never listens; the only way in is the stdio of a process the user started.

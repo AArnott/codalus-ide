@@ -14,7 +14,7 @@ namespace Codalus.Diagnostics.Host;
 /// recordings, and opened traces with their views. Work runs on the thread pool, never on the RPC loop; long requests
 /// (opening a large trace) are cancellable.
 /// </summary>
-internal sealed class DiagnosticsServer : IAsyncDisposable
+internal sealed class DiagnosticsServer : IAsyncDisposable, IDiagnosticsRpc
 {
     private readonly JsonRpcConnection _connection;
     private readonly TaskCompletionSource _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -28,82 +28,10 @@ internal sealed class DiagnosticsServer : IAsyncDisposable
 
     public Task ExitRequested => _exit.Task;
 
-    private static DiagnosticsJsonContext Json => DiagnosticsJsonContext.Default;
 
     public void Register()
     {
-        var json = Json;
-        _connection.OnRequest(DiagnosticsMethods.Initialize, json.DiagnosticsInitializeParams, json.DiagnosticsInitializeResult, (p, _) =>
-        {
-            _shellProcess = p.ProcessId;
-            return Task.FromResult(new DiagnosticsInitializeResult(
-                "codalus-diaghost",
-                typeof(DiagnosticsServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
-                DiagnosticsMethods.ProtocolVersion));
-        });
-        _connection.OnRequest(DiagnosticsMethods.Processes, json.DiagnosticsEmpty, json.ProcessesResult, (_, _) => Task.Run(() => new ProcessesResult(DiagnosticsPort.Processes(_shellProcess))));
-        _connection.OnRequest(DiagnosticsMethods.Resume, json.ProcessIdParams, json.DiagnosticsEmpty, (p, ct) => Guard(async () =>
-        {
-            await DiagnosticsPort.ResumeAsync(p.ProcessId, ct).ConfigureAwait(false);
-            return new DiagnosticsEmpty();
-        }));
-        _connection.OnRequest(DiagnosticsMethods.CountersStart, json.CountersStartParams, json.SessionStartResult, (p, ct) => Guard(() => StartCountersAsync(p, ct)));
-        _connection.OnRequest(DiagnosticsMethods.CountersStop, json.SessionParams, json.DiagnosticsEmpty, (p, ct) => Guard(() => StopCountersAsync(p.Session, ct)));
-        _connection.OnRequest(DiagnosticsMethods.TraceStart, json.TraceStartParams, json.SessionStartResult, (p, ct) => Guard(() => StartTraceAsync(p, ct)));
-        _connection.OnRequest(DiagnosticsMethods.TraceStop, json.SessionParams, json.TraceStopResult, (p, ct) => Guard(() => StopTraceAsync(p.Session, ct)));
-        _connection.OnRequest(DiagnosticsMethods.TraceOpen, json.TraceOpenParams, json.TraceSummary, (p, ct) => Guard(() => OpenTraceAsync(p.Path, ct)));
-        _connection.OnRequest(DiagnosticsMethods.TraceClose, json.TraceIdParams, json.DiagnosticsEmpty, (p, _) => Guard(() =>
-        {
-            if (_traces.TryRemove(p.Trace, out var trace))
-            {
-                trace.Dispose();
-            }
-
-            return Task.FromResult(new DiagnosticsEmpty());
-        }));
-        _connection.OnRequest(DiagnosticsMethods.CpuTree, json.CpuTreeParams, json.CpuTreeResult, (p, _) => View(p.Trace, p.Filter, v => v.TopDown(p.Filter, p.Node, p.Offset, p.Count)));
-        _connection.OnRequest(DiagnosticsMethods.CpuCallers, json.CpuCallersParams, json.CpuTreeResult, (p, _) => View(p.Trace, p.Filter, v => v.BottomUp(p.Filter, p.Path, p.Offset, p.Count)));
-        _connection.OnRequest(DiagnosticsMethods.CpuFunctions, json.CpuFunctionsParams, json.CpuFunctionsResult, (p, _) => View(p.Trace, p.Filter, v => v.Functions(p.Filter, p.Search, p.Offset, p.Count)));
-        _connection.OnRequest(DiagnosticsMethods.CpuCallerCallee, json.CpuCallerCalleeParams, json.CpuCallerCalleeResult, (p, _) => View(p.Trace, p.Filter, v => v.CallerCallee(p.Filter, p.Function)));
-        _connection.OnRequest(DiagnosticsMethods.CpuFlame, json.CpuFlameParams, json.CpuFlameResult, (p, _) => View(p.Trace, p.Filter, v => v.Flame(p.Filter, p.Root, p.MinFraction, p.MaxFrames)));
-        _connection.OnRequest(DiagnosticsMethods.CpuTimeline, json.CpuTimelineParams, json.CpuTimelineResult, (p, _) => View(p.Trace, p.Filter, v => v.Timeline(p.Filter, p.Buckets)));
-        _connection.OnRequest(DiagnosticsMethods.CpuCompare, json.CpuCompareParams, json.CpuCompareResult, (p, _) => Guard(() => Task.FromResult(CpuViews.Compare(Trace(p.Baseline).Data.ViewsOf(p.Filter.Profile), Trace(p.Trace).Data.ViewsOf(p.Filter.Profile), p.Filter, p.Count))));
-        _connection.OnRequest(DiagnosticsMethods.AsyncTasks, json.AsyncTasksParams, json.AsyncTasksResult, (p, _) => Data(p.Trace, d => d.AsyncTasks(p.Filter, p.Search, p.Offset, p.Count)));
-        _connection.OnRequest(DiagnosticsMethods.Threads, json.ThreadsParams, json.ThreadsResult, (p, _) => Data(p.Trace, d => d.Threads(p.Buckets)));
-        _connection.OnRequest(DiagnosticsMethods.Exceptions, json.ExceptionsParams, json.ExceptionsResult, (p, ct) => Guard(async () =>
-        {
-            var trace = Trace(p.Trace);
-            await trace.WaitForLinesAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
-            return trace.Data.ExceptionGroups(p.Filter);
-        }));
-        _connection.OnRequest(DiagnosticsMethods.Activities, json.ActivitiesParams, json.ActivitiesResult, (p, _) => Data(p.Trace, d => d.Activities(p.Kind, p.Filter, p.ByTime, p.Offset, p.Count)));
-        _connection.OnRequest(DiagnosticsMethods.FileIo, json.TraceIdParams, json.FileIoResult, (p, _) => Data(p.Trace, d => d.FileIo()));
-        _connection.OnRequest(DiagnosticsMethods.EventStats, json.TraceIdParams, json.EventStatsResult, (p, _) => Data(p.Trace, d => d.EventStats()));
-        _connection.OnRequest(DiagnosticsMethods.Events, json.EventsParams, json.EventsResult, (p, ct) => Data(p.Trace, d => d.Events(p.Filter, p.Offset, p.Count, ct)));
-        _connection.OnRequest(DiagnosticsMethods.Export, json.ExportParams, json.ExportResult, (p, _) => Data(p.Trace, d => new ExportResult(p.OutputPath, TraceExport.Write(d, p.Filter, p.Format, p.OutputPath))));
-        _connection.OnRequest(DiagnosticsMethods.HeapSnapshot, json.HeapSnapshotParams, json.HeapSnapshotResult, (p, ct) => Guard(() => HeapSnapshotRecorder.RecordAsync(p, ct)));
-        _connection.OnRequest(DiagnosticsMethods.HeapOpen, json.HeapOpenParams, json.HeapSummary, (p, ct) => Guard(() => OpenSnapshotAsync(p.Path, ct)));
-        _connection.OnRequest(DiagnosticsMethods.HeapClose, json.HeapIdParams, json.DiagnosticsEmpty, (p, ct) =>
-        {
-            _snapshots.TryRemove(p.Snapshot, out _);
-            return Task.FromResult(new DiagnosticsEmpty());
-        });
-        _connection.OnRequest(DiagnosticsMethods.HeapTypes, json.HeapTypesParams, json.HeapTypesResult, (p, _) => Guard(() => Task.FromResult(Snapshot(p.Snapshot).Types(p.Baseline is { } baseline ? Snapshot(baseline) : null, p.Search, p.Offset, p.Count))));
-        _connection.OnRequest(DiagnosticsMethods.HeapRoots, json.HeapRootsParams, json.HeapRootsResult, (p, _) => Guard(() => Task.FromResult(Snapshot(p.Snapshot).Referrers(p.Path, p.Offset, p.Count))));
-        _connection.OnRequest(DiagnosticsMethods.CpuFiles, json.CpuFilesParams, json.CpuFilesResult, (p, ct) => Guard(async () =>
-        {
-            var trace = Trace(p.Trace);
-            await trace.WaitForLinesAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
-            return trace.Data.ViewsOf(p.Filter.Profile).Files(p.Filter);
-        }));
-        _connection.OnRequest(DiagnosticsMethods.CpuLines, json.CpuLinesParams, json.CpuLinesResult, (p, ct) => Guard(async () =>
-        {
-            var trace = Trace(p.Trace);
-            await trace.WaitForLinesAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
-            return trace.Data.ViewsOf(p.Filter.Profile).Lines(p.Filter, p.File);
-        }));
-        _connection.OnRequest(DiagnosticsMethods.Shutdown, (_, _) => Task.FromResult<JsonElement?>(null));
-        _connection.OnNotification(DiagnosticsMethods.Exit, json.DiagnosticsEmpty, _ => _exit.TrySetResult());
+        _connection.AddRpcTarget<IDiagnosticsRpc>(this);
     }
 
     /// <summary>Runs a handler on the thread pool and maps argument errors to <see cref="DiagnosticsErrorCodes.TraceError"/>.</summary>
@@ -161,11 +89,10 @@ internal sealed class DiagnosticsServer : IAsyncDisposable
     private async Task<SessionStartResult> StartCountersAsync(CountersStartParams parameters, CancellationToken cancellationToken)
     {
         await StopCountersAsync(parameters.Session, cancellationToken).ConfigureAwait(false);
-        var json = Json;
         var session = new CounterSession(
             parameters,
-            update => _connection.NotifyAsync(DiagnosticsMethods.CountersUpdate, update, json.CountersUpdate, CancellationToken.None),
-            events => _connection.NotifyAsync(DiagnosticsMethods.RuntimeEvents, events, json.RuntimeEventsUpdate, CancellationToken.None),
+            update => _connection.SendAsync(() => _connection.Attach<IDiagnosticsCallbacks>().CountersUpdate(update), CancellationToken.None),
+            events => _connection.SendAsync(() => _connection.Attach<IDiagnosticsCallbacks>().RuntimeEvents(events), CancellationToken.None),
             async error =>
             {
                 _counters.TryRemove(new KeyValuePair<string, CounterSession>(parameters.Session, null!));
@@ -199,7 +126,7 @@ internal sealed class DiagnosticsServer : IAsyncDisposable
     {
         try
         {
-            await _connection.NotifyAsync(DiagnosticsMethods.SessionEnded, new SessionEndedParams(session, error), Json.SessionEndedParams, CancellationToken.None).ConfigureAwait(false);
+            await _connection.SendAsync(() => _connection.Attach<IDiagnosticsCallbacks>().SessionEnded(new SessionEndedParams(session, error)), CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or JsonRpcConnectionLostException)
         {
@@ -309,6 +236,115 @@ internal sealed class DiagnosticsServer : IAsyncDisposable
         _traces.Clear();
         _snapshots.Clear();
     }
+
+    Task<DiagnosticsInitializeResult> IDiagnosticsRpc.InitializeAsync(DiagnosticsInitializeParams p, CancellationToken cancellationToken)
+    {
+        if (p.ProtocolVersion != DiagnosticsMethods.ProtocolVersion)
+        {
+            throw new JsonRpcHandlerException(JsonRpcConnection.InvalidParams, $"Unsupported diagnostics protocol {p.ProtocolVersion}; expected {DiagnosticsMethods.ProtocolVersion}.");
+        }
+
+        _shellProcess = p.ProcessId;
+        return Task.FromResult(new DiagnosticsInitializeResult(
+            "codalus-diaghost",
+            typeof(DiagnosticsServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
+            DiagnosticsMethods.ProtocolVersion));
+    }
+
+    Task<ProcessesResult> IDiagnosticsRpc.ProcessesAsync(DiagnosticsEmpty p, CancellationToken cancellationToken) => Task.Run(() => new ProcessesResult(DiagnosticsPort.Processes(_shellProcess)));
+
+    Task<DiagnosticsEmpty> IDiagnosticsRpc.ResumeAsync(ProcessIdParams p, CancellationToken cancellationToken) => Guard(async () =>
+        {
+            await DiagnosticsPort.ResumeAsync(p.ProcessId, cancellationToken).ConfigureAwait(false);
+            return new DiagnosticsEmpty();
+        });
+
+    Task<SessionStartResult> IDiagnosticsRpc.CountersStartAsync(CountersStartParams p, CancellationToken cancellationToken) => Guard(() => StartCountersAsync(p, cancellationToken));
+
+    Task<DiagnosticsEmpty> IDiagnosticsRpc.CountersStopAsync(SessionParams p, CancellationToken cancellationToken) => Guard(() => StopCountersAsync(p.Session, cancellationToken));
+
+    Task<SessionStartResult> IDiagnosticsRpc.TraceStartAsync(TraceStartParams p, CancellationToken cancellationToken) => Guard(() => StartTraceAsync(p, cancellationToken));
+
+    Task<TraceStopResult> IDiagnosticsRpc.TraceStopAsync(SessionParams p, CancellationToken cancellationToken) => Guard(() => StopTraceAsync(p.Session, cancellationToken));
+
+    Task<TraceSummary> IDiagnosticsRpc.TraceOpenAsync(TraceOpenParams p, CancellationToken cancellationToken) => Guard(() => OpenTraceAsync(p.Path, cancellationToken));
+
+    Task<DiagnosticsEmpty> IDiagnosticsRpc.TraceCloseAsync(TraceIdParams p, CancellationToken cancellationToken) => Guard(() =>
+        {
+            if (_traces.TryRemove(p.Trace, out var trace))
+            {
+                trace.Dispose();
+            }
+
+            return Task.FromResult(new DiagnosticsEmpty());
+        });
+
+    Task<CpuTreeResult> IDiagnosticsRpc.CpuTreeAsync(CpuTreeParams p, CancellationToken cancellationToken) => View(p.Trace, p.Filter, v => v.TopDown(p.Filter, p.Node, p.Offset, p.Count));
+
+    Task<CpuTreeResult> IDiagnosticsRpc.CpuCallersAsync(CpuCallersParams p, CancellationToken cancellationToken) => View(p.Trace, p.Filter, v => v.BottomUp(p.Filter, p.Path, p.Offset, p.Count));
+
+    Task<CpuFunctionsResult> IDiagnosticsRpc.CpuFunctionsAsync(CpuFunctionsParams p, CancellationToken cancellationToken) => View(p.Trace, p.Filter, v => v.Functions(p.Filter, p.Search, p.Offset, p.Count));
+
+    Task<CpuCallerCalleeResult> IDiagnosticsRpc.CpuCallerCalleeAsync(CpuCallerCalleeParams p, CancellationToken cancellationToken) => View(p.Trace, p.Filter, v => v.CallerCallee(p.Filter, p.Function));
+
+    Task<CpuFlameResult> IDiagnosticsRpc.CpuFlameAsync(CpuFlameParams p, CancellationToken cancellationToken) => View(p.Trace, p.Filter, v => v.Flame(p.Filter, p.Root, p.MinFraction, p.MaxFrames));
+
+    Task<CpuTimelineResult> IDiagnosticsRpc.CpuTimelineAsync(CpuTimelineParams p, CancellationToken cancellationToken) => View(p.Trace, p.Filter, v => v.Timeline(p.Filter, p.Buckets));
+
+    Task<CpuCompareResult> IDiagnosticsRpc.CpuCompareAsync(CpuCompareParams p, CancellationToken cancellationToken) => Guard(() => Task.FromResult(CpuViews.Compare(Trace(p.Baseline).Data.ViewsOf(p.Filter.Profile), Trace(p.Trace).Data.ViewsOf(p.Filter.Profile), p.Filter, p.Count)));
+
+    Task<AsyncTasksResult> IDiagnosticsRpc.AsyncTasksAsync(AsyncTasksParams p, CancellationToken cancellationToken) => Data(p.Trace, d => d.AsyncTasks(p.Filter, p.Search, p.Offset, p.Count));
+
+    Task<ThreadsResult> IDiagnosticsRpc.ThreadsAsync(ThreadsParams p, CancellationToken cancellationToken) => Data(p.Trace, d => d.Threads(p.Buckets));
+
+    Task<ExceptionsResult> IDiagnosticsRpc.ExceptionsAsync(ExceptionsParams p, CancellationToken cancellationToken) => Guard(async () =>
+        {
+            var trace = Trace(p.Trace);
+            await trace.WaitForLinesAsync(TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+            return trace.Data.ExceptionGroups(p.Filter);
+        });
+
+    Task<ActivitiesResult> IDiagnosticsRpc.ActivitiesAsync(ActivitiesParams p, CancellationToken cancellationToken) => Data(p.Trace, d => d.Activities(p.Kind, p.Filter, p.ByTime, p.Offset, p.Count));
+
+    Task<FileIoResult> IDiagnosticsRpc.FileIoAsync(TraceIdParams p, CancellationToken cancellationToken) => Data(p.Trace, d => d.FileIo());
+
+    Task<EventStatsResult> IDiagnosticsRpc.EventStatsAsync(TraceIdParams p, CancellationToken cancellationToken) => Data(p.Trace, d => d.EventStats());
+
+    Task<EventsResult> IDiagnosticsRpc.EventsAsync(EventsParams p, CancellationToken cancellationToken) => Data(p.Trace, d => d.Events(p.Filter, p.Offset, p.Count, cancellationToken));
+
+    Task<ExportResult> IDiagnosticsRpc.ExportAsync(ExportParams p, CancellationToken cancellationToken) => Data(p.Trace, d => new ExportResult(p.OutputPath, TraceExport.Write(d, p.Filter, p.Format, p.OutputPath)));
+
+    Task<HeapSnapshotResult> IDiagnosticsRpc.HeapSnapshotAsync(HeapSnapshotParams p, CancellationToken cancellationToken) => Guard(() => HeapSnapshotRecorder.RecordAsync(p, cancellationToken));
+
+    Task<HeapSummary> IDiagnosticsRpc.HeapOpenAsync(HeapOpenParams p, CancellationToken cancellationToken) => Guard(() => OpenSnapshotAsync(p.Path, cancellationToken));
+
+    Task<DiagnosticsEmpty> IDiagnosticsRpc.HeapCloseAsync(HeapIdParams p, CancellationToken cancellationToken)
+    {
+        _snapshots.TryRemove(p.Snapshot, out _);
+        return Task.FromResult(new DiagnosticsEmpty());
+    }
+
+    Task<HeapTypesResult> IDiagnosticsRpc.HeapTypesAsync(HeapTypesParams p, CancellationToken cancellationToken) => Guard(() => Task.FromResult(Snapshot(p.Snapshot).Types(p.Baseline is { } baseline ? Snapshot(baseline) : null, p.Search, p.Offset, p.Count)));
+
+    Task<HeapRootsResult> IDiagnosticsRpc.HeapRootsAsync(HeapRootsParams p, CancellationToken cancellationToken) => Guard(() => Task.FromResult(Snapshot(p.Snapshot).Referrers(p.Path, p.Offset, p.Count)));
+
+    Task<CpuFilesResult> IDiagnosticsRpc.CpuFilesAsync(CpuFilesParams p, CancellationToken cancellationToken) => Guard(async () =>
+        {
+            var trace = Trace(p.Trace);
+            await trace.WaitForLinesAsync(TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+            return trace.Data.ViewsOf(p.Filter.Profile).Files(p.Filter);
+        });
+
+    Task<CpuLinesResult> IDiagnosticsRpc.CpuLinesAsync(CpuLinesParams p, CancellationToken cancellationToken) => Guard(async () =>
+        {
+            var trace = Trace(p.Trace);
+            await trace.WaitForLinesAsync(TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+            return trace.Data.ViewsOf(p.Filter.Profile).Lines(p.Filter, p.File);
+        });
+
+    Task IDiagnosticsRpc.ShutdownAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    void IDiagnosticsRpc.ExitNotification() => _exit.TrySetResult();
 }
 
 /// <summary>An opened trace: its profile and views, and the source lines being resolved in the background.</summary>

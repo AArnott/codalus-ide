@@ -31,7 +31,7 @@ public static class DiagnosticsHostLaunch
 /// the host and are asked for a view at a time. After a host crash, monitors and recordings end; an opened trace is
 /// opened again on its next request. UI-agnostic; events arrive on any thread.
 /// </summary>
-public sealed class DiagnosticsService : IAsyncDisposable
+public sealed class DiagnosticsService : IAsyncDisposable, IDiagnosticsCallbacks
 {
     private static readonly SupervisionPolicy s_policy = new() { MaxRestarts = 5 };
 
@@ -44,7 +44,6 @@ public sealed class DiagnosticsService : IAsyncDisposable
 
     public DiagnosticsService(Func<ProcessLaunchInfo?> launch) => _launch = launch;
 
-    internal static DiagnosticsJsonContext Json => DiagnosticsJsonContext.Default;
 
     /// <summary>The host restarted after a crash (true) or gave up (false).</summary>
     public event EventHandler<bool>? HostCrashed;
@@ -66,7 +65,7 @@ public sealed class DiagnosticsService : IAsyncDisposable
     public async Task<IReadOnlyList<DotnetProcess>> ProcessesAsync(CancellationToken cancellationToken)
     {
         var host = await HostAsync(cancellationToken).ConfigureAwait(false);
-        var result = await host.InvokeAsync(DiagnosticsMethods.Processes, new DiagnosticsEmpty(), Json.DiagnosticsEmpty, Json.ProcessesResult, cancellationToken).ConfigureAwait(false);
+        var result = await host.SendAsync(() => host.Attach<IDiagnosticsRpc>().ProcessesAsync(new DiagnosticsEmpty(), cancellationToken), cancellationToken).ConfigureAwait(false);
         return result.Processes;
     }
 
@@ -74,7 +73,7 @@ public sealed class DiagnosticsService : IAsyncDisposable
     public async Task ResumeAsync(int processId, CancellationToken cancellationToken)
     {
         var host = await HostAsync(cancellationToken).ConfigureAwait(false);
-        await host.InvokeAsync(DiagnosticsMethods.Resume, new ProcessIdParams(processId), Json.ProcessIdParams, Json.DiagnosticsEmpty, cancellationToken).ConfigureAwait(false);
+        await host.SendAsync(() => host.Attach<IDiagnosticsRpc>().ResumeAsync(new ProcessIdParams(processId), cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Starts a counters session on a process; its values arrive on the monitor.</summary>
@@ -90,7 +89,7 @@ public sealed class DiagnosticsService : IAsyncDisposable
         _monitors[id] = monitor;
         try
         {
-            var started = await host.InvokeAsync(DiagnosticsMethods.CountersStart, new CountersStartParams(id, target.ProcessId, providers, intervalSeconds, runtimeEvents, target.Port), Json.CountersStartParams, Json.SessionStartResult, cancellationToken).ConfigureAwait(false);
+            var started = await host.SendAsync(() => host.Attach<IDiagnosticsRpc>().CountersStartAsync(new CountersStartParams(id, target.ProcessId, providers, intervalSeconds, runtimeEvents, target.Port), cancellationToken), cancellationToken).ConfigureAwait(false);
             monitor.ProcessName = started.ProcessName;
             return monitor;
         }
@@ -120,7 +119,8 @@ public sealed class DiagnosticsService : IAsyncDisposable
         {
             if (_process is { IsRunning: true } running)
             {
-                await running.Connection.InvokeAsync(DiagnosticsMethods.CountersStop, new SessionParams(monitor.Id), Json.SessionParams, Json.DiagnosticsEmpty, cancellationToken).ConfigureAwait(false);
+                var connection = running.Connection;
+                await connection.SendAsync(() => connection.Attach<IDiagnosticsRpc>().CountersStopAsync(new SessionParams(monitor.Id), cancellationToken), cancellationToken).ConfigureAwait(false);
                 await monitor.Ended.WaitAsync(StopEndWait, cancellationToken).ConfigureAwait(false);
             }
         }
@@ -157,7 +157,7 @@ public sealed class DiagnosticsService : IAsyncDisposable
         _recordings[id] = recording;
         try
         {
-            var started = await host.InvokeAsync(DiagnosticsMethods.TraceStart, new TraceStartParams(id, target.ProcessId, outputPath, tools, providers, target.Port), Json.TraceStartParams, Json.SessionStartResult, cancellationToken).ConfigureAwait(false);
+            var started = await host.SendAsync(() => host.Attach<IDiagnosticsRpc>().TraceStartAsync(new TraceStartParams(id, target.ProcessId, outputPath, tools, providers, target.Port), cancellationToken), cancellationToken).ConfigureAwait(false);
             recording.ProcessName = started.ProcessName;
             return recording;
         }
@@ -173,7 +173,7 @@ public sealed class DiagnosticsService : IAsyncDisposable
         try
         {
             var host = await HostAsync(cancellationToken).ConfigureAwait(false);
-            return await host.InvokeAsync(DiagnosticsMethods.TraceStop, new SessionParams(recording.Id), Json.SessionParams, Json.TraceStopResult, cancellationToken).ConfigureAwait(false);
+            return await host.SendAsync(() => host.Attach<IDiagnosticsRpc>().TraceStopAsync(new SessionParams(recording.Id), cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -195,7 +195,7 @@ public sealed class DiagnosticsService : IAsyncDisposable
 
     /// <summary>Takes a GC heap snapshot of a process or a diagnostic port's runtime (M63b) into <paramref name="outputPath"/>.</summary>
     public async Task<HeapSnapshotResult> TakeHeapSnapshotAsync(DiagnosticsTarget target, string outputPath, CancellationToken cancellationToken) =>
-        await InvokeAsync(DiagnosticsMethods.HeapSnapshot, new HeapSnapshotParams(target.ProcessId, outputPath, target.Port), Json.HeapSnapshotParams, Json.HeapSnapshotResult, cancellationToken).ConfigureAwait(false);
+        await InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().HeapSnapshotAsync(new HeapSnapshotParams(target.ProcessId, outputPath, target.Port), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
 
     /// <summary>Opens a heap snapshot in the host (it stays there; its views are asked for a page at a time).</summary>
     public async Task<HeapSnapshot> OpenHeapSnapshotAsync(string path, CancellationToken cancellationToken)
@@ -205,10 +205,10 @@ public sealed class DiagnosticsService : IAsyncDisposable
         return snapshot;
     }
 
-    internal async Task<TResult> InvokeAsync<TParams, TResult>(string method, TParams parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TParams> parametersInfo, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> resultInfo, CancellationToken cancellationToken)
+    internal async Task<TResult> InvokeAsync<TResult>(Func<JsonRpcConnection, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
     {
         var host = await HostAsync(cancellationToken).ConfigureAwait(false);
-        return await host.InvokeAsync(method, parameters, parametersInfo, resultInfo, cancellationToken).ConfigureAwait(false);
+        return await host.SendAsync(() => operation(host, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     // ------------------------------------------------------------------ the host
@@ -256,37 +256,13 @@ public sealed class DiagnosticsService : IAsyncDisposable
 
     private void Configure(JsonRpcConnection connection)
     {
-        connection.OnNotification(DiagnosticsMethods.CountersUpdate, Json.CountersUpdate, update =>
-        {
-            if (_monitors.TryGetValue(update.Session, out var monitor))
-            {
-                monitor.OnUpdate(update);
-            }
-        });
-        connection.OnNotification(DiagnosticsMethods.RuntimeEvents, Json.RuntimeEventsUpdate, update =>
-        {
-            if (_monitors.TryGetValue(update.Session, out var monitor))
-            {
-                monitor.OnEvents(update.Events);
-            }
-        });
-        connection.OnNotification(DiagnosticsMethods.SessionEnded, Json.SessionEndedParams, ended =>
-        {
-            if (_monitors.TryRemove(ended.Session, out var monitor))
-            {
-                monitor.OnEnded(ended.Error);
-            }
-            else if (_recordings.TryGetValue(ended.Session, out var recording))
-            {
-                recording.OnProcessExited();
-            }
-        });
+        connection.AddRpcTarget<IDiagnosticsCallbacks>(this);
     }
 
     private async Task InitializeAsync(JsonRpcConnection connection, bool isRestart, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _generation);
-        await connection.InvokeAsync(DiagnosticsMethods.Initialize, new DiagnosticsInitializeParams(Environment.ProcessId, DiagnosticsMethods.ProtocolVersion), Json.DiagnosticsInitializeParams, Json.DiagnosticsInitializeResult, cancellationToken).ConfigureAwait(false);
+        await connection.SendAsync(() => connection.Attach<IDiagnosticsRpc>().InitializeAsync(new DiagnosticsInitializeParams(Environment.ProcessId, DiagnosticsMethods.ProtocolVersion), cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     private void EndAll(string error)
@@ -322,6 +298,34 @@ public sealed class DiagnosticsService : IAsyncDisposable
         }
 
         _gate.Dispose();
+    }
+
+    void IDiagnosticsCallbacks.CountersUpdate(CountersUpdate p)
+    {
+        if (_monitors.TryGetValue(p.Session, out var monitor))
+        {
+            monitor.OnUpdate(p);
+        }
+    }
+
+    void IDiagnosticsCallbacks.RuntimeEvents(RuntimeEventsUpdate p)
+    {
+        if (_monitors.TryGetValue(p.Session, out var monitor))
+        {
+            monitor.OnEvents(p.Events);
+        }
+    }
+
+    void IDiagnosticsCallbacks.SessionEnded(SessionEndedParams p)
+    {
+        if (_monitors.TryRemove(p.Session, out var monitor))
+        {
+            monitor.OnEnded(p.Error);
+        }
+        else if (_recordings.TryGetValue(p.Session, out var recording))
+        {
+            recording.OnProcessExited();
+        }
     }
 }
 

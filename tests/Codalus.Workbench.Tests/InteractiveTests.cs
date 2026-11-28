@@ -33,7 +33,7 @@ public sealed class InteractiveTests : IAsyncLifetime
         Directory.CreateDirectory(_root);
         Assert.True(File.Exists(HostPath), $"REPL host not built: {HostPath}");
         // Packages restored by #r "nuget:" go to a throwaway folder, not the user's global packages folder.
-        var launch = ProcessLaunchInfo.FromPath(HostPath) with
+        var launch = ProcessLaunchInfo.Host(HostPath) with
         {
             Environment = new Dictionary<string, string> { ["NUGET_PACKAGES"] = Path.Combine(_root, ".packages") },
         };

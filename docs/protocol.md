@@ -1,6 +1,16 @@
 # Shell ↔ language service protocol
 
-Language services run out of process and speak **LSP 3.17** over **stdio** (JSON-RPC 2.0, `Content-Length` framing), with a few `codalus/` extensions where LSP has no message ([ADR 0005](adr/0005-editor-and-language-services.md)). The shell's client is generic (`LanguageHostClient` in `src/Codalus.LanguageServices.Client`, AOT-safe), so any LSP server can serve a language; the C# service is `codalus-lshost` (`src/Codalus.LanguageServices.Host`, Roslyn). Contracts are in `src/Codalus.LanguageServices.Protocol`.
+Language services run out of process and use **LSP 3.17** methods over **stdio**, with a few `codalus/` extensions where LSP has no message ([ADR 0005](adr/0005-editor-and-language-services.md)). Codalus-owned hosts use **MessagePack** with a four-byte big-endian length header. External LSP servers retain **JSON-RPC 2.0, `Content-Length` framing**. The shell's client is generic (`LanguageHostClient` in `src/Codalus.LanguageServices.Client`, AOT-safe), so any LSP server can serve a language; the C# service is `codalus-lshost` (`src/Codalus.LanguageServices.Host`, Roslyn). Contracts are in `src/Codalus.LanguageServices.Protocol`.
+
+## Typed contracts and external interoperability
+
+`ILanguageServerRpc`, its lifecycle/markup subsets, and `ILanguageClientRpc` are Nerdbank.JsonRpc `0.2.94-alpha` contracts. Servers implement these interfaces; clients attach generated proxies. `MethodShape` preserves the protocol's wire names, and PolyType generates the method and reachable DTO shapes without an RPC-specific System.Text.Json context. `shutdown` and `exit` take no payload.
+
+Generated proxies encode each method's single DTO as positional `[dto]`. The external JSON boundary unwraps it to LSP's `params: dto` and wraps incoming object parameters before typed dispatch. It does not expose the positional wrapper to external peers. Responses and diagnostic notifications pass through the existing LSP union normalizers before typed decoding: completion arrays, location links, marked strings, numeric diagnostic codes, symbol variants and workspace-edit maps still work. Third-party callback methods use a generated one-`JsonElement` extension contract registered under their configured wire names; they do not bypass typed target registration.
+
+`ProcessLaunchInfo.Host` selects MessagePack; external launches select JSON, with an optional descriptor override. Hosts and clients must agree on framing; the transport never guesses the encoding. Internal wire compatibility changes with the coordinated application version, not independently of a host.
+
+The writer queue still constructs document text lazily and coalesces only queued full-document changes without crossing a request. Incoming notifications are queued to completion in arrival order, and request implementations wait for the preceding notification marker before reading workspace state. Nerdbank.JsonRpc's dispatch-start ordering alone is not a document-state barrier.
 
 ## Process model
 

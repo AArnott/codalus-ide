@@ -1,5 +1,6 @@
+using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Runtime.Loader;
-using System.Text.Json;
 using Codalus.Rpc;
 using Codalus.Workbench.WinForms;
 
@@ -8,7 +9,7 @@ namespace Codalus.WinForms.Designer;
 /// <summary>
 /// The Windows Forms designer's host (M41a, ADR 0073). The IDE starts it as a supervised process on the designed
 /// project's app (<c>dotnet exec --runtimeconfig App.runtimeconfig.json --depsfile App.deps.json
-/// codalus-winformsdesigner.dll</c>), so it runs on the app's own .NET and Windows Forms, and speaks JSON-RPC on stdio
+/// codalus-winformsdesigner.dll</c>), so it runs on the app's own .NET and Windows Forms, and speaks MessagePack RPC on stdio
 /// (docs/winforms-designer-protocol.md): a model in, frames and the code's changes out.
 /// </summary>
 internal static class Program
@@ -22,6 +23,24 @@ internal static class Program
             return 3;
         }
 
+        // An app's deps file omits our RPC assets and binds its framework's Channels. Keep our dependencies isolated.
+        var path = typeof(Program).Assembly.Location;
+        var context = new DesignerLoadContext(path);
+        var assembly = context.LoadFromAssemblyPath(path);
+        var run = assembly.GetType(typeof(Program).FullName!, throwOnError: true)!.GetMethod(nameof(Run), BindingFlags.NonPublic | BindingFlags.Static)!;
+        try
+        {
+            return (int)run.Invoke(null, [args])!;
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is not null)
+        {
+            ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+            throw;
+        }
+    }
+
+    private static int Run(string[] args)
+    {
         // #461: what a folder of control libraries' design assemblies needs of the replacements (eng and the tests run it).
         if (args is ["--check-vendor-designers", .. var check])
         {
@@ -47,7 +66,7 @@ internal static class Program
 
         var connection = new JsonRpcConnection(stdin, stdout);
         connection.Slow += (_, message) => Console.Error.WriteLine($"[designer] {message} {window.Describe()}");
-        Register(connection, window, session);
+        connection.AddRpcTarget<IWinFormsDesignerRpc>(new DesignerRpcServer(window, session));
         connection.Start();
         connection.Disconnected += (_, _) => window.BeginInvoke(Application.ExitThread);
         Application.ThreadException += (_, e) => Console.Error.WriteLine($"The designed code failed: {e.Exception}");
@@ -56,44 +75,12 @@ internal static class Program
         return 0;
     }
 
-    private static void Register(JsonRpcConnection connection, HostWindow window, DesignerSession session)
+    private sealed class DesignerLoadContext(string path) : AssemblyLoadContext
     {
-        var json = WinFormsDesignerJsonContext.Default;
-        connection.OnRequest(WinFormsDesignerMethods.Load, json.DesignerLoadParams, json.DesignerRenderResult, (p, _) => window.Run(WinFormsDesignerMethods.Load, () => session.Load(p)));
-        connection.OnRequest(WinFormsDesignerMethods.Render, json.JsonElement, json.DesignerRenderResult, (_, _) => window.Run(WinFormsDesignerMethods.Render, session.Render));
-        connection.OnRequest(WinFormsDesignerMethods.Create, json.DesignerCreateParams, json.DesignerChangeResult, (p, _) => window.Run(WinFormsDesignerMethods.Create, () => session.Create(p)));
-        connection.OnRequest(WinFormsDesignerMethods.SetProperties, json.DesignerSetPropertiesParams, json.DesignerChangeResult, (p, _) => window.Run(WinFormsDesignerMethods.SetProperties, () => session.SetProperties(p)));
-        connection.OnRequest(WinFormsDesignerMethods.SetParent, json.DesignerSetParentParams, json.DesignerChangeResult, (p, _) => window.Run(WinFormsDesignerMethods.SetParent, () => session.SetParent(p)));
-        connection.OnRequest(WinFormsDesignerMethods.Delete, json.DesignerComponentsParams, json.DesignerChangeResult, (p, _) => window.Run(WinFormsDesignerMethods.Delete, () => session.Delete(p)));
-        connection.OnRequest(WinFormsDesignerMethods.Properties, json.DesignerComponentsParams, json.DesignerPropertiesResult, (p, _) => window.Run(WinFormsDesignerMethods.Properties, () => session.Properties(p)));
-        connection.OnRequest(WinFormsDesignerMethods.Events, json.DesignerComponentsParams, json.DesignerEventsResult, (p, _) => window.Run(WinFormsDesignerMethods.Events, () => session.Events(p)));
-        connection.OnRequest(WinFormsDesignerMethods.SetChildIndex, json.DesignerChildIndexParams, json.DesignerChangeResult, (p, _) => window.Run(WinFormsDesignerMethods.SetChildIndex, () => session.SetChildIndex(p)));
-        connection.OnRequest(WinFormsDesignerMethods.Collection, json.DesignerCollectionParams, json.DesignerCollectionResult, (p, _) => window.Run(WinFormsDesignerMethods.Collection, () => session.Collection(p)));
-        connection.OnRequest(WinFormsDesignerMethods.SetCollection, json.DesignerSetCollectionParams, json.DesignerChangeResult, (p, _) => window.Run(WinFormsDesignerMethods.SetCollection, () => session.SetCollection(p)));
-        connection.OnRequest(WinFormsDesignerMethods.Actions, json.DesignerComponentsParams, json.DesignerActionsResult, (p, _) => window.Run(WinFormsDesignerMethods.Actions, () => session.Actions(p)));
-        connection.OnRequest(WinFormsDesignerMethods.InvokeAction, json.DesignerInvokeActionParams, json.DesignerChangeResult, (p, _) => window.Run(WinFormsDesignerMethods.InvokeAction, () => session.InvokeAction(p)));
-        connection.OnRequest(WinFormsDesignerMethods.Click, json.DesignerClickParams, json.DesignerChangeResult, (p, _) => window.Run(WinFormsDesignerMethods.Click, () => session.Click(p)));
-        connection.OnRequest(WinFormsDesignerMethods.Select, async (p, _) =>
-        {
-            var selection = p.Deserialize(json.DesignerComponentsParams) ?? new DesignerComponentsParams([]);
-            await window.Run(WinFormsDesignerMethods.Select, () =>
-            {
-                session.Select(selection);
-                return true;
-            }).ConfigureAwait(false);
-            return null;
-        });
-        connection.OnRequest(WinFormsDesignerMethods.Ready, json.JsonElement, json.DesignerStatus, (_, _) => window.Run(WinFormsDesignerMethods.Ready, () =>
-        {
-            var status = new DesignerStatus(window.Describe());
-            Console.Error.WriteLine($"[designer] Ready: {status.State}");
-            return status;
-        }));
+        private readonly AssemblyDependencyResolver _dependencies = new(path);
 
-        // Off the UI thread: what it's doing when a request takes too long.
-        connection.OnRequest(WinFormsDesignerMethods.Status, json.JsonElement, json.DesignerStatus, (_, _) => Task.FromResult(new DesignerStatus(window.Describe()) { DialogOpen = window.DialogOpen, SinceDialog = window.SinceDialog?.TotalSeconds }));
-        connection.OnRequest("shutdown", (_, _) => Task.FromResult<JsonElement?>(null));
-        connection.OnNotification("exit", json.JsonElement, _ => window.BeginInvoke(Application.ExitThread));
+        protected override Assembly? Load(AssemblyName assemblyName) =>
+            _dependencies.ResolveAssemblyToPath(assemblyName) is { } dependency ? LoadFromAssemblyPath(dependency) : null;
     }
 }
 

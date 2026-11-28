@@ -8,18 +8,17 @@ namespace Codalus.Workbench.Projects;
 /// </summary>
 public sealed class ProjectManagementService(SolutionService solutions)
 {
-    private static ProjectManagementJsonContext Json => ProjectManagementJsonContext.Default;
 
     /// <summary>Something this service changed (a property, a reference, the solution's configurations…). Any thread.</summary>
     public event EventHandler? Changed;
 
     public Task<ProjectPropertiesResult> GetPropertiesAsync(string project, IReadOnlyList<string> names, string? configuration, CancellationToken cancellationToken) =>
-        solutions.RequestAsync(ProjectManagementMethods.GetProperties, new GetPropertiesParams(project, [.. names], configuration), Json.GetPropertiesParams, Json.ProjectPropertiesResult, cancellationToken);
+        solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ProjectManagementGetPropertiesAsync(new GetPropertiesParams(project, [.. names], configuration), rpcCancellationToken), cancellationToken);
 
     /// <summary>Sets a property (null: removes the project file's value in that scope). Returns whether the file changed.</summary>
     public async Task<bool> SetPropertyAsync(string project, string name, string? value, string? configuration, CancellationToken cancellationToken)
     {
-        var result = await solutions.RequestAsync(ProjectManagementMethods.SetProperty, new SetPropertyParams(project, name, value, configuration), Json.SetPropertyParams, Json.SetPropertyResult, cancellationToken).ConfigureAwait(false);
+        var result = await solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ProjectManagementSetPropertyAsync(new SetPropertyParams(project, name, value, configuration), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         if (result.Changed)
         {
             Changed?.Invoke(this, EventArgs.Empty);
@@ -29,47 +28,47 @@ public sealed class ProjectManagementService(SolutionService solutions)
     }
 
     public Task AddReferenceAsync(string project, string kind, string path, CancellationToken cancellationToken) =>
-        EditAsync(ProjectManagementMethods.AddReference, new ReferenceEditParams(project, kind, path), Json.ReferenceEditParams, cancellationToken);
+        EditAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ProjectManagementAddReferenceAsync(new ReferenceEditParams(project, kind, path), rpcCancellationToken), cancellationToken);
 
     public Task RemoveReferenceAsync(string project, string kind, string path, CancellationToken cancellationToken) =>
-        EditAsync(ProjectManagementMethods.RemoveReference, new ReferenceEditParams(project, kind, path), Json.ReferenceEditParams, cancellationToken);
+        EditAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ProjectManagementRemoveReferenceAsync(new ReferenceEditParams(project, kind, path), rpcCancellationToken), cancellationToken);
 
     public Task<SolutionConfigurationsResult> GetConfigurationsAsync(CancellationToken cancellationToken) =>
-        solutions.RequestAsync(ProjectManagementMethods.Configurations, new EmptyParams(), Json.EmptyParams, Json.SolutionConfigurationsResult, cancellationToken);
+        solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ProjectManagementConfigurationsAsync(new EmptyParams(), rpcCancellationToken), cancellationToken);
 
     public Task SetProjectConfigurationAsync(SetProjectConfigurationParams parameters, CancellationToken cancellationToken) =>
-        EditAsync(ProjectManagementMethods.SetProjectConfiguration, parameters, Json.SetProjectConfigurationParams, cancellationToken);
+        EditAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ProjectManagementSetProjectConfigurationAsync(parameters, rpcCancellationToken), cancellationToken);
 
     public Task AddConfigurationAsync(string dimension, string name, string? copyFrom, CancellationToken cancellationToken) =>
-        EditAsync(ProjectManagementMethods.AddConfiguration, new SolutionConfigurationEditParams(dimension, name, copyFrom), Json.SolutionConfigurationEditParams, cancellationToken);
+        EditAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ProjectManagementAddConfigurationAsync(new SolutionConfigurationEditParams(dimension, name, copyFrom), rpcCancellationToken), cancellationToken);
 
     public Task RemoveConfigurationAsync(string dimension, string name, CancellationToken cancellationToken) =>
-        EditAsync(ProjectManagementMethods.RemoveConfiguration, new SolutionConfigurationEditParams(dimension, name), Json.SolutionConfigurationEditParams, cancellationToken);
+        EditAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ProjectManagementRemoveConfigurationAsync(new SolutionConfigurationEditParams(dimension, name), rpcCancellationToken), cancellationToken);
 
     public async Task<IReadOnlyList<ProjectDependencies>> GetDependenciesAsync(CancellationToken cancellationToken) =>
-        (await solutions.RequestAsync(ProjectManagementMethods.Dependencies, new EmptyParams(), Json.EmptyParams, Json.SolutionDependenciesResult, cancellationToken).ConfigureAwait(false)).Projects;
+        (await solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ProjectManagementDependenciesAsync(new EmptyParams(), rpcCancellationToken), cancellationToken).ConfigureAwait(false)).Projects;
 
     public Task SetDependenciesAsync(string project, IReadOnlyList<string> dependsOn, CancellationToken cancellationToken) =>
-        EditAsync(ProjectManagementMethods.SetDependencies, new SetDependenciesParams(project, [.. dependsOn]), Json.SetDependenciesParams, cancellationToken);
+        EditAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ProjectManagementSetDependenciesAsync(new SetDependenciesParams(project, [.. dependsOn]), rpcCancellationToken), cancellationToken);
 
     public Task UnloadAsync(string project, CancellationToken cancellationToken) =>
-        EditAsync(ProjectManagementMethods.Unload, new ProjectPathParams(project), Json.ProjectPathParams, cancellationToken);
+        EditAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ProjectManagementUnloadAsync(new ProjectPathParams(project), rpcCancellationToken), cancellationToken);
 
     public Task ReloadAsync(string project, CancellationToken cancellationToken) =>
-        EditAsync(ProjectManagementMethods.Reload, new ProjectPathParams(project), Json.ProjectPathParams, cancellationToken);
+        EditAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ProjectManagementReloadAsync(new ProjectPathParams(project), rpcCancellationToken), cancellationToken);
 
     public Task SaveFilterAsync(string path, IReadOnlyList<string>? projects, CancellationToken cancellationToken) =>
-        EditAsync(ProjectManagementMethods.SaveFilter, new SaveFilterParams(path, projects is null ? null : [.. projects]), Json.SaveFilterParams, cancellationToken);
+        EditAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ProjectManagementSaveFilterAsync(new SaveFilterParams(path, projects is null ? null : [.. projects]), rpcCancellationToken), cancellationToken);
 
     public Task<SdkInfoResult> GetSdkInfoAsync(CancellationToken cancellationToken) =>
-        solutions.RequestAsync(ProjectManagementMethods.SdkInfo, new EmptyParams(), Json.EmptyParams, Json.SdkInfoResult, cancellationToken);
+        solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ProjectManagementSdkInfoAsync(new EmptyParams(), rpcCancellationToken), cancellationToken);
 
     public Task SetGlobalJsonAsync(string? version, string? rollForward, CancellationToken cancellationToken) =>
-        EditAsync(ProjectManagementMethods.SetGlobalJson, new SetGlobalJsonParams(version, rollForward), Json.SetGlobalJsonParams, cancellationToken);
+        EditAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ProjectManagementSetGlobalJsonAsync(new SetGlobalJsonParams(version, rollForward), rpcCancellationToken), cancellationToken);
 
-    private async Task EditAsync<T>(string method, T parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info, CancellationToken cancellationToken)
+    private async Task EditAsync(Func<Codalus.Rpc.JsonRpcConnection, CancellationToken, Task<EmptyResult>> operation, CancellationToken cancellationToken)
     {
-        await solutions.RequestAsync(method, parameters, info, Json.EmptyResult, cancellationToken).ConfigureAwait(false);
+        await solutions.RequestAsync(operation, cancellationToken).ConfigureAwait(false);
         Changed?.Invoke(this, EventArgs.Empty);
     }
 

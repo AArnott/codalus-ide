@@ -9,8 +9,8 @@ namespace Codalus.Workbench.Tests;
 
 /// <summary>
 /// M41a (ADR 0073) on every OS: which files open in the Windows Forms designer, why it doesn't start off Windows (D31),
-/// how its host starts (the app's runtime, or its own for a library), and its protocol through the source-generated
-/// serializer the shell (Native AOT) and the host share.
+/// how its host starts (the app's runtime, or its own for a library), and its protocol through the generated
+/// MessagePack payload shapes the shell (Native AOT) and the host share.
 /// </summary>
 public sealed class WinFormsDesignerServiceTests
 {
@@ -155,7 +155,6 @@ public sealed class WinFormsDesignerServiceTests
     [Fact]
     public void The_protocol_round_trips_through_the_shared_serializer()
     {
-        var json = WinFormsDesignerJsonContext.Default;
         var model = new DesignerModel
         {
             ClassName = "Form1",
@@ -169,7 +168,7 @@ public sealed class WinFormsDesignerServiceTests
                 new DesignerStatement { Kind = DesignerStatementKinds.Call, Target = string.Empty, Member = "Controls.Add", Arguments = [DesignerValue.ReferenceTo("button1")] },
             ],
         };
-        var load = JsonSerializer.Deserialize(JsonSerializer.Serialize(new DesignerLoadParams(model, "/a/App.dll", "App.Form1", ["/a"]), json.DesignerLoadParams), json.DesignerLoadParams)!;
+        var load = Codalus.Tests.RpcPayloads.RoundTrip<DesignerLoadParams, IWinFormsDesignerRpc>(new DesignerLoadParams(model, "/a/App.dll", "App.Form1", ["/a"]));
         Assert.Equal("Form1", load.Model.ClassName);
         Assert.Equal(3, load.Model.Statements.Length);
         Assert.True(load.Model.Statements[1].Value!.SameAs(DesignerValue.EnumOf("System.Windows.Forms.AnchorStyles", "Top", "Left")));
@@ -182,29 +181,22 @@ public sealed class WinFormsDesignerServiceTests
             Created = new DesignerCreated("button1", "System.Windows.Forms.Button", [], string.Empty, null, null, [new DesignerPropertyValue("Text", DesignerValue.String("button1"))]) { IsControl = true },
             Removed = ["label1"],
         };
-        var text = JsonSerializer.Serialize(change, json.DesignerChangeResult);
-        Assert.Contains("\"clientX\":8", text, StringComparison.Ordinal);
-        var back = JsonSerializer.Deserialize(text, json.DesignerChangeResult)!;
+        var back = Codalus.Tests.RpcPayloads.RoundTrip<DesignerChangeResult, IWinFormsDesignerRpc>(change);
+        Assert.Equal(8, back.Render.Components[0].ClientX);
         Assert.Equal(2, back.Changes.Length);
         Assert.Null(back.Changes[1].Value);
         Assert.Equal((300, 200), (back.Render.Frame!.Width, back.Render.Frame.Height));
 
-        // #78: the controls drawn again because they overlap; a frame from an older host, without it, reads as none.
-        var restacked = JsonSerializer.Serialize(new DesignerRenderResult(new DesignerFrame("iVBORw0KGgo=", 300, 200, 2), [], []), json.DesignerRenderResult);
-        Assert.Contains("\"restacked\":2", restacked, StringComparison.Ordinal);
-        Assert.Equal(2, JsonSerializer.Deserialize(restacked, json.DesignerRenderResult)!.Frame!.Restacked);
-        Assert.Equal(0, JsonSerializer.Deserialize("{\"frame\":{\"png\":\"iVBORw0KGgo=\",\"width\":300,\"height\":200},\"components\":[],\"errors\":[]}", json.DesignerRenderResult)!.Frame!.Restacked);
+        var restacked = Codalus.Tests.RpcPayloads.RoundTrip<DesignerRenderResult, IWinFormsDesignerRpc>(new DesignerRenderResult(new DesignerFrame("iVBORw0KGgo=", 300, 200, 2), [], []));
+        Assert.Equal(2, restacked.Frame!.Restacked);
 
-        // #67: a component's Locked (null: it has none that can be set), and the context menu's verbs; an older host's
-        // render and actions, without them, read as none.
-        var locks = JsonSerializer.Serialize(new DesignerRenderResult(null,
+        var locks = Codalus.Tests.RpcPayloads.RoundTrip<DesignerRenderResult, IWinFormsDesignerRpc>(new DesignerRenderResult(null,
         [
             new DesignerComponentView("Form1", "System.Windows.Forms.Form", null, 0, 0, 300, 200) { Locked = true },
             new DesignerComponentView("button1", "System.Windows.Forms.Button", "Form1", 10, 10, 75, 23) { Locked = false },
             new DesignerComponentView("timer1", "System.Windows.Forms.Timer", null, 0, 0, 0, 0) { InTray = true },
-        ], []), json.DesignerRenderResult);
-        Assert.Equal([true, false, null], JsonSerializer.Deserialize(locks, json.DesignerRenderResult)!.Components.Select(c => c.Locked));
-        Assert.Null(JsonSerializer.Deserialize("{\"frame\":null,\"components\":[{\"name\":\"Form1\",\"type\":\"Form\",\"x\":0,\"y\":0,\"width\":1,\"height\":1}],\"errors\":[]}", json.DesignerRenderResult)!.Components[0].Locked);
+        ], []));
+        Assert.Equal([true, false, null], locks.Components.Select(c => c.Locked));
         var verbs = new DesignerActionsResult([new DesignerActionItem(DesignerActionKinds.Method, "DockInParent", "Dock in Parent Container")])
         {
             Verbs =
@@ -214,13 +206,12 @@ public sealed class WinFormsDesignerServiceTests
                 new DesignerActionItem(DesignerActionKinds.Method, "EditItems", "Edit Items...") { Collection = "System.Windows.Forms.ListBox:Items" },
             ],
         };
-        var actionsBack = JsonSerializer.Deserialize(JsonSerializer.Serialize(verbs, json.DesignerActionsResult), json.DesignerActionsResult)!;
+        var actionsBack = Codalus.Tests.RpcPayloads.RoundTrip<DesignerActionsResult, IWinFormsDesignerRpc>(verbs);
         Assert.Equal(["Add Tab", "Remove Tab", "Edit Items..."], actionsBack.Verbs.Select(v => v.DisplayName));
         Assert.Equal(["verb:Add Tab", "verb:Remove Tab", "EditItems"], actionsBack.Verbs.Select(v => v.Member));
         Assert.True(actionsBack.Verbs[1].Unavailable);
         Assert.Equal("System.Windows.Forms.ListBox:Items", actionsBack.Verbs[2].Collection);
         Assert.Single(actionsBack.Items);
-        Assert.Empty(JsonSerializer.Deserialize("{\"items\":[]}", json.DesignerActionsResult)!.Verbs);
         Assert.Equal(31, back.Render.Components[0].ClientY);
         Assert.Equal("button1", back.Created!.Properties[0].Value.Value);
         Assert.Equal(["label1"], back.Removed);
@@ -235,7 +226,7 @@ public sealed class WinFormsDesignerServiceTests
             Resources = [new DesignerResourceEntry("button1.Text", DesignerResource.String("Enregistrer")) { Culture = "fr" }],
             Localized = [new DesignerLocalized("button1", true)],
         };
-        var depthBack = JsonSerializer.Deserialize(JsonSerializer.Serialize(depth, json.DesignerChangeResult), json.DesignerChangeResult)!;
+        var depthBack = Codalus.Tests.RpcPayloads.RoundTrip<DesignerChangeResult, IWinFormsDesignerRpc>(depth);
         Assert.Equal(("toolTip1", true), (depthBack.Changes[0].Provider, depthBack.Changes[1].DataBinding));
         Assert.Equal(["button1", "label1"], depthBack.Reordered[0].Children);
         Assert.Equal("listViewItem1", depthBack.Collections[0].Locals[0].Name);
@@ -243,30 +234,74 @@ public sealed class WinFormsDesignerServiceTests
         Assert.True(depthBack.Localized[0].Localized);
         Assert.True(depthBack.Render.Components[0] is { IsItem: true, Owner: "menuStrip1", ItemIndex: 2, Baseline: 15 });
         // #68: a sub-property's dotted path and a string array's value.
-        var edits = JsonSerializer.Deserialize(JsonSerializer.Serialize(new DesignerSetPropertiesParams(
+        var edits = Codalus.Tests.RpcPayloads.RoundTrip<DesignerSetPropertiesParams, IWinFormsDesignerRpc>(new DesignerSetPropertiesParams(
         [
             new DesignerPropertyEdit("notesTextBox", "Font.Bold") { Text = "True" },
             new DesignerPropertyEdit("notesTextBox", "Lines") { Value = DesignerValue.ArrayOf("System.String", DesignerValue.String("one"), DesignerValue.String("two")) },
-        ]), json.DesignerSetPropertiesParams), json.DesignerSetPropertiesParams)!;
+        ]));
         Assert.Equal(("Font.Bold", "True"), (edits.Edits[0].Property, edits.Edits[0].Text));
         Assert.True(edits.Edits[1].Value!.SameAs(DesignerValue.ArrayOf("System.String", DesignerValue.String("one"), DesignerValue.String("two"))));
 
-        var collection = JsonSerializer.Deserialize(JsonSerializer.Serialize(new DesignerSetCollectionParams("menuStrip1", "Items", [new DesignerCollectionItem { Name = "item1", Type = "System.Windows.Forms.ToolStripMenuItem", Text = "&Edit" }]), json.DesignerSetCollectionParams), json.DesignerSetCollectionParams)!;
+        var collection = Codalus.Tests.RpcPayloads.RoundTrip<DesignerSetCollectionParams, IWinFormsDesignerRpc>(new DesignerSetCollectionParams("menuStrip1", "Items", [new DesignerCollectionItem { Name = "item1", Type = "System.Windows.Forms.ToolStripMenuItem", Text = "&Edit" }]));
         Assert.Equal("&Edit", collection.Items[0].Text);
-        var actions = JsonSerializer.Deserialize(JsonSerializer.Serialize(new DesignerActionsResult([new DesignerActionItem(DesignerActionKinds.Method, "verb:Add Tab", "Add Tab") { Collection = "TabControl:TabPages" }]), json.DesignerActionsResult), json.DesignerActionsResult)!;
+        var actions = Codalus.Tests.RpcPayloads.RoundTrip<DesignerActionsResult, IWinFormsDesignerRpc>(new DesignerActionsResult([new DesignerActionItem(DesignerActionKinds.Method, "verb:Add Tab", "Add Tab") { Collection = "TabControl:TabPages" }]));
         Assert.Equal(("verb:Add Tab", "TabControl:TabPages"), (actions.Items[0].Member, actions.Items[0].Collection));
 
         // #66: the Toolbox's double-click or Enter (the selection's container, its default place), and a drop's defaults.
-        var add = JsonSerializer.Serialize(new DesignerCreateParams("System.Windows.Forms.CheckBox", "checkBox1", null, 8, 31) { AtDefaultLocation = true, Selected = ["placeOrderButton", "buttonPanel"] }, json.DesignerCreateParams);
-        Assert.Contains("\"atDefaultLocation\":true", add, StringComparison.Ordinal);
-        Assert.Contains("\"selected\":[\"placeOrderButton\",\"buttonPanel\"]", add, StringComparison.Ordinal);
-        var addBack = JsonSerializer.Deserialize(add, json.DesignerCreateParams)!;
+        var addBack = Codalus.Tests.RpcPayloads.RoundTrip<DesignerCreateParams, IWinFormsDesignerRpc>(new DesignerCreateParams("System.Windows.Forms.CheckBox", "checkBox1", null, 8, 31) { AtDefaultLocation = true, Selected = ["placeOrderButton", "buttonPanel"] });
         Assert.True(addBack is { AtDefaultLocation: true, X: 8, Y: 31, Parent: null });
         Assert.Equal(["placeOrderButton", "buttonPanel"], addBack.Selected);
-        var drop = JsonSerializer.Deserialize(JsonSerializer.Serialize(new DesignerCreateParams("System.Windows.Forms.Button", "button1", "buttonPanel", 56, 331), json.DesignerCreateParams), json.DesignerCreateParams)!;
+        var drop = Codalus.Tests.RpcPayloads.RoundTrip<DesignerCreateParams, IWinFormsDesignerRpc>(new DesignerCreateParams("System.Windows.Forms.Button", "button1", "buttonPanel", 56, 331));
         Assert.False(drop.AtDefaultLocation);
         Assert.Empty(drop.Selected);
         Assert.Equal("buttonPanel", drop.Parent);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_real_designer_rpc_starts_on_dotnet8_with_its_compatible_runtime_dependencies(bool appDeps)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("The Windows Forms designer host runs on Windows only.");
+        }
+
+        var assembly = Path.Combine(DiagnosticsFixture.Metadata("CodalusRepoRoot"), "src", "Codalus.WinForms.Designer", "bin",
+            DiagnosticsFixture.Metadata("CodalusConfiguration"), "net8.0-windows", "codalus-winformsdesigner.dll");
+        Assert.True(File.Exists(assembly), $"Designer host not built: {assembly}");
+        var folder = Path.Combine(DiagnosticsFixture.Metadata("CodalusRepoRoot"), ".work", "designer-rpc-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var deps = Path.Combine(folder, "App.deps.json");
+            File.WriteAllText(deps, """{"runtimeTarget":{"name":".NETCoreApp,Version=v8.0"},"targets":{".NETCoreApp,Version=v8.0":{}},"libraries":{}}""");
+            string[] arguments = appDeps
+                ? ["exec", "--roll-forward", "LatestPatch", "--runtimeconfig", Path.ChangeExtension(assembly, ".runtimeconfig.json"), "--depsfile", deps, assembly]
+                : ["exec", "--roll-forward", "LatestPatch", assembly];
+            var launch = new ProcessLaunchInfo("dotnet", arguments) { RpcFraming = JsonRpcFraming.MessagePack };
+            await using var host = new SupervisedProcess("designer runtime compatibility", launch);
+            await host.StartAsync(TestContext.Current.CancellationToken);
+            var connection = host.Connection;
+            var ready = await connection.SendAsync(() => connection.Attach<IWinFormsDesignerRpc>().ReadyAsync(TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+            Assert.Equal(WinFormsDesignerMethods.ProtocolVersion, ready.ProtocolVersion);
+
+            using var process = System.Diagnostics.Process.GetProcessById(host.ProcessId!.Value);
+            var runtime = process.Modules.Cast<System.Diagnostics.ProcessModule>().Single(module => module.ModuleName == "coreclr.dll");
+            Assert.Contains("\\8.0.", runtime.FileName, StringComparison.Ordinal);
+            var desktop = Path.Combine(Directory.GetParent(Path.GetDirectoryName(runtime.FileName)!)!.Parent!.FullName, "Microsoft.WindowsDesktop.App");
+            var framework = Directory.GetDirectories(desktop, "8.0.*").OrderByDescending(path => Version.Parse(Path.GetFileName(path))).First();
+            var model = new DesignerModel { ClassName = "Form1", Namespace = "Contoso", BaseType = "System.Windows.Forms.Form" };
+            var render = await connection.SendAsync(() => connection.Attach<IWinFormsDesignerRpc>().LoadAsync(
+                new DesignerLoadParams(model, Path.Combine(framework, "System.Windows.Forms.dll"), null, [framework]), TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+            Assert.Empty(render.Errors);
+            Assert.True(render.Frame is { Width: > 0, Height: > 0, Png.Length: > 0 });
+            await connection.SendAsync(() => connection.Attach<IWinFormsDesignerRpc>().ShutdownAsync(TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [Fact]
@@ -323,7 +358,8 @@ public sealed class WinFormsDesignerServiceTests
         Assert.StartsWith("The designer didn't answer designer/load in 1 seconds: the host (process ", error.Message, StringComparison.Ordinal);
         Assert.Contains("says: UI thread: designer/load for 1.0 s (running line 12 of the designer file). This process waited ", error.Message, StringComparison.Ordinal);
         Assert.Contains(" pool threads, ", error.Message, StringComparison.Ordinal);
-        Assert.Contains("; its connection: 0 request(s) awaiting a reply;", error.Message, StringComparison.Ordinal);
+        Assert.Contains("; its connection: 0 write(s) pending,", error.Message, StringComparison.Ordinal);
+        Assert.Contains("message(s) queued; connection: ", error.Message, StringComparison.Ordinal);
         Assert.Contains("Its last standard error:" + Environment.NewLine + "[designer] loading App.dll", error.Message, StringComparison.Ordinal);
     }
 
@@ -645,7 +681,7 @@ public sealed class WinFormsDesignerServiceTests
     /// A designer host in this process, over pipes: designer/ready answered (or never), designer/load never answered
     /// (or answered with an empty drawing), and designer/status saying what a stuck host would.
     /// </summary>
-    private sealed class FakeDesignerHost : IProcessLauncher, IHostProcess
+    private sealed class FakeDesignerHost : IProcessLauncher, IHostProcess, IFakeDesignerRpc
     {
         private readonly System.IO.Pipes.AnonymousPipeServerStream _toHost = new(System.IO.Pipes.PipeDirection.Out);
         private readonly System.IO.Pipes.AnonymousPipeServerStream _toIde = new(System.IO.Pipes.PipeDirection.In);
@@ -654,6 +690,8 @@ public sealed class WinFormsDesignerServiceTests
         private readonly JsonRpcConnection _connection;
         private readonly TaskCompletionSource<int?> _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly bool _ready;
+        private readonly bool _answerLoad;
+        private readonly TimeSpan? _dialog;
         private int _readyRequests;
         private volatile bool _dialogOpen;
         private long _dialogClosed;
@@ -662,49 +700,55 @@ public sealed class WinFormsDesignerServiceTests
         public FakeDesignerHost(bool ready, bool answerLoad = false, TimeSpan? dialog = null)
         {
             _ready = ready;
+            _answerLoad = answerLoad;
+            _dialog = dialog;
             _hostInput = new System.IO.Pipes.AnonymousPipeClientStream(System.IO.Pipes.PipeDirection.In, _toHost.ClientSafePipeHandle);
             _hostOutput = new System.IO.Pipes.AnonymousPipeClientStream(System.IO.Pipes.PipeDirection.Out, _toIde.ClientSafePipeHandle);
-            var json = WinFormsDesignerJsonContext.Default;
             _connection = new JsonRpcConnection(_hostInput, _hostOutput);
-            _connection.OnRequest(WinFormsDesignerMethods.Ready, json.JsonElement, json.DesignerStatus, async (_, ct) =>
-            {
-                Interlocked.Increment(ref _readyRequests);
-                if (!_ready)
-                {
-                    await Task.Delay(Timeout.Infinite, ct);
-                }
-
-                return new DesignerStatus("message loop running for 0.1 s; UI thread: idle.");
-            });
-            _connection.OnRequest(WinFormsDesignerMethods.Status, json.JsonElement, json.DesignerStatus, (_, _) =>
-                Task.FromResult(new DesignerStatus(_ready ? "UI thread: designer/load for 1.0 s (running line 12 of the designer file)." : "its window's message loop hasn't started.")
-                {
-                    DialogOpen = _dialogOpen,
-                    SinceDialog = Interlocked.Read(ref _dialogClosed) is var closed and not 0 ? System.Diagnostics.Stopwatch.GetElapsedTime(closed).TotalSeconds : null,
-                }));
-            _connection.OnRequest(WinFormsDesignerMethods.Load, json.DesignerLoadParams, json.DesignerRenderResult, async (load, ct) =>
-            {
-                ErrorLine?.Invoke("[designer] loading App.dll");
-                LastLoad = load;
-                if (dialog is { } open)
-                {
-                    _dialogOpen = true;
-                    await Task.Delay(open, ct);
-                    Interlocked.Exchange(ref _dialogClosed, System.Diagnostics.Stopwatch.GetTimestamp());
-                    _dialogOpen = false;
-                }
-
-                if (!answerLoad)
-                {
-                    await Task.Delay(Timeout.Infinite, ct);
-                }
-
-                return new DesignerRenderResult(null, [], []);
-            });
-            _connection.OnRequest("shutdown", (_, _) => Task.FromResult<JsonElement?>(null));
+            _connection.AddRpcTarget<IFakeDesignerRpc>(this);
         }
 
-        public ProcessLaunchInfo Launch => new("codalus-winformsdesigner", []) { Launcher = this };
+        public async Task<DesignerStatus> ReadyAsync(CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _readyRequests);
+            if (!_ready)
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            return new DesignerStatus("message loop running for 0.1 s; UI thread: idle.") { ProtocolVersion = WinFormsDesignerMethods.ProtocolVersion };
+        }
+
+        public Task<DesignerStatus> StatusAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(new DesignerStatus(_ready ? "UI thread: designer/load for 1.0 s (running line 12 of the designer file)." : "its window's message loop hasn't started.")
+            {
+                DialogOpen = _dialogOpen,
+                SinceDialog = Interlocked.Read(ref _dialogClosed) is var closed and not 0 ? System.Diagnostics.Stopwatch.GetElapsedTime(closed).TotalSeconds : null,
+            });
+
+        public async Task<DesignerRenderResult> LoadAsync(DesignerLoadParams load, CancellationToken cancellationToken)
+        {
+            ErrorLine?.Invoke("[designer] loading App.dll");
+            LastLoad = load;
+            if (_dialog is { } open)
+            {
+                _dialogOpen = true;
+                await Task.Delay(open, cancellationToken);
+                Interlocked.Exchange(ref _dialogClosed, System.Diagnostics.Stopwatch.GetTimestamp());
+                _dialogOpen = false;
+            }
+
+            if (!_answerLoad)
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            return new DesignerRenderResult(null, [], []);
+        }
+
+        public Task ShutdownAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public ProcessLaunchInfo Launch => new("codalus-winformsdesigner", []) { Launcher = this, RpcFraming = JsonRpcFraming.MessagePack };
 
         public int ReadyRequests => Volatile.Read(ref _readyRequests);
 

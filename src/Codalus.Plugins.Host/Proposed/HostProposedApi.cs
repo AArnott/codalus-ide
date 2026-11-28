@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Codalus.Plugins.Proposed;
 using Codalus.Plugins.Protocol;
+using Codalus.Rpc;
 
 namespace Codalus.Plugins.Host.Proposed;
 
@@ -8,7 +9,7 @@ namespace Codalus.Plugins.Host.Proposed;
 /// The host-wide side of the proposed APIs: the test registry, and the shell's workspace, build and debug
 /// notifications, fanned out to each plugin's facade.
 /// </summary>
-internal sealed class ProposedHost : IDisposable
+internal sealed class ProposedHost : IDisposable, IPluginProposedRpc
 {
     private readonly PluginHostServer _server;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<int?>> _debugSessions = new(StringComparer.Ordinal);
@@ -42,53 +43,13 @@ internal sealed class ProposedHost : IDisposable
 
     public void RegisterHandlers()
     {
-        var json = PluginJsonContext.Default;
+        _server.Connection.AddRpcTarget<IPluginProposedRpc>(this);
         var connection = _server.Connection;
         Hosting.RegisterHandlers(connection);
         LanguageModels.RegisterHandlers(connection);
         AiTools.RegisterHandlers(connection);
-        connection.OnRequest(ProposedMethods.TestsRun, json.TestRunParams, json.TestRunResultDto, async (p, ct) =>
-            new TestRunResultDto([.. await Tests.RunAsync(p, ct).ConfigureAwait(false)]));
-        connection.OnRequest(ProposedMethods.TestsRefresh, json.TestControllerIdParams, json.EmptyResult, async (p, ct) =>
-        {
-            await Tests.RefreshAsync(p.ControllerId, ct).ConfigureAwait(false);
-            return new EmptyResult();
-        });
-        connection.OnRequest(ProposedMethods.DebugVisualize, json.DebugVisualizeParams, json.DebugVisualizerViewDto, async (p, ct) =>
-        {
-            if (!_visualizers.TryGetValue(p.VisualizerId, out var visualize))
-            {
-                throw new Codalus.Rpc.JsonRpcHandlerException(PluginErrorCodes.ViewNotFound, $"No visualizer {p.VisualizerId}.");
-            }
-
-            var view = await visualize(new VisualizerContext(this, p), ct).ConfigureAwait(false);
-            return new DebugVisualizerViewDto(view.Text, view.LanguageId, view.Columns is null ? null : [.. view.Columns], view.Rows is null ? null : [.. view.Rows.Select(r => r.ToArray())]);
-        });
-        connection.OnNotification(ProposedMethods.WorkspaceSolutionChanged, json.EmptyParams, _ => SolutionChanged?.Invoke(this, EventArgs.Empty));
-        connection.OnNotification(ProposedMethods.WorkspaceDocumentsChanged, json.DocumentUrisParams, p => DocumentsChanged?.Invoke(this, new DocumentsChangedEventArgs(p.Uris)));
-        connection.OnNotification(ProposedMethods.BuildFinished, json.BuildFinishedParams, p =>
-            BuildFinished?.Invoke(this, new BuildFinishedEventArgs(p.Target, p.Project, ToResult(p.Result))));
-        connection.OnNotification(ProposedMethods.DebugEnded, json.DebugEndedParams, p =>
-        {
-            if (_debugSessions.TryRemove(p.SessionId, out var ended))
-            {
-                ended.TrySetResult(p.ExitCode);
-            }
-        });
 
         // Output and exit can arrive before the create response is handled: the terminal is created on first sight.
-        connection.OnNotification(ProposedMethods.TerminalOutput, json.TerminalOutputParams, p => Terminal(p.TerminalId).Received(p.Text));
-        connection.OnNotification(ProposedMethods.TerminalExited, json.TerminalExitedParams, p =>
-        {
-            if (_terminals.TryRemove(p.TerminalId, out var terminal))
-            {
-                terminal.Ended(p.ExitCode);
-            }
-            else
-            {
-                Terminal(p.TerminalId).Ended(p.ExitCode); // exited before the create response arrived
-            }
-        });
     }
 
     private HostTerminal Terminal(string id) => _terminals.GetOrAdd(id, i => new HostTerminal(this, i));
@@ -107,20 +68,20 @@ internal sealed class ProposedHost : IDisposable
 
     internal static BuildResult ToResult(BuildResultDto dto) => new(dto.Succeeded, dto.Canceled, dto.Errors, dto.Warnings);
 
-    internal Task<T> RequestAsync<TParams, T>(string method, TParams parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TParams> paramsInfo, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> resultInfo, CancellationToken cancellationToken) =>
-        _server.RequestAsync(method, parameters, paramsInfo, resultInfo, cancellationToken);
+    internal Task<T> RequestAsync<T>(Func<JsonRpcConnection, CancellationToken, Task<T>> operation, CancellationToken cancellationToken) =>
+        _server.RequestAsync(operation, cancellationToken);
 
     /// <summary>Offers a plugin's visualizer to the shell (as <c>pluginId/id</c>) until the result is disposed.</summary>
     internal IDisposable AddVisualizer(string pluginId, DebugVisualizerOptions options, Func<IDebugVisualizerContext, CancellationToken, Task<VisualizerView>> visualize)
     {
         var id = pluginId + "/" + options.Id;
         _visualizers[id] = visualize;
-        _server.Post(ProposedMethods.DebugRegisterVisualizer, new DebugVisualizerDto(id, pluginId, options.Title, [.. options.Types]), PluginJsonContext.Default.DebugVisualizerDto);
+        _server.Post(rpc => rpc.ProposedDebugRegisterVisualizer(new DebugVisualizerDto(id, pluginId, options.Title, [.. options.Types])));
         return new Registration(() =>
         {
             if (_visualizers.TryRemove(id, out _))
             {
-                _server.Post(ProposedMethods.DebugUnregisterVisualizer, new DebugVisualizerIdParams(id), PluginJsonContext.Default.DebugVisualizerIdParams);
+                _server.Post(rpc => rpc.ProposedDebugUnregisterVisualizer(new DebugVisualizerIdParams(id)));
             }
         });
     }
@@ -144,7 +105,7 @@ internal sealed class ProposedHost : IDisposable
         {
             try
             {
-                var value = await host.RequestAsync(ProposedMethods.DebugEvaluate, new DebugEvaluateParams(expression), PluginJsonContext.Default.DebugEvaluateParams, PluginJsonContext.Default.DebugValueDto, cancellationToken).ConfigureAwait(false);
+                var value = await host.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ProposedDebugEvaluateAsync(new DebugEvaluateParams(expression), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
                 return new DebugValue(value.Value, value.Type);
             }
             catch (Codalus.Rpc.JsonRpcRemoteException ex)
@@ -235,10 +196,10 @@ internal sealed class ProposedHost : IDisposable
         public void Ended(int? exitCode) => _exited.TrySetResult(exitCode);
 
         public Task SendTextAsync(string text, CancellationToken cancellationToken) =>
-            host.RequestAsync(ProposedMethods.TerminalSendText, new TerminalTextParams(Id, text), PluginJsonContext.Default.TerminalTextParams, PluginJsonContext.Default.EmptyResult, cancellationToken);
+            host.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ProposedTerminalSendTextAsync(new TerminalTextParams(Id, text), rpcCancellationToken), cancellationToken);
 
         public Task KillAsync(CancellationToken cancellationToken) =>
-            host.RequestAsync(ProposedMethods.TerminalKill, new TerminalIdParams(Id), PluginJsonContext.Default.TerminalIdParams, PluginJsonContext.Default.EmptyResult, cancellationToken);
+            host.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ProposedTerminalKillAsync(new TerminalIdParams(Id), rpcCancellationToken), cancellationToken);
 
         public async ValueTask DisposeAsync()
         {
@@ -256,7 +217,54 @@ internal sealed class ProposedHost : IDisposable
         public Task<int?> Ended { get; } = ended;
 
         public Task StopAsync(CancellationToken cancellationToken = default) =>
-            host.RequestAsync(ProposedMethods.DebugStop, new DebugSessionParams(id), PluginJsonContext.Default.DebugSessionParams, PluginJsonContext.Default.EmptyResult, cancellationToken);
+            host.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ProposedDebugStopAsync(new DebugSessionParams(id), rpcCancellationToken), cancellationToken);
+    }
+
+    async Task<TestRunResultDto> IPluginProposedRpc.ProposedTestsRunAsync(TestRunParams p, CancellationToken cancellationToken) => new TestRunResultDto([.. await Tests.RunAsync(p, cancellationToken).ConfigureAwait(false)]);
+
+    async Task<EmptyResult> IPluginProposedRpc.ProposedTestsRefreshAsync(TestControllerIdParams p, CancellationToken cancellationToken)
+    {
+        await Tests.RefreshAsync(p.ControllerId, cancellationToken).ConfigureAwait(false);
+        return new EmptyResult();
+    }
+
+    async Task<DebugVisualizerViewDto> IPluginProposedRpc.ProposedDebugVisualizeAsync(DebugVisualizeParams p, CancellationToken cancellationToken)
+    {
+        if (!_visualizers.TryGetValue(p.VisualizerId, out var visualize))
+        {
+            throw new Codalus.Rpc.JsonRpcHandlerException(PluginErrorCodes.ViewNotFound, $"No visualizer {p.VisualizerId}.");
+        }
+
+        var view = await visualize(new VisualizerContext(this, p), cancellationToken).ConfigureAwait(false);
+        return new DebugVisualizerViewDto(view.Text, view.LanguageId, view.Columns is null ? null : [.. view.Columns], view.Rows is null ? null : [.. view.Rows.Select(r => r.ToArray())]);
+    }
+
+    void IPluginProposedRpc.ProposedWorkspaceSolutionChanged(EmptyParams p) => SolutionChanged?.Invoke(this, EventArgs.Empty);
+
+    void IPluginProposedRpc.ProposedWorkspaceDocumentsChanged(DocumentUrisParams p) => DocumentsChanged?.Invoke(this, new DocumentsChangedEventArgs(p.Uris));
+
+    void IPluginProposedRpc.ProposedBuildFinished(BuildFinishedParams p) => BuildFinished?.Invoke(this, new BuildFinishedEventArgs(p.Target, p.Project, ToResult(p.Result)));
+
+    void IPluginProposedRpc.ProposedDebugEnded(DebugEndedParams p)
+    {
+        if (_debugSessions.TryRemove(p.SessionId, out var ended))
+        {
+            ended.TrySetResult(p.ExitCode);
+        }
+    }
+
+    void IPluginProposedRpc.ProposedTerminalOutput(TerminalOutputParams p) => Terminal(p.TerminalId).Received(p.Text);
+
+    void IPluginProposedRpc.ProposedTerminalExited(TerminalExitedParams p)
+    {
+        if (_terminals.TryRemove(p.TerminalId, out var terminal))
+        {
+            terminal.Ended(p.ExitCode);
+        }
+        else
+        {
+            Terminal(p.TerminalId).Ended(p.ExitCode); // exited before the create response arrived
+        }
     }
 }
 
@@ -343,7 +351,7 @@ internal sealed class PluginProposedApi : IProposedApi, ITests, IWorkspace, IBui
 
     public async Task<WorkspaceSolution?> GetSolutionAsync(CancellationToken cancellationToken)
     {
-        var result = await _host.RequestAsync(ProposedMethods.WorkspaceGetSolution, new EmptyParams(), PluginJsonContext.Default.EmptyParams, PluginJsonContext.Default.GetSolutionResult, cancellationToken).ConfigureAwait(false);
+        var result = await _host.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ProposedWorkspaceGetSolutionAsync(new EmptyParams(), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         return result.Solution is not { } s
             ? null
             : new WorkspaceSolution(s.Path, s.Trusted, s.Configuration, s.Platform, s.SdkPath, [.. s.Projects.Select(p =>
@@ -352,32 +360,32 @@ internal sealed class PluginProposedApi : IProposedApi, ITests, IWorkspace, IBui
 
     public async Task<ProjectOutput> GetProjectOutputAsync(string projectPath, string? targetFramework, CancellationToken cancellationToken)
     {
-        var o = await _host.RequestAsync(ProposedMethods.WorkspaceProjectOutput, new ProjectOutputParams(projectPath, targetFramework), PluginJsonContext.Default.ProjectOutputParams, PluginJsonContext.Default.ProjectOutputDto, cancellationToken).ConfigureAwait(false);
+        var o = await _host.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ProposedWorkspaceProjectOutputAsync(new ProjectOutputParams(projectPath, targetFramework), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         return new ProjectOutput(o.Path, o.TargetFramework, o.TargetPath, o.RunCommand, o.RunArguments, o.RunWorkingDirectory);
     }
 
     public async Task<IReadOnlyList<WorkspacePackage>> GetPackagesAsync(string projectPath, CancellationToken cancellationToken)
     {
-        var result = await _host.RequestAsync(ProposedMethods.WorkspacePackages, new WorkspacePackagesParams(projectPath), PluginJsonContext.Default.WorkspacePackagesParams, PluginJsonContext.Default.WorkspacePackagesResult, cancellationToken).ConfigureAwait(false);
+        var result = await _host.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ProposedWorkspacePackagesAsync(new WorkspacePackagesParams(projectPath), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         return [.. result.Packages.Select(p => new WorkspacePackage(p.Id, p.RequestedVersion, p.ResolvedVersion, p.IsTransitive, p.TargetFrameworks))];
     }
 
     public async Task<IReadOnlyDictionary<string, string>> GetProjectPropertiesAsync(string projectPath, IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
-        var result = await _host.RequestAsync(ProposedMethods.WorkspaceProperties, new WorkspacePropertiesParams(projectPath, [.. names]), PluginJsonContext.Default.WorkspacePropertiesParams, PluginJsonContext.Default.WorkspacePropertiesResult, cancellationToken).ConfigureAwait(false);
+        var result = await _host.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ProposedWorkspacePropertiesAsync(new WorkspacePropertiesParams(projectPath, [.. names]), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         return result.Values;
     }
 
     public async Task<IReadOnlyList<DocumentTestCandidates>> FindTestCandidatesAsync(IReadOnlyList<string> documentUris, CancellationToken cancellationToken)
     {
-        var result = await _host.RequestAsync(ProposedMethods.WorkspaceTestCandidates, new DocumentUrisParams([.. documentUris]), PluginJsonContext.Default.DocumentUrisParams, PluginJsonContext.Default.TestCandidatesResultDto, cancellationToken).ConfigureAwait(false);
+        var result = await _host.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ProposedWorkspaceTestCandidatesAsync(new DocumentUrisParams([.. documentUris]), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         return [.. result.Documents.Select(d => new DocumentTestCandidates(d.Uri, [.. d.Candidates.Select(c =>
             new TestCandidate(c.Kind, c.Name, c.Type, c.Namespace, HostTestRegistry.ToRange(c.Range), HostTestRegistry.ToRange(c.SelectionRange), c.Parameterized))]))];
     }
 
     public async Task<TypeOutline?> GetTypeOutlineAsync(string documentUri, int line, int character, CancellationToken cancellationToken)
     {
-        var result = await _host.RequestAsync(ProposedMethods.WorkspaceTypeOutline, new TypeOutlineParamsDto(documentUri, line, character), PluginJsonContext.Default.TypeOutlineParamsDto, PluginJsonContext.Default.TypeOutlineResult, cancellationToken).ConfigureAwait(false);
+        var result = await _host.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ProposedWorkspaceTypeOutlineAsync(new TypeOutlineParamsDto(documentUri, line, character), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         return result.Outline is not { } o
             ? null
             : new TypeOutline(o.Name, o.Namespace, o.NestedName, o.IsStatic, o.HasParameterlessConstructor,
@@ -389,18 +397,13 @@ internal sealed class PluginProposedApi : IProposedApi, ITests, IWorkspace, IBui
 
     public async Task<BuildResult> BuildAsync(IReadOnlyList<string>? projects, CancellationToken cancellationToken)
     {
-        var result = await _host.RequestAsync(ProposedMethods.BuildStart, new BuildStartParams(projects is null ? null : [.. projects]), PluginJsonContext.Default.BuildStartParams, PluginJsonContext.Default.BuildResultDto, cancellationToken).ConfigureAwait(false);
+        var result = await _host.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ProposedBuildStartAsync(new BuildStartParams(projects is null ? null : [.. projects]), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         return ProposedHost.ToResult(result);
     }
 
     public async Task<IDebugSession> LaunchAsync(DebugLaunchOptions options, CancellationToken cancellationToken)
     {
-        var session = await _host.RequestAsync(
-            ProposedMethods.DebugLaunch,
-            new DebugLaunchParams(options.Program, [.. options.Arguments], options.WorkingDirectory, options.Environment is null ? null : new Dictionary<string, string>(options.Environment)),
-            PluginJsonContext.Default.DebugLaunchParams,
-            PluginJsonContext.Default.DebugSessionDto,
-            cancellationToken).ConfigureAwait(false);
+        var session = await _host.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ProposedDebugLaunchAsync(new DebugLaunchParams(options.Program, [.. options.Arguments], options.WorkingDirectory, options.Environment is null ? null : new Dictionary<string, string>(options.Environment)), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         return _host.TrackSession(session);
     }
 
@@ -408,9 +411,7 @@ internal sealed class PluginProposedApi : IProposedApi, ITests, IWorkspace, IBui
 
     public async Task<ITerminal> CreateAsync(TerminalOptions options, CancellationToken cancellationToken)
     {
-        var terminal = await _host.RequestAsync(
-            ProposedMethods.TerminalCreate,
-            new TerminalCreateParams(
+        var terminal = await _host.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ProposedTerminalCreateAsync(new TerminalCreateParams(
                 options.Name,
                 options.Profile,
                 options.WorkingDirectory,
@@ -418,10 +419,7 @@ internal sealed class PluginProposedApi : IProposedApi, ITests, IWorkspace, IBui
                 [.. options.Arguments],
                 options.Environment is null ? null : new Dictionary<string, string>(options.Environment),
                 options.Show,
-                options.ReportOutput),
-            PluginJsonContext.Default.TerminalCreateParams,
-            PluginJsonContext.Default.TerminalDto,
-            cancellationToken).ConfigureAwait(false);
+                options.ReportOutput), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         return _host.TrackTerminal(terminal);
     }
 
@@ -440,7 +438,7 @@ internal sealed class PluginProposedApi : IProposedApi, ITests, IWorkspace, IBui
 
     public async Task<IDebugSession> AttachAsync(int processId, CancellationToken cancellationToken)
     {
-        var session = await _host.RequestAsync(ProposedMethods.DebugAttach, new DebugAttachParams(processId), PluginJsonContext.Default.DebugAttachParams, PluginJsonContext.Default.DebugSessionDto, cancellationToken).ConfigureAwait(false);
+        var session = await _host.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IPluginCallbacks>().ProposedDebugAttachAsync(new DebugAttachParams(processId), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         return _host.TrackSession(session);
     }
 

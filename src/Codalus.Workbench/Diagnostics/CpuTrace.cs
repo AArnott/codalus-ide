@@ -25,7 +25,6 @@ public sealed class CpuTrace : IAsyncDisposable
 
     public TraceSummary Summary { get; private set; } = null!;
 
-    private static DiagnosticsJsonContext Json => DiagnosticsService.Json;
 
     internal async Task OpenAsync(CancellationToken cancellationToken)
     {
@@ -33,7 +32,7 @@ public sealed class CpuTrace : IAsyncDisposable
         try
         {
             var generation = _service.Generation;
-            Summary = await _service.InvokeAsync(DiagnosticsMethods.TraceOpen, new TraceOpenParams(Path), Json.TraceOpenParams, Json.TraceSummary, cancellationToken).ConfigureAwait(false);
+            Summary = await _service.InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().TraceOpenAsync(new TraceOpenParams(Path), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
             _id = Summary.Trace;
             _generation = Math.Max(generation, _service.Generation);
         }
@@ -43,7 +42,7 @@ public sealed class CpuTrace : IAsyncDisposable
         }
     }
 
-    private async Task<TResult> RequestAsync<TParams, TResult>(string method, Func<string, TParams> parameters, JsonTypeInfo<TParams> parametersInfo, JsonTypeInfo<TResult> resultInfo, CancellationToken cancellationToken)
+    private async Task<TResult> RequestAsync<TResult>(Func<string, Codalus.Rpc.JsonRpcConnection, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
     {
         if (_id is null || _generation != _service.Generation)
         {
@@ -52,38 +51,38 @@ public sealed class CpuTrace : IAsyncDisposable
 
         try
         {
-            return await _service.InvokeAsync(method, parameters(_id!), parametersInfo, resultInfo, cancellationToken).ConfigureAwait(false);
+            return await _service.InvokeAsync((rpc, ct) => operation(_id!, rpc, ct), cancellationToken).ConfigureAwait(false);
         }
         catch (JsonRpcRemoteException ex) when (ex.Code == DiagnosticsErrorCodes.UnknownTrace)
         {
             await OpenAsync(cancellationToken).ConfigureAwait(false);
-            return await _service.InvokeAsync(method, parameters(_id!), parametersInfo, resultInfo, cancellationToken).ConfigureAwait(false);
+            return await _service.InvokeAsync((rpc, ct) => operation(_id!, rpc, ct), cancellationToken).ConfigureAwait(false);
         }
     }
 
     public Task<CpuTreeResult> TopDownAsync(CpuFilter filter, int node, int offset, int count, CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.CpuTree, id => new CpuTreeParams(id, filter, node, offset, count), Json.CpuTreeParams, Json.CpuTreeResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().CpuTreeAsync(new CpuTreeParams(id, filter, node, offset, count), rpcCancellationToken), cancellationToken);
 
     public Task<CpuTreeResult> BottomUpAsync(CpuFilter filter, IReadOnlyList<int> path, int offset, int count, CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.CpuCallers, id => new CpuCallersParams(id, filter, path, offset, count), Json.CpuCallersParams, Json.CpuTreeResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().CpuCallersAsync(new CpuCallersParams(id, filter, path, offset, count), rpcCancellationToken), cancellationToken);
 
     public Task<CpuFunctionsResult> FunctionsAsync(CpuFilter filter, string? search, int offset, int count, CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.CpuFunctions, id => new CpuFunctionsParams(id, filter, search, offset, count), Json.CpuFunctionsParams, Json.CpuFunctionsResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().CpuFunctionsAsync(new CpuFunctionsParams(id, filter, search, offset, count), rpcCancellationToken), cancellationToken);
 
     public Task<CpuCallerCalleeResult> CallerCalleeAsync(CpuFilter filter, int function, CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.CpuCallerCallee, id => new CpuCallerCalleeParams(id, filter, function), Json.CpuCallerCalleeParams, Json.CpuCallerCalleeResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().CpuCallerCalleeAsync(new CpuCallerCalleeParams(id, filter, function), rpcCancellationToken), cancellationToken);
 
     public Task<CpuFlameResult> FlameAsync(CpuFilter filter, int root, double minFraction, int maxFrames, CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.CpuFlame, id => new CpuFlameParams(id, filter, root, minFraction, maxFrames), Json.CpuFlameParams, Json.CpuFlameResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().CpuFlameAsync(new CpuFlameParams(id, filter, root, minFraction, maxFrames), rpcCancellationToken), cancellationToken);
 
     public Task<CpuTimelineResult> TimelineAsync(CpuFilter filter, int buckets, CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.CpuTimeline, id => new CpuTimelineParams(id, filter, buckets), Json.CpuTimelineParams, Json.CpuTimelineResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().CpuTimelineAsync(new CpuTimelineParams(id, filter, buckets), rpcCancellationToken), cancellationToken);
 
     public Task<CpuFilesResult> FilesAsync(CpuFilter filter, CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.CpuFiles, id => new CpuFilesParams(id, filter), Json.CpuFilesParams, Json.CpuFilesResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().CpuFilesAsync(new CpuFilesParams(id, filter), rpcCancellationToken), cancellationToken);
 
     public Task<CpuLinesResult> LinesAsync(CpuFilter filter, string file, CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.CpuLines, id => new CpuLinesParams(id, filter, file), Json.CpuLinesParams, Json.CpuLinesResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().CpuLinesAsync(new CpuLinesParams(id, filter, file), rpcCancellationToken), cancellationToken);
 
     /// <summary>The trace's functions against a baseline trace's (both open; comparing sessions).</summary>
     public async Task<CpuCompareResult> CompareAsync(CpuTrace baseline, CpuFilter filter, int count, CancellationToken cancellationToken)
@@ -93,33 +92,33 @@ public sealed class CpuTrace : IAsyncDisposable
             await baseline.OpenAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        return await RequestAsync(DiagnosticsMethods.CpuCompare, id => new CpuCompareParams(baseline._id!, id, filter, count), Json.CpuCompareParams, Json.CpuCompareResult, cancellationToken).ConfigureAwait(false);
+        return await RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().CpuCompareAsync(new CpuCompareParams(baseline._id!, id, filter, count), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     public Task<AsyncTasksResult> AsyncTasksAsync(CpuFilter filter, string? search, int offset, int count, CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.AsyncTasks, id => new AsyncTasksParams(id, filter, search, offset, count), Json.AsyncTasksParams, Json.AsyncTasksResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().AsyncTasksAsync(new AsyncTasksParams(id, filter, search, offset, count), rpcCancellationToken), cancellationToken);
 
     public Task<ThreadsResult> ThreadsAsync(int buckets, CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.Threads, id => new ThreadsParams(id, buckets), Json.ThreadsParams, Json.ThreadsResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().ThreadsAsync(new ThreadsParams(id, buckets), rpcCancellationToken), cancellationToken);
 
     public Task<ExceptionsResult> ExceptionsAsync(CpuFilter filter, CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.Exceptions, id => new ExceptionsParams(id, filter), Json.ExceptionsParams, Json.ExceptionsResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().ExceptionsAsync(new ExceptionsParams(id, filter), rpcCancellationToken), cancellationToken);
 
     public Task<ActivitiesResult> ActivitiesAsync(string kind, CpuFilter filter, bool byTime, int offset, int count, CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.Activities, id => new ActivitiesParams(id, kind, filter, byTime, offset, count), Json.ActivitiesParams, Json.ActivitiesResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().ActivitiesAsync(new ActivitiesParams(id, kind, filter, byTime, offset, count), rpcCancellationToken), cancellationToken);
 
     public Task<FileIoResult> FileIoAsync(CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.FileIo, id => new TraceIdParams(id), Json.TraceIdParams, Json.FileIoResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().FileIoAsync(new TraceIdParams(id), rpcCancellationToken), cancellationToken);
 
     public Task<EventStatsResult> EventStatsAsync(CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.EventStats, id => new TraceIdParams(id), Json.TraceIdParams, Json.EventStatsResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().EventStatsAsync(new TraceIdParams(id), rpcCancellationToken), cancellationToken);
 
     public Task<EventsResult> EventsAsync(EventFilter filter, int offset, int count, CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.Events, id => new EventsParams(id, filter, offset, count), Json.EventsParams, Json.EventsResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().EventsAsync(new EventsParams(id, filter, offset, count), rpcCancellationToken), cancellationToken);
 
     /// <summary>Writes the filter's profile as Speedscope or Chromium trace JSON (<see cref="ExportFormats"/>).</summary>
     public Task<ExportResult> ExportAsync(CpuFilter filter, string format, string outputPath, CancellationToken cancellationToken) =>
-        RequestAsync(DiagnosticsMethods.Export, id => new ExportParams(id, filter, format, outputPath), Json.ExportParams, Json.ExportResult, cancellationToken);
+        RequestAsync((id, rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().ExportAsync(new ExportParams(id, filter, format, outputPath), rpcCancellationToken), cancellationToken);
 
     public async ValueTask DisposeAsync()
     {
@@ -128,7 +127,7 @@ public sealed class CpuTrace : IAsyncDisposable
             try
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                await _service.InvokeAsync(DiagnosticsMethods.TraceClose, new TraceIdParams(id), Json.TraceIdParams, Json.DiagnosticsEmpty, timeout.Token).ConfigureAwait(false);
+                await _service.InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().TraceCloseAsync(new TraceIdParams(id), rpcCancellationToken), timeout.Token).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is JsonRpcRemoteException or JsonRpcConnectionLostException or OperationCanceledException or ObjectDisposedException or InvalidOperationException)
             {

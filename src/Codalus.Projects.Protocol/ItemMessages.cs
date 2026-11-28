@@ -147,23 +147,3 @@ public static class SolutionFormats
     /// <summary>Folder mode (ADR 0033): <see cref="SolutionInfo.Path"/> is the folder.</summary>
     public const string Folder = "folder";
 }
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(EmptyParams))]
-[JsonSerializable(typeof(EmptyResult))]
-[JsonSerializable(typeof(ItemParams))]
-[JsonSerializable(typeof(ItemInfoResult))]
-[JsonSerializable(typeof(ItemSetParams))]
-[JsonSerializable(typeof(ItemEditResult))]
-[JsonSerializable(typeof(ItemPathsParams))]
-[JsonSerializable(typeof(MoveItemParams))]
-[JsonSerializable(typeof(AddExistingItemsParams))]
-[JsonSerializable(typeof(FileOperationResult))]
-[JsonSerializable(typeof(ListTreeParams))]
-[JsonSerializable(typeof(ListTreeResult))]
-[JsonSerializable(typeof(FilesChangedParams))]
-[JsonSerializable(typeof(DiscoverProjectsResult))]
-[JsonSerializable(typeof(SetFolderProjectsParams))]
-[JsonSerializable(typeof(InstantiateTemplateParams))]
-[JsonSerializable(typeof(InstantiateTemplateResult))]
-public sealed partial class ItemJsonContext : JsonSerializerContext;

@@ -4,7 +4,7 @@ namespace Codalus.Plugins.Protocol;
 public static class PluginMethods
 {
     /// <summary>Protocol version (major.minor), negotiated in <see cref="Initialize"/>.</summary>
-    public const string ProtocolVersion = "0.2";
+    public const string ProtocolVersion = "1.0";
 
     /// <summary>The plugin API version that <c>engines.codalus</c> ranges are checked against.</summary>
     public const string ApiVersion = "1.2.0";

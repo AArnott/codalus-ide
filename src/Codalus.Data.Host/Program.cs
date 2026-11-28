@@ -3,7 +3,7 @@ using Codalus.Data.Host.Sql;
 using Codalus.Rpc;
 
 // Usage: codalus-datahost [--lsp]. Without --lsp: the data protocol (docs/data-protocol.md, ADR 0037). With --lsp: the
-// SQL language server (ADR 0038). Both speak JSON-RPC on stdio; providers' console output goes to stderr.
+// SQL language server (ADR 0038). Both use internal MessagePack RPC on stdio; providers' console output goes to stderr.
 var stdin = Console.OpenStandardInput();
 var stdout = Console.OpenStandardOutput();
 Console.SetOut(Console.Error);

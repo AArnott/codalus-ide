@@ -13,7 +13,7 @@ namespace Codalus.Plugins.Host;
 /// command executions and tree requests to them, and forwards their UI calls to the shell. Outgoing
 /// notifications go through one ordered queue so the shell sees them in the order the plugin produced them.
 /// </summary>
-internal sealed class PluginHostServer : IAsyncDisposable
+internal sealed class PluginHostServer : IAsyncDisposable, IPluginRpc
 {
     /// <summary>Reflection-based options for plugin-supplied values (the host runs on the JIT runtime).</summary>
     internal static readonly JsonSerializerOptions PluginValueOptions = new(JsonSerializerDefaults.Web);
@@ -44,131 +44,7 @@ internal sealed class PluginHostServer : IAsyncDisposable
 
     public void RegisterHandlers()
     {
-        var json = PluginJsonContext.Default;
-        _connection.OnRequest(PluginMethods.Initialize, json.HostInitializeParams, json.HostInitializeResult, (p, _) =>
-        {
-            Settings.Replace(p.Settings);
-            var version = typeof(PluginHostServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-            return Task.FromResult(new HostInitializeResult(PluginMethods.ProtocolVersion, version));
-        });
-        _connection.OnRequest(PluginMethods.LoadPlugins, json.LoadPluginsParams, json.LoadPluginsResult, (p, _) =>
-            Task.FromResult(new LoadPluginsResult([.. p.Plugins.Select(Load)])));
-        _connection.OnRequest(PluginMethods.ActivatePlugin, json.ActivatePluginParams, json.ActivatePluginResult, ActivateAsync);
-        _connection.OnRequest(PluginMethods.DeactivatePlugin, json.PluginIdParams, json.EmptyResult, async (p, ct) =>
-        {
-            if (_plugins.TryGetValue(p.Id, out var plugin))
-            {
-                await DeactivateAsync(plugin, ct).ConfigureAwait(false);
-            }
-
-            return new EmptyResult();
-        });
-        _connection.OnRequest(PluginMethods.ExecuteCommand, json.ExecuteCommandParams, json.ExecuteCommandResult, ExecuteCommandAsync);
-        _connection.OnRequest(PluginMethods.GetTreeChildren, json.GetTreeChildrenParams, json.GetTreeChildrenResult, async (p, ct) =>
-        {
-            if (!_trees.TryGetValue(p.ViewId, out var tree))
-            {
-                throw new JsonRpcHandlerException(PluginErrorCodes.ViewNotFound, $"No tree data provider is registered for '{p.ViewId}'.");
-            }
-
-            return new GetTreeChildrenResult([.. await tree.GetChildrenAsync(p.Handle, ct).ConfigureAwait(false)]);
-        });
-        _connection.OnNotification(PluginMethods.SettingsDidChange, json.SettingsDidChangeParams, p => Settings.Apply(p.Changes));
-        _connection.OnRequest(PluginMethods.ScmAccept, json.ScmRequestParams, json.EmptyResult, async (p, ct) =>
-        {
-            await SourceControl(p).AcceptAsync(p.Message ?? string.Empty, ct).ConfigureAwait(false);
-            return new EmptyResult();
-        });
-        _connection.OnRequest(PluginMethods.ScmOriginal, json.ScmRequestParams, json.ScmOriginalResult, async (p, ct) =>
-            new ScmOriginalResult(await SourceControl(p).GetOriginalAsync(p.Path ?? string.Empty, ct).ConfigureAwait(false)));
-        _connection.OnRequest(PluginMethods.AuthGetSessions, json.AuthRequestParams, json.AuthSessionsResult, async (p, ct) =>
-            new AuthSessionsResult([.. (await Authentication(p).GetSessionsAsync(p.Scopes, ct).ConfigureAwait(false)).Select(ToDto)]));
-        _connection.OnRequest(PluginMethods.AuthCreateSession, json.AuthRequestParams, json.AuthSessionResult, async (p, ct) =>
-            new AuthSessionResult(ToDto(await Authentication(p).CreateSessionAsync(p.Scopes ?? [], ct).ConfigureAwait(false))));
-        _connection.OnRequest(PluginMethods.AuthRemoveSession, json.AuthRequestParams, json.EmptyResult, async (p, ct) =>
-        {
-            await Authentication(p).RemoveSessionAsync(p.SessionId ?? string.Empty, ct).ConfigureAwait(false);
-            return new EmptyResult();
-        });
-        _connection.OnRequest(PluginMethods.FsStat, json.FsRequestParams, json.FsStatResult, (p, ct) => FsCallAsync(async () =>
-        {
-            var stat = await FileSystem(p).StatAsync(p.Path, ct).ConfigureAwait(false);
-            return new FsStatResult(stat.Exists, stat.IsDirectory, stat.Size, stat.Modified);
-        }));
-        _connection.OnRequest(PluginMethods.FsReadDirectory, json.FsRequestParams, json.FsReadDirectoryResult, (p, ct) => FsCallAsync(async () =>
-            new FsReadDirectoryResult([.. (await FileSystem(p).ReadDirectoryAsync(p.Path, ct).ConfigureAwait(false)).Select(e => new FsEntryDto(e.Name, e.IsDirectory, e.Size, e.Modified))])));
-        _connection.OnRequest(PluginMethods.FsReadFile, json.FsRequestParams, json.FsReadFileResult, (p, ct) => FsCallAsync(async () =>
-            new FsReadFileResult(await FileSystem(p).ReadFileAsync(p.Path, ct).ConfigureAwait(false))));
-        _connection.OnRequest(PluginMethods.FsWriteFile, json.FsRequestParams, json.EmptyResult, (p, ct) => FsCallAsync(async () =>
-        {
-            await FileSystem(p).WriteFileAsync(p.Path, p.Content ?? [], ct).ConfigureAwait(false);
-            return new EmptyResult();
-        }));
-        _connection.OnRequest(PluginMethods.FsCreateDirectory, json.FsRequestParams, json.EmptyResult, (p, ct) => FsCallAsync(async () =>
-        {
-            await FileSystem(p).CreateDirectoryAsync(p.Path, ct).ConfigureAwait(false);
-            return new EmptyResult();
-        }));
-        _connection.OnRequest(PluginMethods.FsDelete, json.FsRequestParams, json.EmptyResult, (p, ct) => FsCallAsync(async () =>
-        {
-            await FileSystem(p).DeleteAsync(p.Path, p.Recursive, ct).ConfigureAwait(false);
-            return new EmptyResult();
-        }));
-        _connection.OnRequest(PluginMethods.FsRename, json.FsRequestParams, json.EmptyResult, (p, ct) => FsCallAsync(async () =>
-        {
-            await FileSystem(p).RenameAsync(p.Path, p.Target ?? throw new JsonRpcHandlerException(FsErrors.Failed, "No target."), p.Overwrite, ct).ConfigureAwait(false);
-            return new EmptyResult();
-        }));
-        _connection.OnRequest(PluginMethods.ViewEvent, json.ViewEventParams, json.EmptyResult, async (p, ct) =>
-        {
-            if (_viewHandlers.TryGetValue(p.ViewId, out var handler))
-            {
-                await handler(new ViewEvent(p.ElementId, p.Kind, p.Value, p.Row), ct).ConfigureAwait(false);
-            }
-
-            return new EmptyResult();
-        });
-        _connection.OnRequest(PluginMethods.CustomEditorOpen, json.CustomEditorOpenParams, json.EmptyResult, async (p, ct) =>
-        {
-            if (!_customEditors.TryGetValue(p.ViewType, out var provider))
-            {
-                throw new JsonRpcHandlerException(PluginErrorCodes.PluginNotActivated, $"No custom editor '{p.ViewType}' is registered.");
-            }
-
-            _openCustomEditors[p.ViewId] = provider;
-            await provider.OpenAsync(new CustomEditorDocument(p.ViewId, p.Path, p.Text), ct).ConfigureAwait(false);
-            return new EmptyResult();
-        });
-        _connection.OnNotification(PluginMethods.CustomEditorClose, json.ViewIdParams, p =>
-        {
-            if (_openCustomEditors.TryRemove(p.ViewId, out var provider))
-            {
-                _ = provider.CloseAsync(p.ViewId, CancellationToken.None);
-            }
-        });
-        _connection.OnNotification(PluginMethods.ProgressCancel, json.ProgressIdParams, p =>
-        {
-            if (_progress.TryGetValue(p.Id, out var cancel))
-            {
-                try
-                {
-                    cancel.Cancel();
-                }
-                catch (ObjectDisposedException)
-                {
-                }
-            }
-        });
-        _connection.OnRequest(PluginMethods.Shutdown, json.EmptyParams, json.EmptyResult, async (_, ct) =>
-        {
-            foreach (var plugin in _plugins.Values)
-            {
-                await DeactivateAsync(plugin, ct).ConfigureAwait(false);
-            }
-
-            return new EmptyResult();
-        });
-        _connection.OnNotification(PluginMethods.Exit, json.EmptyParams, _ => _exit.TrySetResult());
+        _connection.AddRpcTarget<IPluginRpc>(this);
         Proposed.RegisterHandlers();
     }
 
@@ -310,12 +186,12 @@ internal sealed class PluginHostServer : IAsyncDisposable
     internal IDisposable RegisterCommand(string pluginId, string commandId, Func<CommandInvocation, CancellationToken, Task<object?>> handler)
     {
         _commands[commandId] = (pluginId, handler);
-        Post(PluginMethods.RegisterCommand, new CommandRegistrationParams(pluginId, commandId), PluginJsonContext.Default.CommandRegistrationParams);
+        Post(rpc => rpc.RegisterCommand(new CommandRegistrationParams(pluginId, commandId)));
         return new Disposable(() =>
         {
             if (_commands.TryRemove(new KeyValuePair<string, (string, Func<CommandInvocation, CancellationToken, Task<object?>>)>(commandId, (pluginId, handler))))
             {
-                Post(PluginMethods.UnregisterCommand, new CommandRegistrationParams(pluginId, commandId), PluginJsonContext.Default.CommandRegistrationParams);
+                Post(rpc => rpc.UnregisterCommand(new CommandRegistrationParams(pluginId, commandId)));
             }
         });
     }
@@ -367,12 +243,12 @@ internal sealed class PluginHostServer : IAsyncDisposable
             throw new InvalidOperationException($"The authentication provider '{id}' is already offered.");
         }
 
-        Post(PluginMethods.AuthRegister, new AuthProviderParams(pluginId, id, label), PluginJsonContext.Default.AuthProviderParams);
+        Post(rpc => rpc.AuthRegister(new AuthProviderParams(pluginId, id, label)));
         return new Disposable(() =>
         {
             if (_authentication.TryRemove(new KeyValuePair<string, IAuthenticationProvider>(id, provider)))
             {
-                Post(PluginMethods.AuthUnregister, new AuthProviderParams(pluginId, id, label), PluginJsonContext.Default.AuthProviderParams);
+                Post(rpc => rpc.AuthUnregister(new AuthProviderParams(pluginId, id, label)));
             }
         });
     }
@@ -386,12 +262,12 @@ internal sealed class PluginHostServer : IAsyncDisposable
             throw new InvalidOperationException($"The source control provider '{id}' is already registered.");
         }
 
-        Post(PluginMethods.ScmRegister, new ScmProviderParams(pluginId, id, label, root), PluginJsonContext.Default.ScmProviderParams);
+        Post(rpc => rpc.ScmRegister(new ScmProviderParams(pluginId, id, label, root)));
         return new Disposable(() =>
         {
             if (_sourceControls.TryRemove(new KeyValuePair<string, ISourceControlProvider>(id, provider)))
             {
-                Post(PluginMethods.ScmUnregister, new ScmProviderParams(pluginId, id, label, root), PluginJsonContext.Default.ScmProviderParams);
+                Post(rpc => rpc.ScmUnregister(new ScmProviderParams(pluginId, id, label, root)));
             }
         });
     }
@@ -411,12 +287,12 @@ internal sealed class PluginHostServer : IAsyncDisposable
             throw new InvalidOperationException($"The scheme '{scheme}' is already served.");
         }
 
-        Post(PluginMethods.FsRegister, new FsSchemeParams(pluginId, scheme), PluginJsonContext.Default.FsSchemeParams);
+        Post(rpc => rpc.FsRegister(new FsSchemeParams(pluginId, scheme)));
         return new Disposable(() =>
         {
             if (_fileSystems.TryRemove(new KeyValuePair<string, IFileSystemProvider>(scheme, provider)))
             {
-                Post(PluginMethods.FsUnregister, new FsSchemeParams(pluginId, scheme), PluginJsonContext.Default.FsSchemeParams);
+                Post(rpc => rpc.FsUnregister(new FsSchemeParams(pluginId, scheme)));
             }
         });
     }
@@ -473,11 +349,11 @@ internal sealed class PluginHostServer : IAsyncDisposable
     // ------------------------------------------------------------------ outgoing
 
     /// <summary>Queues a notification to the shell, preserving order.</summary>
-    internal void Post<T>(string method, T parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info) =>
-        _outgoing.Writer.TryWrite(() => _connection.NotifyAsync(method, parameters, info, CancellationToken.None));
+    internal void Post(Action<IPluginCallbacks> notification) =>
+        _outgoing.Writer.TryWrite(() => _connection.SendAsync(() => notification(_connection.Attach<IPluginCallbacks>())));
 
     internal void Log(string? pluginId, string level, string message) =>
-        Post(PluginMethods.Log, new LogParams(pluginId, level, message), PluginJsonContext.Default.LogParams);
+        Post(rpc => rpc.Log(new LogParams(pluginId, level, message)));
 
     /// <summary>Completes once everything queued before it has been written (a handler's notifications before its response).</summary>
     internal async Task FlushAsync(CancellationToken cancellationToken)
@@ -492,10 +368,8 @@ internal sealed class PluginHostServer : IAsyncDisposable
     }
 
     /// <summary>Sends a request after everything queued before it has been written.</summary>
-    internal async Task<TResult> RequestAsync<TParams, TResult>(
-        string method, TParams parameters,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TParams> paramsInfo,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> resultInfo,
+    internal async Task<TResult> RequestAsync<TResult>(
+        Func<JsonRpcConnection, CancellationToken, Task<TResult>> operation,
         CancellationToken cancellationToken)
     {
         var flushed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -505,7 +379,7 @@ internal sealed class PluginHostServer : IAsyncDisposable
             return Task.CompletedTask;
         });
         await flushed.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-        return await _connection.InvokeAsync(method, parameters, paramsInfo, resultInfo, cancellationToken).ConfigureAwait(false);
+        return await _connection.SendAsync(() => operation(_connection, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     private async Task PumpOutgoingAsync()
@@ -558,4 +432,154 @@ internal sealed class PluginHostServer : IAsyncDisposable
 
         public void Dispose() => Interlocked.Exchange(ref _dispose, null)?.Invoke();
     }
+
+    Task<HostInitializeResult> IPluginRpc.InitializeAsync(HostInitializeParams p, CancellationToken cancellationToken)
+    {
+        if (p.ProtocolVersion != PluginMethods.ProtocolVersion)
+        {
+            throw new JsonRpcHandlerException(JsonRpcConnection.InvalidParams, $"Unsupported plugin protocol {p.ProtocolVersion}; expected {PluginMethods.ProtocolVersion}.");
+        }
+
+        Settings.Replace(p.Settings);
+        var version = typeof(PluginHostServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+        return Task.FromResult(new HostInitializeResult(PluginMethods.ProtocolVersion, version));
+    }
+
+    Task<LoadPluginsResult> IPluginRpc.LoadPluginsAsync(LoadPluginsParams p, CancellationToken cancellationToken) => Task.FromResult(new LoadPluginsResult([.. p.Plugins.Select(Load)]));
+
+    Task<ActivatePluginResult> IPluginRpc.ActivatePluginAsync(ActivatePluginParams p, CancellationToken cancellationToken) => ActivateAsync(p, cancellationToken);
+
+    async Task<EmptyResult> IPluginRpc.DeactivatePluginAsync(PluginIdParams p, CancellationToken cancellationToken)
+    {
+        if (_plugins.TryGetValue(p.Id, out var plugin))
+        {
+            await DeactivateAsync(plugin, cancellationToken).ConfigureAwait(false);
+        }
+
+        return new EmptyResult();
+    }
+
+    Task<ExecuteCommandResult> IPluginRpc.ExecuteCommandAsync(ExecuteCommandParams p, CancellationToken cancellationToken) => ExecuteCommandAsync(p, cancellationToken);
+
+    async Task<GetTreeChildrenResult> IPluginRpc.GetTreeChildrenAsync(GetTreeChildrenParams p, CancellationToken cancellationToken)
+    {
+        if (!_trees.TryGetValue(p.ViewId, out var tree))
+        {
+            throw new JsonRpcHandlerException(PluginErrorCodes.ViewNotFound, $"No tree data provider is registered for '{p.ViewId}'.");
+        }
+
+        return new GetTreeChildrenResult([.. await tree.GetChildrenAsync(p.Handle, cancellationToken).ConfigureAwait(false)]);
+    }
+
+    void IPluginRpc.SettingsDidChange(SettingsDidChangeParams p) => Settings.Apply(p.Changes);
+
+    async Task<EmptyResult> IPluginRpc.ScmAcceptAsync(ScmRequestParams p, CancellationToken cancellationToken)
+    {
+        await SourceControl(p).AcceptAsync(p.Message ?? string.Empty, cancellationToken).ConfigureAwait(false);
+        return new EmptyResult();
+    }
+
+    async Task<ScmOriginalResult> IPluginRpc.ScmOriginalAsync(ScmRequestParams p, CancellationToken cancellationToken) => new ScmOriginalResult(await SourceControl(p).GetOriginalAsync(p.Path ?? string.Empty, cancellationToken).ConfigureAwait(false));
+
+    async Task<AuthSessionsResult> IPluginRpc.AuthGetSessionsAsync(AuthRequestParams p, CancellationToken cancellationToken) => new AuthSessionsResult([.. (await Authentication(p).GetSessionsAsync(p.Scopes, cancellationToken).ConfigureAwait(false)).Select(ToDto)]);
+
+    async Task<AuthSessionResult> IPluginRpc.AuthCreateSessionAsync(AuthRequestParams p, CancellationToken cancellationToken) => new AuthSessionResult(ToDto(await Authentication(p).CreateSessionAsync(p.Scopes ?? [], cancellationToken).ConfigureAwait(false)));
+
+    async Task<EmptyResult> IPluginRpc.AuthRemoveSessionAsync(AuthRequestParams p, CancellationToken cancellationToken)
+    {
+        await Authentication(p).RemoveSessionAsync(p.SessionId ?? string.Empty, cancellationToken).ConfigureAwait(false);
+        return new EmptyResult();
+    }
+
+    Task<FsStatResult> IPluginRpc.FsStatAsync(FsRequestParams p, CancellationToken cancellationToken) => FsCallAsync(async () =>
+        {
+            var stat = await FileSystem(p).StatAsync(p.Path, cancellationToken).ConfigureAwait(false);
+            return new FsStatResult(stat.Exists, stat.IsDirectory, stat.Size, stat.Modified);
+        });
+
+    Task<FsReadDirectoryResult> IPluginRpc.FsReadDirectoryAsync(FsRequestParams p, CancellationToken cancellationToken) => FsCallAsync(async () =>
+            new FsReadDirectoryResult([.. (await FileSystem(p).ReadDirectoryAsync(p.Path, cancellationToken).ConfigureAwait(false)).Select(e => new FsEntryDto(e.Name, e.IsDirectory, e.Size, e.Modified))]));
+
+    Task<FsReadFileResult> IPluginRpc.FsReadFileAsync(FsRequestParams p, CancellationToken cancellationToken) => FsCallAsync(async () =>
+            new FsReadFileResult(await FileSystem(p).ReadFileAsync(p.Path, cancellationToken).ConfigureAwait(false)));
+
+    Task<EmptyResult> IPluginRpc.FsWriteFileAsync(FsRequestParams p, CancellationToken cancellationToken) => FsCallAsync(async () =>
+        {
+            await FileSystem(p).WriteFileAsync(p.Path, p.Content ?? [], cancellationToken).ConfigureAwait(false);
+            return new EmptyResult();
+        });
+
+    Task<EmptyResult> IPluginRpc.FsCreateDirectoryAsync(FsRequestParams p, CancellationToken cancellationToken) => FsCallAsync(async () =>
+        {
+            await FileSystem(p).CreateDirectoryAsync(p.Path, cancellationToken).ConfigureAwait(false);
+            return new EmptyResult();
+        });
+
+    Task<EmptyResult> IPluginRpc.FsDeleteAsync(FsRequestParams p, CancellationToken cancellationToken) => FsCallAsync(async () =>
+        {
+            await FileSystem(p).DeleteAsync(p.Path, p.Recursive, cancellationToken).ConfigureAwait(false);
+            return new EmptyResult();
+        });
+
+    Task<EmptyResult> IPluginRpc.FsRenameAsync(FsRequestParams p, CancellationToken cancellationToken) => FsCallAsync(async () =>
+        {
+            await FileSystem(p).RenameAsync(p.Path, p.Target ?? throw new JsonRpcHandlerException(FsErrors.Failed, "No target."), p.Overwrite, cancellationToken).ConfigureAwait(false);
+            return new EmptyResult();
+        });
+
+    async Task<EmptyResult> IPluginRpc.ViewEventAsync(ViewEventParams p, CancellationToken cancellationToken)
+    {
+        if (_viewHandlers.TryGetValue(p.ViewId, out var handler))
+        {
+            await handler(new ViewEvent(p.ElementId, p.Kind, p.Value, p.Row), cancellationToken).ConfigureAwait(false);
+        }
+
+        return new EmptyResult();
+    }
+
+    async Task<EmptyResult> IPluginRpc.CustomEditorOpenAsync(CustomEditorOpenParams p, CancellationToken cancellationToken)
+    {
+        if (!_customEditors.TryGetValue(p.ViewType, out var provider))
+        {
+            throw new JsonRpcHandlerException(PluginErrorCodes.PluginNotActivated, $"No custom editor '{p.ViewType}' is registered.");
+        }
+
+        _openCustomEditors[p.ViewId] = provider;
+        await provider.OpenAsync(new CustomEditorDocument(p.ViewId, p.Path, p.Text), cancellationToken).ConfigureAwait(false);
+        return new EmptyResult();
+    }
+
+    void IPluginRpc.CustomEditorClose(ViewIdParams p)
+    {
+        if (_openCustomEditors.TryRemove(p.ViewId, out var provider))
+        {
+            _ = provider.CloseAsync(p.ViewId, CancellationToken.None);
+        }
+    }
+
+    void IPluginRpc.ProgressCancel(ProgressIdParams p)
+    {
+        if (_progress.TryGetValue(p.Id, out var cancel))
+        {
+            try
+            {
+                cancel.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+    }
+
+    async Task IPluginRpc.ShutdownAsync(CancellationToken cancellationToken)
+    {
+        foreach (var plugin in _plugins.Values)
+        {
+            await DeactivateAsync(plugin, cancellationToken).ConfigureAwait(false);
+        }
+
+        return;
+    }
+
+    void IPluginRpc.ExitNotification() => _exit.TrySetResult();
 }

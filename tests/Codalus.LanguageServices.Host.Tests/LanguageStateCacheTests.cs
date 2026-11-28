@@ -193,7 +193,7 @@ public sealed class LanguageStateCacheTests : IAsyncLifetime
             Assert.Skip("The warm-up leaves machines of two processors to the design-time builds.");
         }
 
-        var session = new Session(new LanguageHostClient("C# language service", ProcessLaunchInfo.FromPath(RepoPaths.HostAssembly), policy: new SupervisionPolicy { InitialBackoff = TimeSpan.FromMilliseconds(50) }), 2);
+        var session = new Session(new LanguageHostClient("C# language service", ProcessLaunchInfo.Host(RepoPaths.HostAssembly), policy: new SupervisionPolicy { InitialBackoff = TimeSpan.FromMilliseconds(50) }), 2);
         await using (session)
         {
             await session.Client.StartAsync(Ct);
@@ -283,7 +283,7 @@ public sealed class LanguageStateCacheTests : IAsyncLifetime
 
     private async Task<Session> SessionAsync(string? open, ProjectData[] projects)
     {
-        var session = new Session(new LanguageHostClient("C# language service", ProcessLaunchInfo.FromPath(RepoPaths.HostAssembly), policy: new SupervisionPolicy { InitialBackoff = TimeSpan.FromMilliseconds(50) }), projects.Length);
+        var session = new Session(new LanguageHostClient("C# language service", ProcessLaunchInfo.Host(RepoPaths.HostAssembly), policy: new SupervisionPolicy { InitialBackoff = TimeSpan.FromMilliseconds(50) }), projects.Length);
         await session.Client.StartAsync(Ct);
         if (open is not null)
         {

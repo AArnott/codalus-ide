@@ -95,13 +95,13 @@ public sealed class DotNetTestFixture : IAsyncLifetime
         var policy = new SupervisionPolicy { InitialBackoff = TimeSpan.FromMilliseconds(50) };
         Solutions = new SolutionService(() => Bin("Codalus.Projects.Host", "codalus-buildhost.dll"), policy);
         var registry = new LanguageServiceRegistry();
-        registry.Register(new LanguageServiceDescriptor("csharp", "C#", [".cs"], "C#", () => ProcessLaunchInfo.FromPath(Bin("Codalus.LanguageServices.Host", "codalus-lshost.dll"))));
+        registry.Register(new LanguageServiceDescriptor("csharp", "C#", [".cs"], "C#", () => ProcessLaunchInfo.Host(Bin("Codalus.LanguageServices.Host", "codalus-lshost.dll"))));
         Languages = new LanguageService(registry, Solutions, policy);
         Builds = new BuildService(Solutions, Workbench.Output);
         Debug = new DebugService(() => Netcoredbg) { CoreClrAdapter = CodalusAdapter };
         Tests = new TestService();
         _proposed = new WorkbenchProposedApi(Solutions, Builds, Debug, Languages);
-        Plugins = new PluginManager(Workbench, _ => ProcessLaunchInfo.FromPath(Bin("Codalus.Plugins.Host", "codalus-pluginhost.dll")), "test", policy)
+        Plugins = new PluginManager(Workbench, _ => ProcessLaunchInfo.Host(Bin("Codalus.Plugins.Host", "codalus-pluginhost.dll")), "test", policy)
         {
             ProposedApi = _proposed,
             TestSink = Tests,

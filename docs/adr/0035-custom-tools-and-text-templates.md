@@ -29,3 +29,7 @@ The classic IDE's single-file generators ("custom tools") turn a file into anoth
 - Resources work without the classic IDE's generator; their output follows the shape of the classic IDE's, so existing projects keep their files.
 - A new supervised host, started only when a template runs.
 - `TODO(issue)`: custom tool errors in the Error List (they are in Output → Custom Tool); generators for Visual Basic and F# resources; `TextTemplatingFilePreprocessor` (runtime text templates); T4 debugging; the template's `hostspecific` services beyond `ResolvePath` and parameters.
+
+## Transport update (2026-11-27)
+
+The text-templating host now implements shaped `ITextTemplatingRpc`, with generated Nerdbank.JsonRpc proxies and MessagePack on stdio. Initialization rejects a protocol version other than `1.0`; `shutdown` and `exit` have no parameters. This binary wire is incompatible with the former JSON transport, and RPC-only JSON source-generation metadata is removed. Template execution remains confined to the supervised host in trusted workspaces.

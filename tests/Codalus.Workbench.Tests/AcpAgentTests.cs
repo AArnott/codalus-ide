@@ -103,6 +103,21 @@ public sealed partial class AcpAgentTests : IAsyncDisposable
     private string AiLog => _workbench.Output.GetOrCreate(AiService.OutputChannelId).GetText();
 
     [Fact]
+    public async Task Initialize_accepts_agent_info_without_its_optional_title()
+    {
+        var response = Path.Combine(_root, ".initialize.json");
+        await File.WriteAllTextAsync(response, """{"protocolVersion":1,"agentInfo":{"name":"stand-in","version":"1.0.0"},"agentCapabilities":{}}""", Ct);
+        await ConfigureAsync($"ACP_FAKE_INIT_FILE={response}");
+
+        var turn = await AskAsync("hello");
+
+        Assert.Null(turn.Error);
+        var info = _agents.Current!.Info!.AgentInfo!;
+        Assert.Equal("stand-in", info.Name);
+        Assert.Null(info.Title);
+    }
+
+    [Fact]
     public async Task Initialize_negotiates_version_1_and_the_capabilities_and_the_session_gets_the_workspace_and_codalus_mcp()
     {
         await ConfigureAsync();
@@ -545,6 +560,7 @@ public sealed partial class AcpAgentTests : IAsyncDisposable
         var turn = await AskAsync("hello");
         Assert.Null(turn.Error);
         Assert.Equal("fake-login", Received("authenticate").Last().GetProperty("params").GetProperty("methodId").GetString());
+        Assert.False(Received("authenticate").Last().GetProperty("params").TryGetProperty("_meta", out _));
     }
 
     [Fact]

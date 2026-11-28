@@ -134,6 +134,7 @@ public sealed class AcpClient : IAsyncDisposable
     private readonly TaskCompletionSource<AcpAuthStatus> _firstAuthStatus = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, IAcpClientHandler> _routes = new(StringComparer.Ordinal);
     private readonly RefusingClientHandler _stranger;
+    private IAcpAgentRpc _agent = null!;
     private AcpAuthStatus? _authStatus;
     private int _exited;
 
@@ -288,9 +289,7 @@ public sealed class AcpClient : IAsyncDisposable
 
             var info = await client.InvokeAsync(
                 AcpMethods.Initialize,
-                new AcpInitializeRequest(AcpVersion.Protocol, Capabilities, new AcpImplementation("codalus", "Codalus IDE", typeof(AcpClient).Assembly.GetName().Version?.ToString() ?? "0")),
-                AcpJsonContext.Default.AcpInitializeRequest,
-                AcpJsonContext.Default.AcpInitializeResponse,
+                () => client._agent.InitializeAsync(new AcpInitializeRequest(AcpVersion.Protocol, Capabilities, new AcpImplementation("codalus", "Codalus IDE", typeof(AcpClient).Assembly.GetName().Version?.ToString() ?? "0")), timeout.Token),
                 timeout.Token).ConfigureAwait(false);
             if (info is null || info.ProtocolVersion != AcpVersion.Protocol)
             {
@@ -339,80 +338,79 @@ public sealed class AcpClient : IAsyncDisposable
 
     private void Register(JsonRpcConnection connection, IAcpClientHandler primary)
     {
-        var json = AcpJsonContext.Default;
-        var handler = new Router(this, primary);
         connection.CancelNotification = JsonRpcCancelNotification.Acp;
-        connection.OnNotification(AcpMethods.SessionUpdate, json.AcpSessionNotification, handler.OnUpdateAsync);
-        connection.OnNotification(AcpMethods.AuthStatusUpdate, json.AcpAuthStatusUpdate, update =>
-        {
-            if (update.AuthStatus is { } status)
-            {
-                Volatile.Write(ref _authStatus, status);
-                _firstAuthStatus.TrySetResult(status);
-                primary.OnAuthStatus(status);
-                AuthStatusChanged?.Invoke(this, status);
-            }
-        });
-        connection.OnRequest(AcpMethods.SessionRequestPermission, json.AcpRequestPermissionRequest, json.AcpRequestPermissionResponse, handler.RequestPermissionAsync);
-        connection.OnRequest(AcpMethods.ReadTextFile, json.AcpReadTextFileRequest, json.AcpReadTextFileResponse, handler.ReadTextFileAsync);
-        connection.OnRequest(AcpMethods.WriteTextFile, json.AcpWriteTextFileRequest, json.AcpEmpty, async (request, ct) =>
-        {
-            await handler.WriteTextFileAsync(request, ct).ConfigureAwait(false);
-            return AcpEmpty.Instance;
-        });
-        connection.OnRequest(AcpMethods.TerminalCreate, json.AcpCreateTerminalRequest, json.AcpCreateTerminalResponse, handler.CreateTerminalAsync);
-        connection.OnRequest(AcpMethods.TerminalOutput, json.AcpTerminalRequest, json.AcpTerminalOutputResponse, handler.TerminalOutputAsync);
-        connection.OnRequest(AcpMethods.TerminalWaitForExit, json.AcpTerminalRequest, json.AcpTerminalExitStatus, handler.WaitForTerminalExitAsync);
-        connection.OnRequest(AcpMethods.TerminalKill, json.AcpTerminalRequest, json.AcpEmpty, async (request, ct) =>
-        {
-            await handler.KillTerminalAsync(request, ct).ConfigureAwait(false);
-            return AcpEmpty.Instance;
-        });
-        connection.OnRequest(AcpMethods.TerminalRelease, json.AcpTerminalRequest, json.AcpEmpty, async (request, ct) =>
-        {
-            await handler.ReleaseTerminalAsync(request, ct).ConfigureAwait(false);
-            return AcpEmpty.Instance;
-        });
+        _agent = connection.Attach<IAcpAgentRpc>();
+        connection.AddRpcTarget<IAcpClientRpc>(new RpcTarget(this, primary, connection));
     }
 
-    /// <summary>Gives each message to the handler of its session (<see cref="For"/>).</summary>
-    private sealed class Router(AcpClient client, IAcpClientHandler primary) : IAcpClientHandler
+    private void AuthStatusUpdate(AcpAuthStatusUpdate update, IAcpClientHandler primary)
     {
-        public Task OnUpdateAsync(AcpSessionNotification notification) => client.For(notification.SessionId, primary).OnUpdateAsync(notification);
+        if (update.AuthStatus is { } status)
+        {
+            Volatile.Write(ref _authStatus, status);
+            _firstAuthStatus.TrySetResult(status);
+            primary.OnAuthStatus(status);
+            AuthStatusChanged?.Invoke(this, status);
+        }
+    }
 
-        public Task<AcpRequestPermissionResponse> RequestPermissionAsync(AcpRequestPermissionRequest request, CancellationToken cancellationToken) =>
-            client.For(request.SessionId, primary).RequestPermissionAsync(request, cancellationToken);
+    private sealed class RpcTarget(AcpClient client, IAcpClientHandler primary, JsonRpcConnection connection) : IAcpClientRpc
+    {
+        public void Update(AcpSessionNotification parameters) =>
+            connection.ReceiveNotification(() => client.For(parameters.SessionId, primary).OnUpdateAsync(parameters));
 
-        public Task<AcpReadTextFileResponse> ReadTextFileAsync(AcpReadTextFileRequest request, CancellationToken cancellationToken) =>
-            client.For(request.SessionId, primary).ReadTextFileAsync(request, cancellationToken);
+        public void AuthStatusUpdate(AcpAuthStatusUpdate parameters) =>
+            connection.ReceiveNotification(() =>
+            {
+                client.AuthStatusUpdate(parameters, primary);
+                return Task.CompletedTask;
+            });
 
-        public Task WriteTextFileAsync(AcpWriteTextFileRequest request, CancellationToken cancellationToken) =>
-            client.For(request.SessionId, primary).WriteTextFileAsync(request, cancellationToken);
+        public Task<AcpRequestPermissionResponse> RequestPermissionAsync(AcpRequestPermissionRequest parameters, CancellationToken cancellationToken) =>
+            connection.HandleRequestAsync(() => client.For(parameters.SessionId, primary).RequestPermissionAsync(parameters, cancellationToken));
 
-        public Task<AcpCreateTerminalResponse> CreateTerminalAsync(AcpCreateTerminalRequest request, CancellationToken cancellationToken) =>
-            client.For(request.SessionId, primary).CreateTerminalAsync(request, cancellationToken);
+        public Task<AcpReadTextFileResponse> ReadTextFileAsync(AcpReadTextFileRequest parameters, CancellationToken cancellationToken) =>
+            connection.HandleRequestAsync(() => client.For(parameters.SessionId, primary).ReadTextFileAsync(parameters, cancellationToken));
 
-        public Task<AcpTerminalOutputResponse> TerminalOutputAsync(AcpTerminalRequest request, CancellationToken cancellationToken) =>
-            client.For(request.SessionId, primary).TerminalOutputAsync(request, cancellationToken);
+        public Task<AcpEmpty> WriteTextFileAsync(AcpWriteTextFileRequest parameters, CancellationToken cancellationToken) =>
+            connection.HandleRequestAsync(async () =>
+            {
+                await client.For(parameters.SessionId, primary).WriteTextFileAsync(parameters, cancellationToken).ConfigureAwait(false);
+                return AcpEmpty.Instance;
+            });
 
-        public Task<AcpTerminalExitStatus> WaitForTerminalExitAsync(AcpTerminalRequest request, CancellationToken cancellationToken) =>
-            client.For(request.SessionId, primary).WaitForTerminalExitAsync(request, cancellationToken);
+        public Task<AcpCreateTerminalResponse> CreateTerminalAsync(AcpCreateTerminalRequest parameters, CancellationToken cancellationToken) =>
+            connection.HandleRequestAsync(() => client.For(parameters.SessionId, primary).CreateTerminalAsync(parameters, cancellationToken));
 
-        public Task KillTerminalAsync(AcpTerminalRequest request, CancellationToken cancellationToken) =>
-            client.For(request.SessionId, primary).KillTerminalAsync(request, cancellationToken);
+        public Task<AcpTerminalOutputResponse> TerminalOutputAsync(AcpTerminalRequest parameters, CancellationToken cancellationToken) =>
+            connection.HandleRequestAsync(() => client.For(parameters.SessionId, primary).TerminalOutputAsync(parameters, cancellationToken));
 
-        public Task ReleaseTerminalAsync(AcpTerminalRequest request, CancellationToken cancellationToken) =>
-            client.For(request.SessionId, primary).ReleaseTerminalAsync(request, cancellationToken);
+        public Task<AcpTerminalExitStatus> WaitForTerminalExitAsync(AcpTerminalRequest parameters, CancellationToken cancellationToken) =>
+            connection.HandleRequestAsync(() => client.For(parameters.SessionId, primary).WaitForTerminalExitAsync(parameters, cancellationToken));
+
+        public Task<AcpEmpty> KillTerminalAsync(AcpTerminalRequest parameters, CancellationToken cancellationToken) =>
+            connection.HandleRequestAsync(async () =>
+            {
+                await client.For(parameters.SessionId, primary).KillTerminalAsync(parameters, cancellationToken).ConfigureAwait(false);
+                return AcpEmpty.Instance;
+            });
+
+        public Task<AcpEmpty> ReleaseTerminalAsync(AcpTerminalRequest parameters, CancellationToken cancellationToken) =>
+            connection.HandleRequestAsync(async () =>
+            {
+                await client.For(parameters.SessionId, primary).ReleaseTerminalAsync(parameters, cancellationToken).ConfigureAwait(false);
+                return AcpEmpty.Instance;
+            });
     }
 
     /// <summary><c>authenticate</c> with an agent method; <paramref name="apiKey"/> goes once in <c>_meta["api-key"]</c> (Codex).</summary>
     public Task AuthenticateAsync(string methodId, CancellationToken cancellationToken, JsonElement? apiKey = null) =>
-        InvokeAsync(AcpMethods.Authenticate, new AcpAuthenticateRequest(methodId) { Meta = apiKey is { } key ? new AcpAuthenticateMeta(key) : null }, AcpJsonContext.Default.AcpAuthenticateRequest, AcpJsonContext.Default.AcpEmpty, cancellationToken);
+        InvokeAsync(AcpMethods.Authenticate, () => _agent.AuthenticateAsync(new AcpAuthenticateRequest(methodId) { Meta = apiKey is { } key ? new AcpAuthenticateMeta(key) : null }, cancellationToken), cancellationToken);
 
     /// <summary><c>logout</c>: only when the agent advertised it (the protocol forbids it otherwise).</summary>
     public Task LogoutAsync(CancellationToken cancellationToken) =>
         CanLogout
-            ? InvokeAsync(AcpMethods.Logout, AcpEmpty.Instance, AcpJsonContext.Default.AcpEmpty, AcpJsonContext.Default.AcpEmpty, cancellationToken)
+            ? InvokeAsync(AcpMethods.Logout, () => _agent.LogoutAsync(AcpEmpty.Instance, cancellationToken), cancellationToken)
             : throw new AcpException($"The agent '{Name}' can't sign out from Codalus IDE.");
 
     /// <summary>
@@ -441,7 +439,7 @@ public sealed class AcpClient : IAsyncDisposable
     {
         try
         {
-            return await InvokeAsync(AcpMethods.SessionNew, request, AcpJsonContext.Default.AcpNewSessionRequest, AcpJsonContext.Default.AcpNewSessionResponse, cancellationToken).ConfigureAwait(false)
+            return await InvokeAsync(AcpMethods.SessionNew, () => _agent.NewSessionAsync(request, cancellationToken), cancellationToken).ConfigureAwait(false)
                 ?? throw new AcpException($"The agent '{Name}' didn't create a session.");
         }
         catch (AcpException ex) when (ex.Code == AcpMethods.AuthRequired)
@@ -460,7 +458,7 @@ public sealed class AcpClient : IAsyncDisposable
         AcpPromptResponse? response;
         try
         {
-            response = await InvokeAsync(AcpMethods.SessionPrompt, request, AcpJsonContext.Default.AcpPromptRequest, AcpJsonContext.Default.AcpPromptResponse, cancellationToken).ConfigureAwait(false);
+            response = await InvokeAsync(AcpMethods.SessionPrompt, () => _agent.PromptAsync(request, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         catch (AcpException ex) when (ex.Code == AcpMethods.AuthRequired)
         {
@@ -489,33 +487,33 @@ public sealed class AcpClient : IAsyncDisposable
     }
 
     public Task SetModeAsync(string sessionId, string modeId, CancellationToken cancellationToken) =>
-        InvokeAsync(AcpMethods.SessionSetMode, new AcpSetModeRequest(sessionId, modeId), AcpJsonContext.Default.AcpSetModeRequest, AcpJsonContext.Default.AcpEmpty, cancellationToken);
+        InvokeAsync(AcpMethods.SessionSetMode, () => _agent.SetModeAsync(new AcpSetModeRequest(sessionId, modeId), cancellationToken), cancellationToken);
 
     /// <summary><c>session/set_model</c>: the protocol's unstable model choice, for agents that offer <c>models</c> instead of config options.</summary>
     public Task SetModelAsync(string sessionId, string modelId, CancellationToken cancellationToken) =>
-        InvokeAsync(AcpMethods.SessionSetModel, new AcpSetModelRequest(sessionId, modelId), AcpJsonContext.Default.AcpSetModelRequest, AcpJsonContext.Default.AcpEmpty, cancellationToken);
+        InvokeAsync(AcpMethods.SessionSetModel, () => _agent.SetModelAsync(new AcpSetModelRequest(sessionId, modelId), cancellationToken), cancellationToken);
 
     /// <summary><c>session/set_config_option</c>: the agent answers with every option as it is now (a choice can change others).</summary>
     public Task<AcpConfigOptionsUpdate?> SetConfigOptionAsync(string sessionId, string configId, string value, CancellationToken cancellationToken) =>
-        InvokeAsync(AcpMethods.SessionSetConfigOption, new AcpSetConfigOptionRequest(sessionId, configId, value), AcpJsonContext.Default.AcpSetConfigOptionRequest, AcpJsonContext.Default.AcpConfigOptionsUpdate, cancellationToken);
+        InvokeAsync(AcpMethods.SessionSetConfigOption, () => _agent.SetConfigOptionAsync(new AcpSetConfigOptionRequest(sessionId, configId, value), cancellationToken), cancellationToken);
 
     /// <summary><c>session/cancel</c>: the agent stops the turn and answers its <c>session/prompt</c> with <c>cancelled</c>.</summary>
     public async Task CancelAsync(string sessionId)
     {
         try
         {
-            await _process.Connection.NotifyAsync(AcpMethods.SessionCancel, new AcpCancelNotification(sessionId), AcpJsonContext.Default.AcpCancelNotification, CancellationToken.None).ConfigureAwait(false);
+            await _process.Connection.SendAsync(() => _agent.Cancel(new AcpCancelNotification(sessionId))).ConfigureAwait(false);
         }
         catch (JsonRpcConnectionLostException)
         {
         }
     }
 
-    private async Task<TResult?> InvokeAsync<TParams, TResult>(string method, TParams parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TParams> paramsInfo, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> resultInfo, CancellationToken cancellationToken)
+    private async Task<TResult> InvokeAsync<TResult>(string method, Func<Task<TResult>> operation, CancellationToken cancellationToken)
     {
         try
         {
-            return await _process.Connection.InvokeAsync(method, parameters, paramsInfo, resultInfo, cancellationToken).ConfigureAwait(false);
+            return await _process.Connection.SendAsync(operation, cancellationToken).ConfigureAwait(false);
         }
         catch (JsonRpcRemoteException ex)
         {
@@ -526,7 +524,7 @@ public sealed class AcpClient : IAsyncDisposable
             OnExited();
             throw new AcpException(StoppedMessage());
         }
-        catch (JsonException ex)
+        catch (Exception ex) when (ex is JsonException or Nerdbank.Json.JsonSerializationException)
         {
             throw new AcpException($"The agent '{Name}' answered {method} with something Codalus IDE couldn't read: {ex.Message}");
         }

@@ -27,6 +27,14 @@ Such an agent calls its own model provider, with its own account and data policy
 
 ## Decision
 
+### Transport amendment (2026-11-27): typed, AOT-safe RPC
+
+The ACP client now attaches the generated `IAcpAgentRpc` proxy and registers a target implementing `IAcpClientRpc`, using Nerdbank.JsonRpc `0.2.94-alpha` and PolyType-generated method/DTO shapes. `JsonRpcConnection` remains the supervision, ordered submission and diagnostics facade; it no longer implements JSON-RPC itself. The original choice below of a homespun RPC implementation is superseded, not the ACP schema or the trust/approval boundaries.
+
+ACP remains newline-delimited JSON, not the MessagePack used between Codalus-owned hosts. Each typed method accepts one DTO: the external stream boundary translates the generated proxy's positional `[dto]` to ACP's object `params` and back. It also translates the library's cancellation `$/cancelRequest` / `id` to ACP's `$/cancel_request` / `requestId` and back. Session cancellation (`session/cancel`) is a separate notification and is unchanged.
+
+The client target routes by session before invoking a handler. `session/update` and authentication notifications are processed to completion in arrival order; client requests wait for preceding notifications, while request completions may overlap. A prompt still waits for all updates read before its response, including on an error. Dynamic `session/update` union decoding retains its small System.Text.Json context; it is not used to serialize RPC envelopes or the typed request/response DTOs.
+
 ### The exception (D34), and what changes in ADR 0062 and 0063
 
 - **Off by default.** No agent is configured (`ai.agents` is `{}`), and an agent runs only while AI assistance is on (`ai.enabled`, which only the user's settings turn on and a workspace can turn off).

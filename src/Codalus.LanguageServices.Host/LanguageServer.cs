@@ -1,9 +1,9 @@
 using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 using Codalus.LanguageServices.Host.Features;
 using Codalus.LanguageServices.Protocol;
 using Codalus.Rpc;
 using Microsoft.CodeAnalysis;
+using Location = Codalus.LanguageServices.Protocol.Location;
 
 namespace Codalus.LanguageServices.Host;
 
@@ -12,9 +12,10 @@ namespace Codalus.LanguageServices.Host;
 /// extensions. Notifications (edits, project updates) are applied in arrival order, and each request reads the
 /// solution as it is when the request arrives, so it observes every earlier edit.
 /// </summary>
-internal sealed class LanguageServer : IAsyncDisposable
+internal sealed class LanguageServer : ILanguageServerRpc, IAsyncDisposable
 {
     private readonly JsonRpcConnection _connection;
+    private readonly ILanguageClientRpc _client;
     private readonly WorkspaceManager _workspace = new();
     private readonly CompletionFeature _completion = new();
     private readonly Razor.RazorFeatures _razor;
@@ -32,11 +33,12 @@ internal sealed class LanguageServer : IAsyncDisposable
     public LanguageServer(JsonRpcConnection connection)
     {
         _connection = connection;
+        _client = connection.Attach<ILanguageClientRpc>();
         _razor = new Razor.RazorFeatures(_completion, message => Log(MessageType.Log, message));
         _analysis = new AnalysisSolution(_workspace, message => Log(MessageType.Log, message));
         _loadingWarmUp = new LoadingWarmUp(_workspace, _stopping.Token, message => Log(MessageType.Log, message));
-        _diagnostics = new DiagnosticsService(_workspace, _analysis, p => Notify(Methods.PublishDiagnostics, p, ProtocolJsonContext.Default.PublishDiagnosticsParams), message => Log(MessageType.Warning, message));
-        _xamlDiagnostics = new Xaml.XamlDiagnostics(_workspace, p => Notify(Methods.PublishDiagnostics, p, ProtocolJsonContext.Default.PublishDiagnosticsParams), message => Log(MessageType.Warning, message));
+        _diagnostics = new DiagnosticsService(_workspace, _analysis, p => Notify(() => _client.PublishDiagnostics(p)), message => Log(MessageType.Warning, message));
+        _xamlDiagnostics = new Xaml.XamlDiagnostics(_workspace, p => Notify(() => _client.PublishDiagnostics(p)), message => Log(MessageType.Warning, message));
         _codeActions = new CodeActionsFeature(_diagnostics, message => Log(MessageType.Log, message));
         _cleanup = new CodeCleanupFeature(_diagnostics, message => Log(MessageType.Log, message));
         _hotReload = new HotReloadFeature(() => _workspace.CurrentSolution, () => _workspace.Loading);
@@ -44,7 +46,7 @@ internal sealed class LanguageServer : IAsyncDisposable
             project => _workspace.Loading || _workspace.IsIncomplete(project));
         // Ready only once the solution has loaded: a pass over the projects that arrived so far is not the whole solution.
         _diagnostics.BackgroundPassCompleted += (projects, documents, complete) =>
-            _ = Notify(Methods.WorkspaceStatus, new WorkspaceStatusParams(complete ? WorkspaceStates.Ready : WorkspaceStates.Loading, projects, documents), ProtocolJsonContext.Default.WorkspaceStatusParams);
+            _ = Notify(() => _client.WorkspaceStatus(new WorkspaceStatusParams(complete ? WorkspaceStates.Ready : WorkspaceStates.Loading, projects, documents)));
         _workspace.Log += (_, message) => Log(MessageType.Warning, message);
         _connection.Slow += (_, message) => Log(MessageType.Warning, message);
         // A notification that fails (a projects/update among them) left the workspace as it was without a word: said
@@ -55,10 +57,10 @@ internal sealed class LanguageServer : IAsyncDisposable
 
     public Task ExitRequested => _exit.Task;
 
-    public void Register()
-    {
-        var json = ProtocolJsonContext.Default;
-        _connection.OnRequest(Methods.Initialize, json.InitializeParams, json.InitializeResult, (p, _) =>
+    public void Register() => _connection.AddRpcTarget<ILanguageServerRpc>(this);
+
+    public Task<InitializeResult> InitializeAsync(InitializeParams p, CancellationToken cancellationToken) =>
+        _connection.HandleRequestAsync(() =>
         {
             if (p.InitializationOptions is { ValueKind: JsonValueKind.Object } options)
             {
@@ -102,15 +104,21 @@ internal sealed class LanguageServer : IAsyncDisposable
                 },
                 new ServerInfo("codalus-lshost", version)));
         });
-        _connection.OnNotification(Methods.Initialized, json.EmptyObject, _ => { });
-        _connection.OnRequest(Methods.Shutdown, async (_, _) =>
+    public void Initialized(EmptyObject parameters)
+    {
+    }
+
+    public Task<JsonElement?> ShutdownAsync(CancellationToken cancellationToken) =>
+        _connection.HandleRequestAsync(async () =>
         {
             // The reference assemblies the last pass left for the next session, within the shutdown's time.
             await _diagnostics.FlushReferencesAsync(TimeSpan.FromSeconds(1.5)).ConfigureAwait(false);
             return (JsonElement?)null;
         });
-        _connection.OnNotification(Methods.Exit, json.EmptyObject, _ => _exit.TrySetResult());
-        _connection.OnNotification(Methods.DidChangeConfiguration, json.DidChangeConfigurationParams, p =>
+    public void ExitNotification() => Receive(() => _exit.TrySetResult());
+
+    public void DidChangeConfiguration(DidChangeConfigurationParams p) =>
+        Receive(() =>
         {
             if (p.Settings is { ValueKind: JsonValueKind.Object } settings)
             {
@@ -119,9 +127,10 @@ internal sealed class LanguageServer : IAsyncDisposable
             }
         });
 
-        // ------------------------------------------------------------ documents and projects
+    // ------------------------------------------------------------ documents and projects
 
-        _connection.OnNotification(Methods.DidOpen, json.DidOpenTextDocumentParams, p =>
+    public void DidOpen(DidOpenTextDocumentParams p) =>
+        Receive(() =>
         {
             if (DocumentUris.ToPath(p.TextDocument.Uri) is { } path)
             {
@@ -130,7 +139,8 @@ internal sealed class LanguageServer : IAsyncDisposable
                 XamlChanged(path);
             }
         });
-        _connection.OnNotification(Methods.DidChange, json.DidChangeTextDocumentParams, p =>
+    public void DidChange(DidChangeTextDocumentParams p) =>
+        Receive(() =>
         {
             if (DocumentUris.ToPath(p.TextDocument.Uri) is { } path && _workspace.Change(path, p.TextDocument.Version, p.ContentChanges))
             {
@@ -139,7 +149,8 @@ internal sealed class LanguageServer : IAsyncDisposable
                 XamlChanged(path);
             }
         });
-        _connection.OnNotification(Methods.DidClose, json.DidCloseTextDocumentParams, p =>
+    public void DidClose(DidCloseTextDocumentParams p) =>
+        Receive(() =>
         {
             if (DocumentUris.ToPath(p.TextDocument.Uri) is { } path)
             {
@@ -151,8 +162,12 @@ internal sealed class LanguageServer : IAsyncDisposable
                 }
             }
         });
-        _connection.OnNotification(Methods.DidSave, json.DidSaveTextDocumentParams, _ => { });
-        _connection.OnNotification(Methods.ProjectsUpdate, json.ProjectsUpdateParams, p =>
+    public void DidSave(DidSaveTextDocumentParams parameters)
+    {
+    }
+
+    public void ProjectsUpdate(ProjectsUpdateParams p) =>
+        Receive(() =>
         {
             var loadingChanged = p.Loading is { } loading && _workspace.SetLoading(loading);
             if (p.Projects.Length > 0)
@@ -166,156 +181,256 @@ internal sealed class LanguageServer : IAsyncDisposable
                 ProjectsChanged();
             }
         });
-        _connection.OnNotification(Methods.ProjectsRemove, json.ProjectsRemoveParams, p =>
+    public void ProjectsRemove(ProjectsRemoveParams p) =>
+        Receive(() =>
         {
             _workspace.RemoveProjects(p.Paths);
             ProjectsChanged();
         });
 
-        // ------------------------------------------------------------ features
+    // ------------------------------------------------------------ features
 
-        OnPosition(Methods.Completion, json.CompletionParams, json.CompletionList, p => (p.TextDocument, p.Position),
+    public Task<CompletionList> CompletionAsync(CompletionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<CompletionParams, CompletionList>((p, ct), p => (p.TextDocument, p.Position),
             async (document, offset, p, ct) => await _completion.CompleteAsync(document, offset, p.Context, ct).ConfigureAwait(false), new CompletionList(false, []),
             (mapping, offset, p, ct) => _razor.CompleteAsync(mapping, offset, p.Context, ct),
-            async (xaml, offset, _, ct) => await Xaml.XamlCompletion.CompleteAsync(xaml, offset, _completion, ct).ConfigureAwait(false), Semantics.Analysis);
-        _connection.OnRequest(Methods.CompletionResolve, json.CompletionItem, json.CompletionItem, (item, ct) => _completion.ResolveAsync(item, ct));
-        OnPosition(Methods.Hover, json.TextDocumentPositionParams, json.Hover, p => (p.TextDocument, p.Position),
+            async (xaml, offset, _, ct) => await Xaml.XamlCompletion.CompleteAsync(xaml, offset, _completion, ct).ConfigureAwait(false), Semantics.Analysis));
+
+    public Task<CompletionItem> CompletionResolveAsync(CompletionItem item, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => _completion.ResolveAsync(item, ct));
+
+    public Task<Hover?> HoverAsync(TextDocumentPositionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<TextDocumentPositionParams, Hover?>((p, ct), p => (p.TextDocument, p.Position),
             (document, offset, _, ct) => HoverFeature.HoverAsync(document, offset, ct), null,
             (mapping, offset, _, ct) => _razor.HoverAsync(mapping, offset, ct),
-            (xaml, offset, _, ct) => Xaml.XamlNavigation.HoverAsync(xaml, offset, ct), Semantics.Analysis);
-        OnPosition(Methods.SignatureHelp, json.SignatureHelpParams, json.SignatureHelp, p => (p.TextDocument, p.Position),
+            (xaml, offset, _, ct) => Xaml.XamlNavigation.HoverAsync(xaml, offset, ct), Semantics.Analysis));
+
+    public Task<SignatureHelp?> SignatureHelpAsync(SignatureHelpParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<SignatureHelpParams, SignatureHelp?>((p, ct), p => (p.TextDocument, p.Position),
             (document, offset, _, ct) => SignatureHelpFeature.SignatureHelpAsync(document, offset, ct), null,
             (mapping, offset, _, ct) => mapping.ToGenerated(offset) is { } generated ? SignatureHelpFeature.SignatureHelpAsync(generated.Document, generated.Offset, ct) : Task.FromResult<SignatureHelp?>(null),
-            semantics: Semantics.Analysis);
-        OnPosition(Methods.Definition, json.TextDocumentPositionParams, json.LocationArray, p => (p.TextDocument, p.Position),
+            semantics: Semantics.Analysis));
+
+    public Task<Location[]?> DefinitionAsync(TextDocumentPositionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<TextDocumentPositionParams, Location[]?>((p, ct), p => (p.TextDocument, p.Position),
             async (document, offset, _, ct) => await NavigationFeature.DefinitionAsync(document, offset, ct).ConfigureAwait(false), [],
             async (mapping, offset, _, ct) => await _razor.DefinitionAsync(mapping, offset, ct).ConfigureAwait(false),
-            async (xaml, offset, _, ct) => await Xaml.XamlNavigation.DefinitionAsync(xaml, offset, ct).ConfigureAwait(false));
-        OnPosition(Methods.Implementation, json.TextDocumentPositionParams, json.LocationArray, p => (p.TextDocument, p.Position),
-            async (document, offset, _, ct) => await NavigationFeature.ImplementationAsync(document, offset, ct).ConfigureAwait(false), []);
-        OnPosition(Methods.DocumentHighlight, json.TextDocumentPositionParams, json.DocumentHighlightArray, p => (p.TextDocument, p.Position),
+            async (xaml, offset, _, ct) => await Xaml.XamlNavigation.DefinitionAsync(xaml, offset, ct).ConfigureAwait(false)));
+
+    public Task<Location[]?> ImplementationAsync(TextDocumentPositionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<TextDocumentPositionParams, Location[]?>((p, ct), p => (p.TextDocument, p.Position),
+            async (document, offset, _, ct) => await NavigationFeature.ImplementationAsync(document, offset, ct).ConfigureAwait(false), []));
+
+    public Task<DocumentHighlight[]?> DocumentHighlightAsync(TextDocumentPositionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<TextDocumentPositionParams, DocumentHighlight[]?>((p, ct), p => (p.TextDocument, p.Position),
             async (document, offset, _, ct) => await NavigationFeature.HighlightsAsync(document, offset, ct).ConfigureAwait(false), [],
-            async (mapping, offset, _, ct) => await _razor.HighlightsAsync(mapping, offset, ct).ConfigureAwait(false), semantics: Semantics.Analysis);
-        OnDocument(Methods.FoldingRange, json.FoldingRangeParams, json.FoldingRangeArray, p => p.TextDocument,
+            async (mapping, offset, _, ct) => await _razor.HighlightsAsync(mapping, offset, ct).ConfigureAwait(false), semantics: Semantics.Analysis));
+    public Task<FoldingRange[]?> FoldingRangeAsync(FoldingRangeParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<FoldingRangeParams, FoldingRange[]?>((p, ct), p => p.TextDocument,
             async (document, _, ct) => await FoldingFeature.FoldingRangesAsync(document, ct).ConfigureAwait(false), [],
-            (xaml, _, _) => Task.FromResult<FoldingRange[]?>(Xaml.XamlAnalysis.Folding(xaml)));
-        OnDocument(Methods.SemanticTokensFull, json.SemanticTokensParams, json.SemanticTokens, p => p.TextDocument,
+            (xaml, _, _) => Task.FromResult<FoldingRange[]?>(Xaml.XamlAnalysis.Folding(xaml))));
+
+    public Task<SemanticTokens> SemanticTokensFullAsync(SemanticTokensParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<SemanticTokensParams, SemanticTokens>((p, ct), p => p.TextDocument,
             async (document, _, ct) => await SemanticTokensFeature.TokensAsync(document, null, ct).ConfigureAwait(false), new SemanticTokens([]),
             razor: async (mapping, _, ct) => await Razor.RazorClassifier.TokensAsync(mapping, null, ct).ConfigureAwait(false), semantics: Semantics.Analysis,
-            cold: (document, _, ct) => SemanticTokensFeature.SyntacticAsync(document, null, ct), answered: t => t.Data.Length > 0);
-        OnDocument(Methods.SemanticTokensRange, json.SemanticTokensRangeParams, json.SemanticTokens, p => p.TextDocument,
+            cold: (document, _, ct) => SemanticTokensFeature.SyntacticAsync(document, null, ct), answered: t => t.Data.Length > 0));
+
+    public Task<SemanticTokens> SemanticTokensRangeAsync(SemanticTokensRangeParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<SemanticTokensRangeParams, SemanticTokens>((p, ct), p => p.TextDocument,
             async (document, p, ct) => await SemanticTokensFeature.TokensAsync(document, p.Range, ct).ConfigureAwait(false), new SemanticTokens([]),
             razor: async (mapping, p, ct) => await Razor.RazorClassifier.TokensAsync(mapping, p.Range, ct).ConfigureAwait(false), semantics: Semantics.Analysis,
-            cold: (document, p, ct) => SemanticTokensFeature.SyntacticAsync(document, p.Range, ct), answered: t => t.Data.Length > 0);
-        OnDocument(Methods.DocumentOptions, json.DocumentOptionsParams, json.DocumentOptions, p => p.TextDocument,
-            DocumentOptionsAsync, new DocumentOptions(true, 4, 4, null));
-        OnPosition(Methods.References, json.ReferenceParams, json.LocationArray, p => (p.TextDocument, p.Position),
+            cold: (document, p, ct) => SemanticTokensFeature.SyntacticAsync(document, p.Range, ct), answered: t => t.Data.Length > 0));
+
+    public Task<DocumentOptions?> DocumentOptionsAsync(DocumentOptionsParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<DocumentOptionsParams, DocumentOptions?>((p, ct), p => p.TextDocument,
+            DocumentOptionsAsync, new DocumentOptions(true, 4, 4, null)));
+
+    public Task<Location[]?> ReferencesAsync(ReferenceParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<ReferenceParams, Location[]?>((p, ct), p => (p.TextDocument, p.Position),
             async (document, offset, p, ct) => await ReferencesFeature.ReferencesAsync(document, offset, p.Context.IncludeDeclaration, ct).ConfigureAwait(false), [],
             async (mapping, offset, p, ct) => mapping.ToGenerated(offset) is { } generated
                 ? await ReferencesFeature.ReferencesAsync(generated.Document, generated.Offset, p.Context.IncludeDeclaration, ct).ConfigureAwait(false)
-                : []);
-        OnPosition(Methods.PrepareRename, json.TextDocumentPositionParams, json.PrepareRenameResult, p => (p.TextDocument, p.Position),
+                : []));
+
+    public Task<PrepareRenameResult?> PrepareRenameAsync(TextDocumentPositionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<TextDocumentPositionParams, PrepareRenameResult?>((p, ct), p => (p.TextDocument, p.Position),
             (document, offset, _, ct) => RenameFeature.PrepareAsync(document, offset, ct), null,
             razor: (mapping, offset, _, ct) => Razor.RazorRename.PrepareAsync(mapping, offset, ct),
-            xaml:(xaml, offset, _, ct) => Xaml.XamlRename.PrepareAsync(xaml, offset, ct));
-        OnPosition(Methods.Rename, json.RenameParams, json.WorkspaceEdit, p => (p.TextDocument, p.Position),
+            xaml: (xaml, offset, _, ct) => Xaml.XamlRename.PrepareAsync(xaml, offset, ct)));
+
+    public Task<WorkspaceEdit?> RenameAsync(RenameParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<RenameParams, WorkspaceEdit?>((p, ct), p => (p.TextDocument, p.Position),
             (document, offset, p, ct) => RenameFeature.RenameAsync(document, offset, p.NewName, _workspace.Version, ct), null,
             razor: (mapping, offset, p, ct) => Razor.RazorRename.RenameAsync(mapping, offset, p.NewName, _workspace.Version, ct),
-            xaml:(xaml, offset, p, ct) => Xaml.XamlRename.RenameAsync(xaml, offset, p.NewName, _workspace.Version, ct));
-        OnDocument(Methods.CodeAction, json.CodeActionParams, json.CodeActionArray, p => p.TextDocument, async (document, p, ct) =>
+            xaml: (xaml, offset, p, ct) => Xaml.XamlRename.RenameAsync(xaml, offset, p.NewName, _workspace.Version, ct)));
+
+    public Task<CodeAction[]?> CodeActionAsync(CodeActionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<CodeActionParams, CodeAction[]?>((p, ct), p => p.TextDocument, async (document, p, ct) =>
         {
             var text = await document.GetTextAsync(ct).ConfigureAwait(false);
             return await _codeActions.ActionsAsync(document, Positions.ToSpan(text, p.Range), ct).ConfigureAwait(false);
-        }, [], async (xaml, p, ct) => await Xaml.XamlCodeActions.ActionsAsync(xaml, p.Range, _workspace.Version, ct).ConfigureAwait(false));
-        _connection.OnRequest(Methods.CodeActionResolve, json.CodeAction, json.CodeAction, (action, ct) => _codeActions.ResolveAsync(action, _workspace.Version, ct));
-        _connection.OnRequest(Methods.CodeActionOptions, json.CodeActionOptionsParams, json.CodeActionOptions, (p, _) => Task.FromResult(_codeActions.Options(p.Action)!));
-        OnDocument(Methods.Formatting, json.DocumentFormattingParams, json.TextEditArray, p => p.TextDocument,
+        }, [], async (xaml, p, ct) => await Xaml.XamlCodeActions.ActionsAsync(xaml, p.Range, _workspace.Version, ct).ConfigureAwait(false)));
+
+    public Task<CodeAction> CodeActionResolveAsync(CodeAction action, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => _codeActions.ResolveAsync(action, _workspace.Version, ct));
+
+    public Task<CodeActionOptions?> CodeActionOptionsAsync(CodeActionOptionsParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => Task.FromResult(_codeActions.Options(p.Action)));
+
+    public Task<TextEdit[]?> FormattingAsync(DocumentFormattingParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<DocumentFormattingParams, TextEdit[]?>((p, ct), p => p.TextDocument,
             async (document, _, ct) => await FormattingFeature.FormatAsync(document, null, ct).ConfigureAwait(false), [],
-            (xaml, p, _) => Task.FromResult<TextEdit[]?>(Xaml.XamlAnalysis.Format(xaml, null, p.Options)));
-        OnDocument(Methods.RangeFormatting, json.DocumentRangeFormattingParams, json.TextEditArray, p => p.TextDocument, async (document, p, ct) =>
+            (xaml, p, _) => Task.FromResult<TextEdit[]?>(Xaml.XamlAnalysis.Format(xaml, null, p.Options))));
+
+    public Task<TextEdit[]?> RangeFormattingAsync(DocumentRangeFormattingParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<DocumentRangeFormattingParams, TextEdit[]?>((p, ct), p => p.TextDocument, async (document, p, ct) =>
         {
             var text = await document.GetTextAsync(ct).ConfigureAwait(false);
             return await FormattingFeature.FormatAsync(document, Positions.ToSpan(text, p.Range), ct).ConfigureAwait(false);
-        }, [], (xaml, p, _) => Task.FromResult<TextEdit[]?>(Xaml.XamlAnalysis.Format(xaml, p.Range, p.Options)));
-        OnPosition(Methods.OnTypeFormatting, json.DocumentOnTypeFormattingParams, json.TextEditArray, p => (p.TextDocument, p.Position),
-            async (document, offset, p, ct) => await FormattingFeature.OnTypeAsync(document, offset, p.Ch, ct).ConfigureAwait(false), []);
-        _connection.OnRequest(Methods.WorkspaceSymbol, json.WorkspaceSymbolParams, json.SymbolInformationArray, (p, ct) =>
-            WorkspaceSymbolsFeature.SearchAsync(_workspace.CurrentSolution, _workspace.MiscellaneousProjectId, p.Query, ct));
-        _connection.OnRequest(Methods.SymbolIndex, json.SymbolIndexParams, json.SymbolIndexResult, (p, ct) =>
-            SymbolIndexFeature.IndexAsync(_workspace.CurrentSolution, _workspace.MiscellaneousProjectId, p.Uris, ct));
-        _connection.OnRequest(Methods.ExternalSymbols, json.ExternalSymbolsParams, json.SymbolInformationArray, (p, ct) =>
-            SymbolIndexFeature.ExternalAsync(_workspace.CurrentSolution, _workspace.MiscellaneousProjectId, p.Query, p.Limit, ct));
-        _connection.OnRequest(Methods.MetadataText, json.MetadataTextParams, json.MetadataText, (p, _) => Task.FromResult(MetadataFeature.Text(p.TextDocument.Uri)!));
-        OnDocument(Methods.SourceGeneratedText, json.SourceGeneratedTextParams, json.SourceGeneratedText, p => p.TextDocument,
-            (document, _, ct) => GeneratedTextAsync(document, ct), null);
-        _connection.OnRequest(Methods.GeneratedDocuments, json.GeneratedDocumentsParams, json.GeneratedDocumentsResult, (p, ct) => GeneratedDocumentsAsync(p.Project, ct));
-        _connection.OnRequest(Methods.Browse, json.BrowseParams, json.BrowseResult, async (p, ct) =>
+        }, [], (xaml, p, _) => Task.FromResult<TextEdit[]?>(Xaml.XamlAnalysis.Format(xaml, p.Range, p.Options))));
+
+    public Task<TextEdit[]?> OnTypeFormattingAsync(DocumentOnTypeFormattingParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<DocumentOnTypeFormattingParams, TextEdit[]?>((p, ct), p => (p.TextDocument, p.Position),
+            async (document, offset, p, ct) => await FormattingFeature.OnTypeAsync(document, offset, p.Ch, ct).ConfigureAwait(false), []));
+
+    public Task<SymbolInformation[]?> WorkspaceSymbolAsync(WorkspaceSymbolParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync<SymbolInformation[]?>(async () =>
+            await WorkspaceSymbolsFeature.SearchAsync(_workspace.CurrentSolution, _workspace.MiscellaneousProjectId, p.Query, ct).ConfigureAwait(false));
+
+    public Task<SymbolIndexResult?> SymbolIndexAsync(SymbolIndexParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync<SymbolIndexResult?>(async () =>
+            await SymbolIndexFeature.IndexAsync(_workspace.CurrentSolution, _workspace.MiscellaneousProjectId, p.Uris, ct).ConfigureAwait(false));
+
+    public Task<SymbolInformation[]?> ExternalSymbolsAsync(ExternalSymbolsParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync<SymbolInformation[]?>(async () =>
+            await SymbolIndexFeature.ExternalAsync(_workspace.CurrentSolution, _workspace.MiscellaneousProjectId, p.Query, p.Limit, ct).ConfigureAwait(false));
+
+    public Task<MetadataText?> MetadataTextAsync(MetadataTextParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => Task.FromResult(MetadataFeature.Text(p.TextDocument.Uri)));
+
+    public Task<SourceGeneratedText?> SourceGeneratedTextAsync(SourceGeneratedTextParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<SourceGeneratedTextParams, SourceGeneratedText?>((p, ct), p => p.TextDocument,
+            (document, _, ct) => GeneratedTextAsync(document, ct), null));
+
+    public Task<GeneratedDocumentsResult> GeneratedDocumentsAsync(GeneratedDocumentsParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => GeneratedDocumentsAsync(p.Project, ct));
+
+    public Task<BrowseResult> BrowseAsync(BrowseParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(async () =>
             ProjectOf(p.Project) is { } project ? await ObjectBrowserFeature.BrowseAsync(project, p, ct).ConfigureAwait(false) : new BrowseResult([]));
-        _connection.OnRequest(Methods.BrowseDescribe, json.BrowseDescribeParams, json.BrowseDescription, async (p, ct) =>
+
+    public Task<BrowseDescription?> BrowseDescribeAsync(BrowseDescribeParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(async () =>
             ProjectOf(p.Project) is { } project ? await ObjectBrowserFeature.DescribeAsync(project, p.Id, ct).ConfigureAwait(false) : null);
-        _connection.OnRequest(Methods.TestCandidates, json.TestCandidatesParams, json.TestCandidatesResult, (p, ct) =>
+
+    public Task<TestCandidatesResult> TestCandidatesAsync(TestCandidatesParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() =>
             TestCandidatesFeature.FindAsync(_workspace.CurrentSolution, p.TextDocuments, ct));
-        _connection.OnRequest(Methods.TypeOutline, json.TypeOutlineParams, json.TypeOutline, async (p, ct) =>
-            (await TypeOutlineFeature.OutlineAsync(_workspace.CurrentSolution, p.TextDocument.Uri, p.Position, ct).ConfigureAwait(false))!);
 
-        // ------------------------------------------------------------ M12: structure, hierarchies, inline information
+    public Task<TypeOutline?> TypeOutlineAsync(TypeOutlineParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() =>
+            TypeOutlineFeature.OutlineAsync(_workspace.CurrentSolution, p.TextDocument.Uri, p.Position, ct));
 
-        OnDocument(Methods.DocumentSymbol, json.DocumentSymbolParams, json.DocumentSymbolArray, p => p.TextDocument,
+    // ------------------------------------------------------------ M12: structure, hierarchies, inline information
+
+    public Task<DocumentSymbol[]?> DocumentSymbolAsync(DocumentSymbolParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<DocumentSymbolParams, DocumentSymbol[]?>((p, ct), p => p.TextDocument,
             async (document, _, ct) => await DocumentSymbolsFeature.SymbolsAsync(document, ct).ConfigureAwait(false), [],
             (xaml, _, _) => Task.FromResult<DocumentSymbol[]?>(Xaml.XamlAnalysis.Symbols(xaml)),
             outside: (path, _, ct) => Task.FromResult(WorkspaceManager.IsVisualBasic(path) && _workspace.OpenText(path) is { } text
                 ? DocumentSymbolsFeature.VisualBasicSymbols(text, ct)
-                : null));
-        OnPosition(Methods.PrepareCallHierarchy, json.TextDocumentPositionParams, json.CallHierarchyItemArray, p => (p.TextDocument, p.Position),
-            async (document, offset, _, ct) => await HierarchyFeature.PrepareCallsAsync(document, offset, ct).ConfigureAwait(false), []);
-        _connection.OnRequest(Methods.CallHierarchyIncomingCalls, json.CallHierarchyCallsParams, json.CallHierarchyIncomingCallArray, (p, ct) =>
-            HierarchyFeature.IncomingAsync(_workspace.CurrentSolution, p.Item, ct));
-        _connection.OnRequest(Methods.CallHierarchyOutgoingCalls, json.CallHierarchyCallsParams, json.CallHierarchyOutgoingCallArray, (p, ct) =>
-            HierarchyFeature.OutgoingAsync(_workspace.CurrentSolution, p.Item, ct));
-        OnPosition(Methods.PrepareTypeHierarchy, json.TextDocumentPositionParams, json.TypeHierarchyItemArray, p => (p.TextDocument, p.Position),
-            async (document, offset, _, ct) => await HierarchyFeature.PrepareTypesAsync(document, offset, ct).ConfigureAwait(false), []);
-        _connection.OnRequest(Methods.TypeHierarchySupertypes, json.TypeHierarchyParams, json.TypeHierarchyItemArray, (p, ct) =>
-            HierarchyFeature.SupertypesAsync(_workspace.CurrentSolution, p.Item, ct));
-        _connection.OnRequest(Methods.TypeHierarchySubtypes, json.TypeHierarchyParams, json.TypeHierarchyItemArray, (p, ct) =>
-            HierarchyFeature.SubtypesAsync(_workspace.CurrentSolution, p.Item, ct));
-        OnPosition(Methods.GoToBase, json.TextDocumentPositionParams, json.LocationArray, p => (p.TextDocument, p.Position),
-            async (document, offset, _, ct) => await HierarchyFeature.BaseAsync(document, offset, ct).ConfigureAwait(false), []);
-        OnDocument(Methods.InheritanceMargin, json.InheritanceMarginParams, json.InheritanceMarginItemArray, p => p.TextDocument, async (document, p, ct) =>
+                : null)));
+
+    public Task<CallHierarchyItem[]?> PrepareCallHierarchyAsync(TextDocumentPositionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<TextDocumentPositionParams, CallHierarchyItem[]?>((p, ct), p => (p.TextDocument, p.Position),
+            async (document, offset, _, ct) => await HierarchyFeature.PrepareCallsAsync(document, offset, ct).ConfigureAwait(false), []));
+
+    public Task<CallHierarchyIncomingCall[]?> CallHierarchyIncomingCallsAsync(CallHierarchyCallsParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync<CallHierarchyIncomingCall[]?>(async () =>
+            await HierarchyFeature.IncomingAsync(_workspace.CurrentSolution, p.Item, ct).ConfigureAwait(false));
+
+    public Task<CallHierarchyOutgoingCall[]?> CallHierarchyOutgoingCallsAsync(CallHierarchyCallsParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync<CallHierarchyOutgoingCall[]?>(async () =>
+            await HierarchyFeature.OutgoingAsync(_workspace.CurrentSolution, p.Item, ct).ConfigureAwait(false));
+
+    public Task<TypeHierarchyItem[]?> PrepareTypeHierarchyAsync(TextDocumentPositionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<TextDocumentPositionParams, TypeHierarchyItem[]?>((p, ct), p => (p.TextDocument, p.Position),
+            async (document, offset, _, ct) => await HierarchyFeature.PrepareTypesAsync(document, offset, ct).ConfigureAwait(false), []));
+
+    public Task<TypeHierarchyItem[]?> TypeHierarchySupertypesAsync(TypeHierarchyParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync<TypeHierarchyItem[]?>(async () =>
+            await HierarchyFeature.SupertypesAsync(_workspace.CurrentSolution, p.Item, ct).ConfigureAwait(false));
+
+    public Task<TypeHierarchyItem[]?> TypeHierarchySubtypesAsync(TypeHierarchyParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync<TypeHierarchyItem[]?>(async () =>
+            await HierarchyFeature.SubtypesAsync(_workspace.CurrentSolution, p.Item, ct).ConfigureAwait(false));
+
+    public Task<Location[]?> GoToBaseAsync(TextDocumentPositionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<TextDocumentPositionParams, Location[]?>((p, ct), p => (p.TextDocument, p.Position),
+            async (document, offset, _, ct) => await HierarchyFeature.BaseAsync(document, offset, ct).ConfigureAwait(false), []));
+
+    public Task<InheritanceMarginItem[]?> InheritanceMarginAsync(InheritanceMarginParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<InheritanceMarginParams, InheritanceMarginItem[]?>((p, ct), p => p.TextDocument, async (document, p, ct) =>
         {
             var text = await document.GetTextAsync(ct).ConfigureAwait(false);
             return await HierarchyFeature.MarginAsync(document, Positions.ToSpan(text, p.Range), ct).ConfigureAwait(false);
-        }, []);
-        OnPosition(Methods.SymbolInfo, json.TextDocumentPositionParams, json.SymbolDetails, p => (p.TextDocument, p.Position),
-            (document, offset, _, ct) => HierarchyFeature.InfoAsync(document, offset, ct), null);
-        OnDocument(Methods.InlineValue, json.InlineValueParams, json.InlineValueArray, p => p.TextDocument, async (document, p, ct) =>
+        }, []));
+
+    public Task<SymbolDetails?> SymbolInfoAsync(TextDocumentPositionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<TextDocumentPositionParams, SymbolDetails?>((p, ct), p => (p.TextDocument, p.Position),
+            (document, offset, _, ct) => HierarchyFeature.InfoAsync(document, offset, ct), null));
+
+    public Task<InlineValue[]?> InlineValueAsync(InlineValueParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<InlineValueParams, InlineValue[]?>((p, ct), p => p.TextDocument, async (document, p, ct) =>
         {
             var text = await document.GetTextAsync(ct).ConfigureAwait(false);
             return await InlineValuesFeature.ValuesAsync(document, Positions.ToSpan(text, p.Range), Positions.ToSpan(text, p.Context.StoppedLocation), ct).ConfigureAwait(false);
-        }, [], semantics: Semantics.Analysis);
-        OnDocument(Methods.InlayHint, json.InlayHintParams, json.InlayHintArray, p => p.TextDocument, async (document, p, ct) =>
+        }, [], semantics: Semantics.Analysis));
+
+    public Task<InlayHint[]?> InlayHintAsync(InlayHintParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<InlayHintParams, InlayHint[]?>((p, ct), p => p.TextDocument, async (document, p, ct) =>
         {
             var text = await document.GetTextAsync(ct).ConfigureAwait(false);
             return await InlayHintsFeature.HintsAsync(document, Positions.ToSpan(text, p.Range), ct).ConfigureAwait(false);
-        }, [], semantics: Semantics.Analysis);
-        OnDocument(Methods.CodeLens, json.CodeLensParams, json.CodeLensArray, p => p.TextDocument,
-            async (document, _, ct) => await CodeLensFeature.LensesAsync(document, ct).ConfigureAwait(false), []);
-        _connection.OnRequest(Methods.CodeLensResolve, json.CodeLens, json.CodeLens, (lens, ct) => CodeLensFeature.ResolveAsync(_workspace.CurrentSolution, lens, ct));
-        OnDocument(Methods.SelectionRange, json.SelectionRangeParams, json.SelectionRangeArray, p => p.TextDocument,
-            async (document, p, ct) => await EditingFeatures.SelectionRangesAsync(document, p.Positions, ct).ConfigureAwait(false), []);
-        OnDocument(Methods.CodeCleanup, json.CodeCleanupParams, json.WorkspaceEdit, p => p.TextDocument,
-            (document, p, ct) => _cleanup.CleanUpAsync(document, p, _workspace.Version, ct), null);
-        OnDocument(Methods.PasteImports, json.PasteImportsParams, json.WorkspaceEdit, p => p.TextDocument, async (document, p, ct) =>
+        }, [], semantics: Semantics.Analysis));
+
+    public Task<CodeLens[]?> CodeLensAsync(CodeLensParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<CodeLensParams, CodeLens[]?>((p, ct), p => p.TextDocument,
+            async (document, _, ct) => await CodeLensFeature.LensesAsync(document, ct).ConfigureAwait(false), []));
+
+    public Task<CodeLens> CodeLensResolveAsync(CodeLens lens, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => CodeLensFeature.ResolveAsync(_workspace.CurrentSolution, lens, ct));
+
+    public Task<SelectionRange[]?> SelectionRangeAsync(SelectionRangeParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<SelectionRangeParams, SelectionRange[]?>((p, ct), p => p.TextDocument,
+            async (document, p, ct) => await EditingFeatures.SelectionRangesAsync(document, p.Positions, ct).ConfigureAwait(false), []));
+
+    public Task<WorkspaceEdit?> CodeCleanupAsync(CodeCleanupParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<CodeCleanupParams, WorkspaceEdit?>((p, ct), p => p.TextDocument,
+            (document, p, ct) => _cleanup.CleanUpAsync(document, p, _workspace.Version, ct), null));
+
+    public Task<WorkspaceEdit?> PasteImportsAsync(PasteImportsParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<PasteImportsParams, WorkspaceEdit?>((p, ct), p => p.TextDocument, async (document, p, ct) =>
         {
             var text = await document.GetTextAsync(ct).ConfigureAwait(false);
             return await PasteImportsFeature.AddAsync(document, Positions.ToSpan(text, p.Range), p.Namespaces ?? [], _workspace.Version, message => Log(MessageType.Log, message), ct).ConfigureAwait(false);
-        }, null);
-        OnPosition(Methods.DocCommentTemplate, json.TextDocumentPositionParams, json.DocCommentTemplate, p => (p.TextDocument, p.Position),
-            async (document, _, p, ct) => await EditingFeatures.TemplateAsync(document, p.Position, ct).ConfigureAwait(false), null);
-        OnPosition(Methods.ReferenceItems, json.TextDocumentPositionParams, json.ReferenceItemsResult, p => (p.TextDocument, p.Position),
-            (document, offset, _, ct) => ReferenceItemsFeature.ReferencesAsync(document, offset, ct), null);
-        OnPosition(Methods.SyntaxTree, json.SyntaxTreeParams, json.SyntaxTreeResult, p => (p.TextDocument, p.Position),
-            (document, offset, _, ct) => SyntaxVisualizerFeature.TreeAsync(document, offset, ct), null);
-        _connection.OnRequest(Methods.CodeMetrics, json.CodeMetricsParams, json.CodeMetricsResult, async (p, ct) =>
+        }, null));
+
+    public Task<DocCommentTemplate?> DocCommentTemplateAsync(TextDocumentPositionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<TextDocumentPositionParams, DocCommentTemplate?>((p, ct), p => (p.TextDocument, p.Position),
+            async (document, _, p, ct) => await EditingFeatures.TemplateAsync(document, p.Position, ct).ConfigureAwait(false), null));
+
+    public Task<ReferenceItemsResult?> ReferenceItemsAsync(TextDocumentPositionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<TextDocumentPositionParams, ReferenceItemsResult?>((p, ct), p => (p.TextDocument, p.Position),
+            (document, offset, _, ct) => ReferenceItemsFeature.ReferencesAsync(document, offset, ct), null));
+
+    public Task<SyntaxTreeResult?> SyntaxTreeAsync(SyntaxTreeParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => PositionAsync<SyntaxTreeParams, SyntaxTreeResult?>((p, ct), p => (p.TextDocument, p.Position),
+            (document, offset, _, ct) => SyntaxVisualizerFeature.TreeAsync(document, offset, ct), null));
+
+    public Task<CodeMetricsResult?> CodeMetricsAsync(CodeMetricsParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync<CodeMetricsResult?>(async () =>
         {
             var solution = _workspace.CurrentSolution;
             ProjectId? project = null;
@@ -331,28 +446,48 @@ internal sealed class LanguageServer : IAsyncDisposable
 
             return await CodeMetricsFeature.MetricsAsync(solution, project, _workspace.MiscellaneousProjectId, ct).ConfigureAwait(false);
         });
-        _connection.OnRequest(Methods.HotReloadStart, json.HotReloadStartParams, json.Boolean, _hotReload.StartAsync);
-        _connection.OnRequest(Methods.HotReloadUpdate, json.HotReloadSessionParams, json.HotReloadUpdateResult, _hotReload.UpdateAsync);
-        _connection.OnRequest(Methods.HotReloadCommit, json.HotReloadSessionParams, json.Boolean, (p, _) => Task.FromResult(_hotReload.Commit(p)));
-        _connection.OnRequest(Methods.HotReloadDiscard, json.HotReloadSessionParams, json.Boolean, (p, _) => Task.FromResult(_hotReload.Discard(p)));
-        _connection.OnRequest(Methods.HotReloadEnd, json.HotReloadSessionParams, json.Boolean, (p, _) => Task.FromResult(_hotReload.End(p.Session)));
-        _connection.OnRequest(Methods.CompileExpression, json.CompileExpressionParams, json.CompileExpressionResult, _expressions.CompileAsync);
-        _connection.OnRequest(Methods.AspNetEndpoints, json.AspNetEndpointsParams, json.AspNetEndpointsResult,
-            (p, ct) => AspNetEndpointsFeature.FindAsync(_workspace.CurrentSolution, p.Project, ct));
-        _connection.OnRequest(Methods.EfContexts, json.EfContextsParams, json.EfDiscoveredContextsResult,
-            (p, ct) => EntityFrameworkFeature.FindAsync(_workspace.CurrentSolution, p.Project, ct));
-        // The Windows Forms designer (M41a, ADR 0073): read InitializeComponent, write the designer's changes, the Toolbox's project components.
-        _connection.OnRequest(Methods.WinFormsRead, json.WinFormsReadParams, json.WinFormsReadResult, (p, ct) =>
+    public Task<bool> HotReloadStartAsync(HotReloadStartParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => _hotReload.StartAsync(p, ct));
+
+    public Task<HotReloadUpdateResult> HotReloadUpdateAsync(HotReloadSessionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => _hotReload.UpdateAsync(p, ct));
+
+    public Task<bool> HotReloadCommitAsync(HotReloadSessionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => Task.FromResult(_hotReload.Commit(p)));
+
+    public Task<bool> HotReloadDiscardAsync(HotReloadSessionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => Task.FromResult(_hotReload.Discard(p)));
+
+    public Task<bool> HotReloadEndAsync(HotReloadSessionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => Task.FromResult(_hotReload.End(p.Session)));
+
+    public Task<CompileExpressionResult> CompileExpressionAsync(CompileExpressionParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => _expressions.CompileAsync(p, ct));
+
+    public Task<AspNetEndpointsResult> AspNetEndpointsAsync(AspNetEndpointsParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => AspNetEndpointsFeature.FindAsync(_workspace.CurrentSolution, p.Project, ct));
+
+    public Task<EfDiscoveredContextsResult> EfContextsAsync(EfContextsParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => EntityFrameworkFeature.FindAsync(_workspace.CurrentSolution, p.Project, ct));
+    // The Windows Forms designer (M41a, ADR 0073): read InitializeComponent, write the designer's changes, the Toolbox's project components.
+    public Task<WinFormsReadResult> WinFormsReadAsync(WinFormsReadParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() =>
             DocumentUris.ToPath(p.TextDocument.Uri) is { } path
                 ? WinForms.WinFormsFeature.ReadAsync(_workspace.CurrentSolution, path, _workspace.OpenText, ct, p.ResourceFiles)
                 : Task.FromResult(new WinFormsReadResult(null, null, false, null, "The designer opens files on disk.", null)));
-        _connection.OnRequest(Methods.WinFormsEdit, json.WinFormsEditParams, json.WinFormsEditResult, (p, ct) =>
+    public Task<WinFormsEditResult> WinFormsEditAsync(WinFormsEditParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() =>
             WinForms.WinFormsFeature.EditAsync(_workspace.CurrentSolution, p, _workspace.OpenText, _workspace.Version, ct));
-        _connection.OnRequest(Methods.WinFormsToolbox, json.WinFormsToolboxParams, json.WinFormsToolboxResult, (p, ct) =>
+    public Task<WinFormsToolboxResult> WinFormsToolboxAsync(WinFormsToolboxParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() =>
             WinForms.WinFormsFeature.ToolboxAsync(_workspace.CurrentSolution, p.Project, ct, p.Assemblies));
-        OnDocument(Methods.XamlLogicalTree, json.XamlLogicalTreeParams, json.XamlLogicalTreeResult, p => p.TextDocument,
+    public Task<XamlLogicalTreeResult> XamlLogicalTreeAsync(XamlLogicalTreeParams p, CancellationToken ct) =>
+        _connection.HandleRequestAsync(() => DocumentAsync<XamlLogicalTreeParams, XamlLogicalTreeResult>((p, ct), p => p.TextDocument,
             (_, _, _) => Task.FromResult<XamlLogicalTreeResult?>(null), new XamlLogicalTreeResult([]),
-            (xaml, _, _) => Task.FromResult<XamlLogicalTreeResult?>(new XamlLogicalTreeResult(Xaml.XamlAnalysis.LogicalTree(xaml))));
+            (xaml, _, _) => Task.FromResult<XamlLogicalTreeResult?>(new XamlLogicalTreeResult(Xaml.XamlAnalysis.LogicalTree(xaml)))));
+
+    public void SqlContext(SqlContextParams parameters)
+    {
     }
 
     private void ApplySettings(JsonElement settings)
@@ -377,7 +512,7 @@ internal sealed class LanguageServer : IAsyncDisposable
     private void ProjectsChanged()
     {
         _hotReload.ProjectsChanged();
-        _ = Notify(Methods.WorkspaceStatus, new WorkspaceStatusParams(WorkspaceStates.Loading, _workspace.ProjectCount, 0), ProtocolJsonContext.Default.WorkspaceStatusParams);
+        _ = Notify(() => _client.WorkspaceStatus(new WorkspaceStatusParams(WorkspaceStates.Loading, _workspace.ProjectCount, 0)));
 
         // Open documents may have moved between projects, or their references changed.
         foreach (var path in _workspace.OpenPaths)
@@ -427,10 +562,8 @@ internal sealed class LanguageServer : IAsyncDisposable
     /// A request about a position in a document. The solution is read when the request arrives. In a Razor file, the
     /// request goes to <paramref name="razor"/> (ADR 0023) with the file's mapping to its generated C#.
     /// </summary>
-    private void OnPosition<TParams, TResult>(
-        string method,
-        JsonTypeInfo<TParams> paramsInfo,
-        JsonTypeInfo<TResult> resultInfo,
+    private async Task<TResult> PositionAsync<TParams, TResult>(
+        (TParams Parameters, CancellationToken CancellationToken) request,
         Func<TParams, (TextDocumentIdentifier Document, Position Position)> where,
         Func<Document, int, TParams, CancellationToken, Task<TResult?>> handler,
         TResult? empty,
@@ -438,44 +571,40 @@ internal sealed class LanguageServer : IAsyncDisposable
         Func<Xaml.XamlContext, int, TParams, CancellationToken, Task<TResult?>>? xaml = null,
         Semantics semantics = Semantics.Workspace)
     {
-        _connection.OnRequest(method, paramsInfo, resultInfo, async (p, ct) =>
+        var (p, ct) = request;
+        var (identifier, position) = where(p);
+        var solution = await SolutionForAsync(identifier, semantics, ct).ConfigureAwait(false);
+        if (DocumentUris.ToPath(identifier.Uri) is { } xamlPath && Xaml.XamlContext.IsXaml(xamlPath))
         {
-            var (identifier, position) = where(p);
-            var solution = await SolutionForAsync(identifier, semantics, ct).ConfigureAwait(false);
-            if (DocumentUris.ToPath(identifier.Uri) is { } xamlPath && Xaml.XamlContext.IsXaml(xamlPath))
+            // Avalonia XAML (ADR 0047): its own features, never C#'s on a Miscellaneous File.
+            var context = xaml is null ? null : await Xaml.XamlContext.CreateAsync(solution, xamlPath, _workspace.OpenText(xamlPath), ct).ConfigureAwait(false);
+            if (context is not null)
             {
-                // Avalonia XAML (ADR 0047): its own features, never C#'s on a Miscellaneous File.
-                var context = xaml is null ? null : await Xaml.XamlContext.CreateAsync(solution, xamlPath, _workspace.OpenText(xamlPath), ct).ConfigureAwait(false);
-                if (context is not null)
-                {
-                    ExplainXaml(context, solution);
-                }
-
-                return context is not null ? await xaml!(context, context.OffsetOf(position), p, ct).ConfigureAwait(false) ?? empty! : empty!;
+                ExplainXaml(context, solution);
             }
 
-            if (razor is not null && DocumentUris.ToPath(identifier.Uri) is { } path && Razor.RazorFiles.IsRazor(path))
-            {
-                return await Razor.RazorMapping.CreateAsync(solution, path, ct).ConfigureAwait(false) is { } mapping
-                    ? await razor(mapping, Positions.ToOffset(mapping.RazorText, position), p, ct).ConfigureAwait(false) ?? empty!
-                    : empty!;
-            }
+            return context is not null ? await xaml!(context, context.OffsetOf(position), p, ct).ConfigureAwait(false) ?? empty! : empty!;
+        }
 
-            if (await WorkspaceManager.FindDocumentAsync(solution, identifier.Uri, ct).ConfigureAwait(false) is not { } document)
-            {
-                return empty!;
-            }
+        if (razor is not null && DocumentUris.ToPath(identifier.Uri) is { } path && Razor.RazorFiles.IsRazor(path))
+        {
+            return await Razor.RazorMapping.CreateAsync(solution, path, ct).ConfigureAwait(false) is { } mapping
+                ? await razor(mapping, Positions.ToOffset(mapping.RazorText, position), p, ct).ConfigureAwait(false) ?? empty!
+                : empty!;
+        }
+
+        if (await WorkspaceManager.FindDocumentAsync(solution, identifier.Uri, ct).ConfigureAwait(false) is not { } document)
+        {
+            return empty!;
+        }
 
 
-            var text = await document.GetTextAsync(ct).ConfigureAwait(false);
-            return await handler(document, Positions.ToOffset(text, position), p, ct).ConfigureAwait(false) ?? empty!;
-        });
+        var text = await document.GetTextAsync(ct).ConfigureAwait(false);
+        return await handler(document, Positions.ToOffset(text, position), p, ct).ConfigureAwait(false) ?? empty!;
     }
 
-    private void OnDocument<TParams, TResult>(
-        string method,
-        JsonTypeInfo<TParams> paramsInfo,
-        JsonTypeInfo<TResult> resultInfo,
+    private async Task<TResult> DocumentAsync<TParams, TResult>(
+        (TParams Parameters, CancellationToken CancellationToken) request,
         Func<TParams, TextDocumentIdentifier> where,
         Func<Document, TParams, CancellationToken, Task<TResult?>> handler,
         TResult? empty,
@@ -486,66 +615,64 @@ internal sealed class LanguageServer : IAsyncDisposable
         Func<Document, TParams, CancellationToken, Task<TResult?>>? cold = null,
         Func<TResult, bool>? answered = null)
     {
+        var (p, ct) = request;
         // The full answer a cold request answered from the syntax while it kept computing, by file: the request after it
         // (the client's at once, M66) takes it when it asks for the same range of the same text, instead of computing it
         // again beside it (the request's token source is disposed with its answer, not cancelled, so it runs on).
-        var computing = cold is null ? null : new System.Collections.Concurrent.ConcurrentDictionary<string, (TParams Params, VersionStamp Text, Task<TResult> Full)>(Paths.Comparer);
-        _connection.OnRequest(method, paramsInfo, resultInfo, async (p, ct) =>
+        var computing = cold is null ? null : DocumentRequestState<TParams, TResult>.Computing.GetValue(this, static _ => new(Paths.Comparer));
+        if (cold is null || _coldWait is not { } coldWait || DocumentUris.ToPath(where(p).Uri) is not { } path || !path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
         {
-            if (cold is null || _coldWait is not { } coldWait || DocumentUris.ToPath(where(p).Uri) is not { } path || !path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            return await AnswerAsync(p, ct).ConfigureAwait(false);
+        }
+
+        // A C# file's first answer (its colors): what its syntax gives when the full answer, which needs the
+        // project's compilation, isn't there within a moment of the open, and the one after waits for the full answer.
+        path = Path.GetFullPath(path);
+        if (_coldAnswers.TryAdd(path, ColdAnswer.Partial))
+        {
+            var full = s_holdColdFull is { } hold ? HeldAsync(hold, p, ct) : AnswerAsync(p, ct);
+            var quick = await Task.WhenAny(full, Task.Delay(coldWait, CancellationToken.None)).ConfigureAwait(false) == full && full.IsCompletedSuccessfully;
+            if (quick && answered!(full.Result))
             {
-                return await AnswerAsync(p, ct).ConfigureAwait(false);
+                _coldAnswers[path] = ColdAnswer.Full;
+                return full.Result;
             }
 
-            // A C# file's first answer (its colors): what its syntax gives when the full answer, which needs the
-            // project's compilation, isn't there within a moment of the open, and the one after waits for the full answer.
-            path = Path.GetFullPath(path);
-            if (_coldAnswers.TryAdd(path, ColdAnswer.Partial))
+            // The syntax's answer, unless the full one lands first: on a fast machine it comes soon after the wait, and
+            // the syntax's (a parse of its own) would then hold it back by its time and the client's next request
+            // (CI's same-runner A/B, run 45531093514: full colors 5 to 7% later on Linux).
+            var syntactic = SyntacticAsync(p, ct);
+            if (await Task.WhenAny(full, syntactic).ConfigureAwait(false) == full && full.IsCompletedSuccessfully && answered!(full.Result))
             {
-                var full = s_holdColdFull is { } hold ? HeldAsync(hold, p, ct) : AnswerAsync(p, ct);
-                var quick = await Task.WhenAny(full, Task.Delay(coldWait, CancellationToken.None)).ConfigureAwait(false) == full && full.IsCompletedSuccessfully;
-                if (quick && answered!(full.Result))
-                {
-                    _coldAnswers[path] = ColdAnswer.Full;
-                    return full.Result;
-                }
-
-                // The syntax's answer, unless the full one lands first: on a fast machine it comes soon after the wait, and
-                // the syntax's (a parse of its own) would then hold it back by its time and the client's next request
-                // (CI's same-runner A/B, run 45531093514: full colors 5 to 7% later on Linux).
-                var syntactic = SyntacticAsync(p, ct);
-                if (await Task.WhenAny(full, syntactic).ConfigureAwait(false) == full && full.IsCompletedSuccessfully && answered!(full.Result))
-                {
-                    _ = syntactic.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-                    _coldAnswers[path] = ColdAnswer.Full;
-                    return full.Result;
-                }
-
-                if (await syntactic.ConfigureAwait(false) is ({ } partial, var text))
-                {
-                    _ = full.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-                    computing![path] = (p, text, full);
-                    return partial;
-                }
-
-                _coldAnswers.TryRemove(path, out _);
-                var result = await full.ConfigureAwait(false);
-                if (answered!(result))
-                {
-                    _coldAnswers[path] = ColdAnswer.Full;
-                }
-
-                return result;
+                _ = syntactic.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                _coldAnswers[path] = ColdAnswer.Full;
+                return full.Result;
             }
 
-            var answer = await FullAsync(path, p, ct).ConfigureAwait(false);
-            if (answered!(answer))
+            if (await syntactic.ConfigureAwait(false) is ({ } partial, var text))
+            {
+                _ = full.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                computing![path] = (p, text, full);
+                return partial;
+            }
+
+            _coldAnswers.TryRemove(path, out _);
+            var result = await full.ConfigureAwait(false);
+            if (answered!(result))
             {
                 _coldAnswers[path] = ColdAnswer.Full;
             }
 
-            return answer;
-        });
+            return result;
+        }
+
+        var answer = await FullAsync(path, p, ct).ConfigureAwait(false);
+        if (answered!(answer))
+        {
+            _coldAnswers[path] = ColdAnswer.Full;
+        }
+
+        return answer;
 
         // The cold request's full answer, held back (CODALUS_LSHOST_HOLD_COLD_FULL_MS, tests only).
         async Task<TResult> HeldAsync(TimeSpan hold, TParams p, CancellationToken ct)
@@ -610,6 +737,19 @@ internal sealed class LanguageServer : IAsyncDisposable
                 : empty!;
         }
     }
+
+    private static class DocumentRequestState<TParams, TResult>
+    {
+        internal static readonly System.Runtime.CompilerServices.ConditionalWeakTable<LanguageServer,
+            System.Collections.Concurrent.ConcurrentDictionary<string, (TParams Params, VersionStamp Text, Task<TResult> Full)>> Computing = new();
+    }
+
+    private void Receive(Action action) =>
+        _connection.ReceiveNotification(() =>
+        {
+            action();
+            return Task.CompletedTask;
+        });
 
     /// <summary>
     /// How long a C# file's first token request waits for the full answer before it answers from the syntax: the
@@ -719,11 +859,11 @@ internal sealed class LanguageServer : IAsyncDisposable
         return new SourceGeneratedText(text.ToString(), generated.HintName, generator);
     }
 
-    private Task Notify<T>(string method, T parameters, JsonTypeInfo<T> info)
+    private Task Notify(Action notification)
     {
         try
         {
-            return _connection.NotifyAsync(method, parameters, info, CancellationToken.None);
+            return _connection.SendAsync(notification);
         }
         catch (Exception ex) when (ex is JsonRpcConnectionLostException or ObjectDisposedException)
         {
@@ -734,7 +874,7 @@ internal sealed class LanguageServer : IAsyncDisposable
     private void Log(int type, string message)
     {
         Console.Error.WriteLine(message);
-        _ = Notify(Methods.LogMessage, new LogMessageParams(type, message), ProtocolJsonContext.Default.LogMessageParams);
+        _ = Notify(() => _client.LogMessage(new LogMessageParams(type, message)));
     }
 
     /// <summary>The loading warm-up (tests).</summary>

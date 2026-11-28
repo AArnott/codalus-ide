@@ -87,13 +87,13 @@ public sealed class LanguageModelService : ILanguageModelSink
     // ------------------------------------------------------------------ requests
 
     public async Task<IReadOnlyList<LanguageModelDto>> GetModelsAsync(string providerId, CancellationToken cancellationToken) =>
-        (await InvokeAsync(providerId, LanguageModelMethods.Models, new LanguageModelProviderIdParams(providerId), PluginJsonContext.Default.LanguageModelProviderIdParams, PluginJsonContext.Default.LanguageModelsResult, cancellationToken).ConfigureAwait(false)).Models;
+        (await InvokeAsync(providerId, (rpc, rpcCancellationToken) => rpc.Attach<IPluginLanguageModelsRpc>().LanguageModelModelsAsync(new LanguageModelProviderIdParams(providerId), rpcCancellationToken), cancellationToken).ConfigureAwait(false)).Models;
 
     public Task<LanguageModelStatusDto> GetStatusAsync(string providerId, CancellationToken cancellationToken) =>
-        InvokeAsync(providerId, LanguageModelMethods.Status, new LanguageModelProviderIdParams(providerId), PluginJsonContext.Default.LanguageModelProviderIdParams, PluginJsonContext.Default.LanguageModelStatusDto, cancellationToken);
+        InvokeAsync(providerId, (rpc, rpcCancellationToken) => rpc.Attach<IPluginLanguageModelsRpc>().LanguageModelStatusAsync(new LanguageModelProviderIdParams(providerId), rpcCancellationToken), cancellationToken);
 
     public Task<LanguageModelStatusDto> ConfigureAsync(string providerId, CancellationToken cancellationToken) =>
-        InvokeAsync(providerId, LanguageModelMethods.Configure, new LanguageModelProviderIdParams(providerId), PluginJsonContext.Default.LanguageModelProviderIdParams, PluginJsonContext.Default.LanguageModelStatusDto, cancellationToken);
+        InvokeAsync(providerId, (rpc, rpcCancellationToken) => rpc.Attach<IPluginLanguageModelsRpc>().LanguageModelConfigureAsync(new LanguageModelProviderIdParams(providerId), rpcCancellationToken), cancellationToken);
 
     /// <summary>
     /// Sends a chat and reports its parts in order on the thread they arrive on; completes once every part was reported.
@@ -114,13 +114,7 @@ public sealed class LanguageModelService : ILanguageModelSink
         _chats[requestId] = stream;
         try
         {
-            var result = await InvokeAsync(
-                providerId,
-                LanguageModelMethods.Chat,
-                new ChatParams(providerId, requestId, modelId, [.. messages], tools is null ? null : [.. tools], maxOutputTokens, null, options is null ? null : new Dictionary<string, string>(options)),
-                PluginJsonContext.Default.ChatParams,
-                PluginJsonContext.Default.ChatResultDto,
-                cancellationToken).ConfigureAwait(false);
+            var result = await InvokeAsync(providerId, (rpc, rpcCancellationToken) => rpc.Attach<IPluginLanguageModelsRpc>().LanguageModelChatAsync(new ChatParams(providerId, requestId, modelId, [.. messages], tools is null ? null : [.. tools], maxOutputTokens, null, options is null ? null : new Dictionary<string, string>(options)), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
             await stream.WaitForAsync(result.PartCount, LatePartsTimeout, cancellationToken).ConfigureAwait(false);
             return result;
         }
@@ -130,18 +124,15 @@ public sealed class LanguageModelService : ILanguageModelSink
         }
     }
 
-    private async Task<TResult> InvokeAsync<TParams, TResult>(
+    private async Task<TResult> InvokeAsync<TResult>(
         string providerId,
-        string method,
-        TParams parameters,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TParams> paramsInfo,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> resultInfo,
+        Func<JsonRpcConnection, CancellationToken, Task<TResult>> operation,
         CancellationToken cancellationToken)
     {
         var connection = await ConnectAsync(providerId, cancellationToken).ConfigureAwait(false);
         try
         {
-            return await connection.InvokeAsync(method, parameters, paramsInfo, resultInfo, cancellationToken).ConfigureAwait(false);
+            return await connection.InvokeAsync(operation, cancellationToken).ConfigureAwait(false);
         }
         catch (JsonRpcRemoteException ex)
         {

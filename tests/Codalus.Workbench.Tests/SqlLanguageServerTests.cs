@@ -46,7 +46,7 @@ public sealed class SqlLanguageServerTests : IAsyncLifetime
         Assert.True(File.Exists(DataHostTests.HostPath), $"Data host not built: {DataHostTests.HostPath}");
         Directory.CreateDirectory(_root);
         _languages.Register(new LanguageDefinition("sql", "SQL") { Extensions = [".sql"] });
-        _servers.Register(new LanguageServiceDescriptor("sql", "SQL", [], null, () => ProcessLaunchInfo.FromPath(DataHostTests.HostPath, "--lsp")) { Languages = ["sql"] });
+        _servers.Register(new LanguageServiceDescriptor("sql", "SQL", [], null, () => ProcessLaunchInfo.Host(DataHostTests.HostPath, "--lsp")) { Languages = ["sql"] });
         _service = new LanguageService(_servers, _solutions, languages: _languages);
         return ValueTask.CompletedTask;
     }
@@ -138,6 +138,21 @@ public sealed class SqlLanguageServerTests : IAsyncLifetime
         Assert.Contains("CategoryId", hover!.Contents.Value, StringComparison.Ordinal);
         var column = await client.HoverAsync(uri, End(text, "JOIN sales.Orders o ON 1 = 1\nSELECT  FROM Cat"), Timeout());
         Assert.Contains("Title", column!.Contents.Value, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Document_changes_and_close_are_visible_to_the_next_request()
+    {
+        var (_, uri, client) = await OpenAsync("ordered.sql", "SELECT p. FROM Products p", "sqlserver");
+        var changed = "SELECT c. FROM Categories c";
+        await client.DidChangeTextAsync(uri, ++_version, () => changed, Timeout());
+
+        var completion = await client.CompletionAsync(uri, End(changed, "SELECT c."), null, Timeout());
+        Assert.Equal(["CategoryId", "Title"], completion.Items.Select(item => item.Label));
+
+        await client.DidCloseAsync(uri, Timeout());
+        Assert.Null(await client.HoverAsync(uri, new Position(0, 16), Timeout()));
+        Assert.Empty((await client.CompletionAsync(uri, new Position(0, 9), null, Timeout())).Items);
     }
 
     [Fact]

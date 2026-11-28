@@ -16,28 +16,6 @@ public sealed partial class RemoteServer
 {
     private CancellationTokenSource? _portWatch;
 
-    private void RegisterPorts()
-    {
-        connection.OnRequest(RemoteMethods.ListPorts, Json.EmptyResult, Json.PortsResult, (_, _) => Task.FromResult(new PortsResult(ListeningPorts())));
-        connection.OnRequest(RemoteMethods.WatchPorts, Json.WatchPortsParams, Json.EmptyResult, (p, ct) =>
-        {
-            Interlocked.Exchange(ref _portWatch, null)?.Cancel();
-            if (p.Enabled)
-            {
-                var watch = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-                _portWatch = watch;
-                _ = WatchPortsAsync(TimeSpan.FromMilliseconds(Math.Clamp(p.IntervalMilliseconds, 200, 60000)), watch.Token);
-            }
-
-            return Task.FromResult(new EmptyResult());
-        });
-        connection.OnRequest(RemoteMethods.OpenTunnel, Json.TunnelParams, Json.EmptyResult, async (p, ct) =>
-        {
-            await OpenTunnelAsync(p, ct).ConfigureAwait(false);
-            return new EmptyResult();
-        });
-    }
-
     private async Task WatchPortsAsync(TimeSpan interval, CancellationToken cancellationToken)
     {
         string? last = null;
@@ -50,7 +28,7 @@ public sealed partial class RemoteServer
                 if (key != last)
                 {
                     last = key;
-                    await Notify(RemoteMethods.PortsChanged, new PortsResult(ports), Json.PortsResult).ConfigureAwait(false);
+                    await Notify(() => connection.Attach<IRemoteClient>().PortsChanged(new PortsResult(ports))).ConfigureAwait(false);
                 }
 
                 await Task.Delay(interval, cancellationToken).ConfigureAwait(false);
@@ -62,6 +40,28 @@ public sealed partial class RemoteServer
     }
 
     /// <summary>TCP ports in the LISTEN state: <c>/proc/net/tcp*</c> on Linux (with their processes when they are the user's), <c>lsof</c> on macOS, the OS's table elsewhere.</summary>
+    public Task<PortsResult> ListPortsAsync(EmptyResult parameters, CancellationToken cancellationToken) =>
+        Task.FromResult(new PortsResult(ListeningPorts()));
+
+    public Task<EmptyResult> WatchPortsAsync(WatchPortsParams parameters, CancellationToken cancellationToken)
+    {
+            Interlocked.Exchange(ref _portWatch, null)?.Cancel();
+            if (parameters.Enabled)
+            {
+                var watch = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+                _portWatch = watch;
+                _ = WatchPortsAsync(TimeSpan.FromMilliseconds(Math.Clamp(parameters.IntervalMilliseconds, 200, 60000)), watch.Token);
+            }
+
+            return Task.FromResult(new EmptyResult());
+        }
+
+    public async Task<EmptyResult> OpenTunnelAsync(TunnelParams parameters, CancellationToken cancellationToken)
+    {
+            await OpenTunnelCoreAsync(parameters, cancellationToken).ConfigureAwait(false);
+            return new EmptyResult();
+        }
+
     internal static IReadOnlyList<ListeningPort> ListeningPorts()
     {
         List<ListeningPort> ports;
@@ -201,7 +201,7 @@ public sealed partial class RemoteServer
         return ports;
     }
 
-    private async Task OpenTunnelAsync(TunnelParams p, CancellationToken cancellationToken)
+    private async Task OpenTunnelCoreAsync(TunnelParams p, CancellationToken cancellationToken)
     {
         var client = new TcpClient { NoDelay = true };
         try

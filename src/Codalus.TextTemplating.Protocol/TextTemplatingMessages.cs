@@ -1,11 +1,10 @@
-using System.Text.Json.Serialization;
 
 namespace Codalus.TextTemplating.Protocol;
 
-/// <summary>Shell ↔ <c>codalus-t4host</c> (ADR 0035): JSON-RPC 2.0 with LSP framing over stdio.</summary>
+/// <summary>Shell ↔ <c>codalus-t4host</c> (ADR 0035): Nerdbank.JsonRpc with MessagePack over stdio.</summary>
 public static class TextTemplatingMethods
 {
-    public const string ProtocolVersion = "0.1";
+    public const string ProtocolVersion = "1.0";
 
     public const string Initialize = "initialize";
     public const string Transform = "t4/transform";
@@ -32,11 +31,3 @@ public sealed record T4TransformResult(string? Output, string Extension, T4Diagn
 public sealed record T4Diagnostic(bool IsWarning, string Message, string? File, int Line, int Column);
 
 public sealed record T4Empty;
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(T4InitializeParams))]
-[JsonSerializable(typeof(T4InitializeResult))]
-[JsonSerializable(typeof(T4TransformParams))]
-[JsonSerializable(typeof(T4TransformResult))]
-[JsonSerializable(typeof(T4Empty))]
-public sealed partial class TextTemplatingJsonContext : JsonSerializerContext;

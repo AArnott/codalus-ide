@@ -1,7 +1,8 @@
 using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 using Codalus.LanguageServices.Protocol;
 using Codalus.Rpc;
+using Nerdbank.JsonRpc;
+using PolyType;
 
 namespace Codalus.LanguageServices.Client;
 
@@ -51,11 +52,12 @@ public sealed class LanguageHostClient : IAsyncDisposable
     private readonly string _clientName;
     private JsonElement? _settings;
 
-    public LanguageHostClient(string name, ProcessLaunchInfo launch, string clientName = "codalus", SupervisionPolicy? policy = null)
+    public LanguageHostClient(string name, ProcessLaunchInfo launch, string clientName = "codalus", SupervisionPolicy? policy = null, JsonRpcFraming? framing = null)
     {
         _clientName = clientName;
         _process = new SupervisedProcess(name, launch, policy)
         {
+            Framing = framing ?? launch.RpcFraming,
             ConfigureConnection = Configure,
             Initialize = InitializeAsync,
         };
@@ -189,88 +191,112 @@ public sealed class LanguageHostClient : IAsyncDisposable
 
     private void Configure(JsonRpcConnection connection)
     {
-        var json = ProtocolJsonContext.Default;
         connection.Slow += (_, message) => Log?.Invoke(this, message);
-        connection.OnNotification(Methods.PublishDiagnostics, json.JsonElement, raw =>
+        connection.IncomingResultNormalizer = LspNormalizer.Result;
+        connection.IncomingParametersNormalizer = (method, parameters) =>
+            method == Methods.PublishDiagnostics ? LspNormalizer.PublishDiagnostics(parameters) : parameters;
+        _ = connection.Attach<ILanguageServerRpc>();
+        connection.AddRpcTarget<ILanguageClientRpc>(new ClientTarget(this, connection));
+        foreach (var accepted in s_acceptedRequests.Concat(AcceptedRequests).Distinct(StringComparer.Ordinal))
         {
-            if (LspNormalizer.PublishDiagnostics(raw).Deserialize(json.PublishDiagnosticsParams) is { } p)
-            {
-                Diagnostics?.Invoke(this, p);
-            }
-        });
-
-        // Requests and notifications other servers send to any LSP client.
-        connection.OnRequest("workspace/configuration", (parameters, _) =>
-        {
-            var items = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("items", out var i) && i.ValueKind == JsonValueKind.Array ? i : default;
-            var values = new List<string>();
-            foreach (var item in items.ValueKind == JsonValueKind.Array ? items.EnumerateArray() : default)
-            {
-                var section = item.ValueKind == JsonValueKind.Object && item.TryGetProperty("section", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
-                var scope = item.ValueKind == JsonValueKind.Object && item.TryGetProperty("scopeUri", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
-                values.Add((ScopedConfigurationProvider?.Invoke(section, scope) ?? ConfigurationProvider?.Invoke(section)) is { } value ? value.GetRawText() : "null");
-            }
-
-            using var document = JsonDocument.Parse("[" + string.Join(',', values) + "]");
-            return Task.FromResult<JsonElement?>(document.RootElement.Clone());
-        });
-        connection.OnRequest("codalus/msbuild/property", async (parameters, ct) =>
-        {
-            if (PropertyEvaluator is not { } evaluate
-                || !parameters.TryGetProperty("project", out var project) || project.ValueKind != JsonValueKind.String
-                || !parameters.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String
-                || await evaluate(project.GetString()!, name.GetString()!, ct).ConfigureAwait(false) is not { } result)
-            {
-                return null;
-            }
-
-            var node = new System.Text.Json.Nodes.JsonObject { ["value"] = result.Value, ["origin"] = result.Origin };
-            using var document = JsonDocument.Parse(node.ToJsonString());
-            return document.RootElement.Clone();
-        });
-        foreach (var accepted in s_acceptedRequests)
-        {
-            connection.OnRequest(accepted, (_, _) => Task.FromResult<JsonElement?>(null));
+            var log = AcceptedRequests.Contains(accepted, StringComparer.Ordinal);
+            connection.AddRpcTarget<ILanguageExtensionRpc>(new ExtensionTarget(this, connection, accepted, log),
+                Shape<ILanguageExtensionRpc>(), new JsonRpcTargetOptions { MethodNameTransform = _ => accepted });
         }
 
-        connection.OnRequest("workspace/applyEdit", async (parameters, _) =>
-        {
-            var applied = false;
-            if (parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("edit", out var raw) && raw.ValueKind == JsonValueKind.Object
-                && LspNormalizer.WorkspaceEdit(raw).Deserialize(json.WorkspaceEdit) is { } edit && ApplyEditHandler is { } apply)
-            {
-                applied = await apply(edit).ConfigureAwait(false);
-            }
+    }
 
-            using var result = JsonDocument.Parse(applied ? """{"applied":true}""" : """{"applied":false}""");
-            return result.RootElement.Clone();
-        });
-        connection.OnRequest("workspace/diagnostic/refresh", (_, _) =>
-        {
-            DiagnosticsRefreshRequested?.Invoke(this, EventArgs.Empty);
-            return Task.FromResult<JsonElement?>(null);
-        });
+    private static ITypeShape<T> Shape<T>() where T : IShapeable<T> => T.GetTypeShape();
 
-        foreach (var accepted in AcceptedRequests)
-        {
-            // A server's own requests (ESLint: no library, no configuration) say what it couldn't do: logged.
-            connection.OnRequest(accepted, (parameters, _) =>
+    private sealed class ExtensionTarget(LanguageHostClient client, JsonRpcConnection connection, string method, bool log) : ILanguageExtensionRpc
+    {
+        public Task<JsonElement?> InvokeAsync(JsonElement parameters, CancellationToken cancellationToken) =>
+            connection.HandleRequestAsync(() =>
             {
-                Log?.Invoke(this, $"{accepted}: {(parameters.ValueKind == JsonValueKind.Undefined ? string.Empty : parameters.GetRawText())}");
+                if (log)
+                {
+                    client.Log?.Invoke(client, $"{method}: {(parameters.ValueKind == JsonValueKind.Undefined ? string.Empty : parameters.GetRawText())}");
+                }
+
                 return Task.FromResult<JsonElement?>(null);
             });
+    }
+
+    private sealed class ClientTarget(LanguageHostClient client, JsonRpcConnection connection) : ILanguageClientRpc
+    {
+        public void PublishDiagnostics(PublishDiagnosticsParams parameters) => Receive(() => client.Diagnostics?.Invoke(client, parameters));
+
+        public void WorkspaceStatus(WorkspaceStatusParams parameters) => Receive(() => client.WorkspaceStatus?.Invoke(client, parameters));
+
+        public void LogMessage(LogMessageParams parameters) => Receive(() => client.Log?.Invoke(client, parameters.Message));
+
+        public void ShowMessage(LogMessageParams parameters) => LogMessage(parameters);
+
+        public void Progress(JsonElement parameters)
+        {
         }
 
-        connection.OnRequest("window/showMessageRequest", (parameters, _) =>
+        public void Telemetry(JsonElement parameters)
         {
-            Log?.Invoke(this, parameters.TryGetProperty("message", out var m) ? m.GetString() ?? string.Empty : string.Empty);
-            return Task.FromResult<JsonElement?>(null);
-        });
-        connection.OnNotification("window/showMessage", json.LogMessageParams, p => Log?.Invoke(this, p.Message));
-        connection.OnNotification("$/progress", json.JsonElement, _ => { });
-        connection.OnNotification("telemetry/event", json.JsonElement, _ => { });
-        connection.OnNotification(Methods.WorkspaceStatus, json.WorkspaceStatusParams, p => WorkspaceStatus?.Invoke(this, p));
-        connection.OnNotification(Methods.LogMessage, json.LogMessageParams, p => Log?.Invoke(this, p.Message));
+        }
+
+        public Task<JsonElement?> ConfigurationAsync(JsonElement parameters, CancellationToken cancellationToken) =>
+            connection.HandleRequestAsync(() =>
+            {
+                var items = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("items", out var i) && i.ValueKind == JsonValueKind.Array ? i : default;
+                var values = new List<string>();
+                foreach (var item in items.ValueKind == JsonValueKind.Array ? items.EnumerateArray() : default)
+                {
+                    var section = item.ValueKind == JsonValueKind.Object && item.TryGetProperty("section", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
+                    var scope = item.ValueKind == JsonValueKind.Object && item.TryGetProperty("scopeUri", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
+                    values.Add((client.ScopedConfigurationProvider?.Invoke(section, scope) ?? client.ConfigurationProvider?.Invoke(section)) is { } value ? value.GetRawText() : "null");
+                }
+
+                using var document = JsonDocument.Parse("[" + string.Join(',', values) + "]");
+                return Task.FromResult<JsonElement?>(document.RootElement.Clone());
+            });
+
+        public Task<EvaluatedPropertyResult?> EvaluatePropertyAsync(EvaluatePropertyParams parameters, CancellationToken cancellationToken) =>
+            connection.HandleRequestAsync(async () =>
+                client.PropertyEvaluator is { } evaluate
+                && await evaluate(parameters.Project, parameters.Name, cancellationToken).ConfigureAwait(false) is { } result
+                    ? new EvaluatedPropertyResult(result.Value, result.Origin)
+                    : null);
+
+        public Task<JsonElement?> ApplyEditAsync(JsonElement parameters, CancellationToken cancellationToken) =>
+            connection.HandleRequestAsync(async () =>
+            {
+                var applied = false;
+                if (parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("edit", out var raw) && raw.ValueKind == JsonValueKind.Object
+                    && LspNormalizer.WorkspaceEdit(raw).Deserialize(ProtocolJsonContext.Default.WorkspaceEdit) is { } edit && client.ApplyEditHandler is { } apply)
+                {
+                    applied = await apply(edit).ConfigureAwait(false);
+                }
+
+                using var result = JsonDocument.Parse(applied ? """{"applied":true}""" : """{"applied":false}""");
+                return (JsonElement?)result.RootElement.Clone();
+            });
+
+        public Task<JsonElement?> DiagnosticRefreshAsync(EmptyObject? parameters, CancellationToken cancellationToken) =>
+            connection.HandleRequestAsync(() =>
+            {
+                client.DiagnosticsRefreshRequested?.Invoke(client, EventArgs.Empty);
+                return Task.FromResult<JsonElement?>(null);
+            });
+
+        public Task<JsonElement?> ShowMessageRequestAsync(JsonElement parameters, CancellationToken cancellationToken) =>
+            connection.HandleRequestAsync(() =>
+            {
+                client.Log?.Invoke(client, parameters.TryGetProperty("message", out var m) ? m.GetString() ?? string.Empty : string.Empty);
+                return Task.FromResult<JsonElement?>(null);
+            });
+
+        private void Receive(Action action) =>
+            connection.ReceiveNotification(() =>
+            {
+                action();
+                return Task.CompletedTask;
+            });
     }
 
     private static string WithSyntacticTokens(string capabilities, TimeSpan wait)
@@ -287,25 +313,16 @@ public sealed class LanguageHostClient : IAsyncDisposable
 
     private async Task InitializeAsync(JsonRpcConnection connection, bool isRestart, CancellationToken cancellationToken)
     {
-        var json = ProtocolJsonContext.Default;
+        var server = connection.Attach<ILanguageServerRpc>();
         using var capabilities = JsonDocument.Parse(SyntacticTokensWait is { } wait ? WithSyntacticTokens(ClientCapabilities, wait) : ClientCapabilities);
-        var parameters = JsonSerializer.SerializeToElement(
-            new InitializeParams(Environment.ProcessId, new ClientInfo(_clientName, null), RootUri, capabilities.RootElement.Clone(), InitializationOptions ?? _settings),
-            json.InitializeParams);
-        if (RootUri is not null)
+        var parameters = new InitializeParams(Environment.ProcessId, new ClientInfo(_clientName, null), RootUri, capabilities.RootElement.Clone(), InitializationOptions ?? _settings)
         {
-            // workspaceFolders isn't in the narrowed InitializeParams; add it to the JSON.
-            var node = System.Text.Json.Nodes.JsonNode.Parse(parameters.GetRawText())!;
-            node["workspaceFolders"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["uri"] = RootUri, ["name"] = Path.GetFileName(RootUri.TrimEnd('/')) });
-            using var withFolders = JsonDocument.Parse(node.ToJsonString());
-            parameters = withFolders.RootElement.Clone();
-        }
-
-        var raw = await connection.InvokeRawAsync(Methods.Initialize, parameters, cancellationToken).ConfigureAwait(false);
-        var result = LspNormalizer.Result(Methods.Initialize, raw).Deserialize(json.InitializeResult)
+            WorkspaceFolders = RootUri is { } root ? [new WorkspaceFolder(root, Path.GetFileName(root.TrimEnd('/')))] : null,
+        };
+        var result = await connection.SendAsync(() => server.InitializeAsync(parameters, cancellationToken), cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The language server returned no capabilities.");
         Capabilities = result.Capabilities;
-        await connection.NotifyAsync(Methods.Initialized, new EmptyObject(), json.EmptyObject, cancellationToken).ConfigureAwait(false);
+        await connection.SendAsync(() => server.Initialized(new EmptyObject()), cancellationToken).ConfigureAwait(false);
         if (!isRestart)
         {
             return;
@@ -314,11 +331,11 @@ public sealed class LanguageHostClient : IAsyncDisposable
         var loading = LoadingProvider?.Invoke();
         if (ProjectsProvider?.Invoke() is { Count: > 0 } projects)
         {
-            await connection.NotifyAsync(Methods.ProjectsUpdate, new ProjectsUpdateParams([.. projects]) { Loading = loading }, json.ProjectsUpdateParams, cancellationToken).ConfigureAwait(false);
+            await connection.SendAsync(() => server.ProjectsUpdate(new ProjectsUpdateParams([.. projects]) { Loading = loading }), cancellationToken).ConfigureAwait(false);
         }
         else if (loading == true)
         {
-            await connection.NotifyAsync(Methods.ProjectsUpdate, new ProjectsUpdateParams([]) { Loading = true }, json.ProjectsUpdateParams, cancellationToken).ConfigureAwait(false);
+            await connection.SendAsync(() => server.ProjectsUpdate(new ProjectsUpdateParams([]) { Loading = true }), cancellationToken).ConfigureAwait(false);
         }
 
         foreach (var document in OpenDocumentsProvider?.Invoke() ?? [])
@@ -333,7 +350,7 @@ public sealed class LanguageHostClient : IAsyncDisposable
     public Task ConfigureAsync(JsonElement settings, CancellationToken cancellationToken)
     {
         _settings = settings;
-        return Notify(Methods.DidChangeConfiguration, new DidChangeConfigurationParams(settings), ProtocolJsonContext.Default.DidChangeConfigurationParams, cancellationToken);
+        return Notify(server => server.DidChangeConfiguration(new DidChangeConfigurationParams(settings)), cancellationToken);
     }
 
     public Task DidOpenAsync(OpenDocumentState document, CancellationToken cancellationToken) =>
@@ -354,7 +371,8 @@ public sealed class LanguageHostClient : IAsyncDisposable
     private static Task Open(JsonRpcConnection connection, string uri, string languageId, Func<(string Text, int Version)> latest, CancellationToken cancellationToken, (Func<string> Text, int Version)? queued = null, Func<bool>? isOpen = null)
     {
         var versions = Versions(connection);
-        return connection.NotifyAsync<DidOpenTextDocumentParams>(Methods.DidOpen, () =>
+        var server = connection.Attach<ILanguageServerRpc>();
+        return NotifyLazy<DidOpenTextDocumentParams>(connection, server.DidOpen, () =>
         {
             if (isOpen?.Invoke() == false)
             {
@@ -365,7 +383,7 @@ public sealed class LanguageHostClient : IAsyncDisposable
             var (text, version) = queued is { } snapshot && !versions.SkippedPast(uri, snapshot.Version) ? (snapshot.Text(), snapshot.Version) : latest();
             versions.Opened(uri, version);
             return new DidOpenTextDocumentParams(new TextDocumentItem(uri, languageId, version, text));
-        }, ProtocolJsonContext.Default.DidOpenTextDocumentParams, null, cancellationToken);
+        }, null, cancellationToken);
     }
 
     /// <summary>
@@ -381,10 +399,10 @@ public sealed class LanguageHostClient : IAsyncDisposable
 
         var connection = _process.Connection;
         var versions = Versions(connection);
-        return connection.NotifyAsync(
-            Methods.DidChange,
+        return NotifyLazy(
+            connection,
+            connection.Attach<ILanguageServerRpc>().DidChange,
             () => versions.Advance(uri, version) ? new DidChangeTextDocumentParams(new VersionedTextDocumentIdentifier(uri, version), changes) : null,
-            ProtocolJsonContext.Default.DidChangeTextDocumentParams,
             null,
             cancellationToken);
     }
@@ -405,8 +423,9 @@ public sealed class LanguageHostClient : IAsyncDisposable
 
         var connection = _process.Connection;
         var versions = Versions(connection);
-        return connection.NotifyAsync(
-            Methods.DidChange,
+        return NotifyLazy(
+            connection,
+            connection.Attach<ILanguageServerRpc>().DidChange,
             () =>
             {
                 if (!versions.Takes(uri, version))
@@ -418,7 +437,6 @@ public sealed class LanguageHostClient : IAsyncDisposable
                 versions.Advance(uri, version);
                 return new DidChangeTextDocumentParams(new VersionedTextDocumentIdentifier(uri, version), [new TextDocumentContentChangeEvent(null, whole)]);
             },
-            ProtocolJsonContext.Default.DidChangeTextDocumentParams,
             "didChange " + uri,
             cancellationToken);
     }
@@ -432,17 +450,27 @@ public sealed class LanguageHostClient : IAsyncDisposable
 
         var connection = _process.Connection;
         var versions = Versions(connection);
-        return connection.NotifyAsync(
-            Methods.DidClose,
+        return NotifyLazy(
+            connection,
+            connection.Attach<ILanguageServerRpc>().DidClose,
             () =>
             {
                 versions.Closed(uri);
                 return new DidCloseTextDocumentParams(new TextDocumentIdentifier(uri));
             },
-            ProtocolJsonContext.Default.DidCloseTextDocumentParams,
             null,
             cancellationToken);
     }
+
+    private static Task NotifyLazy<T>(JsonRpcConnection connection, Action<T> notification, Func<T?> factory, string? replaces, CancellationToken cancellationToken)
+        where T : class =>
+        connection.SendAsync(() =>
+        {
+            if (factory() is { } parameters)
+            {
+                notification(parameters);
+            }
+        }, replaces, cancellationToken);
 
     /// <summary>
     /// The version of each document a connection's server has, as its writer loop sends them (M57): a <c>didOpen</c> sets
@@ -501,280 +529,300 @@ public sealed class LanguageHostClient : IAsyncDisposable
     }
 
     public Task DidSaveAsync(string uri, CancellationToken cancellationToken) =>
-        Notify(Methods.DidSave, new DidSaveTextDocumentParams(new TextDocumentIdentifier(uri)), ProtocolJsonContext.Default.DidSaveTextDocumentParams, cancellationToken);
+        Notify(server => server.DidSave(new DidSaveTextDocumentParams(new TextDocumentIdentifier(uri))), cancellationToken);
 
     /// <param name="loading">Whether the solution is still loading (M34b); null leaves the server's state alone.</param>
-    public Task UpdateProjectsAsync(IReadOnlyList<ProjectData> projects, CancellationToken cancellationToken, bool? loading = null) =>
-        Notify(Methods.ProjectsUpdate, new ProjectsUpdateParams([.. projects]) { Loading = loading }, ProtocolJsonContext.Default.ProjectsUpdateParams, cancellationToken);
+    public Task UpdateProjectsAsync(IReadOnlyList<ProjectData> projects, CancellationToken cancellationToken, bool? loading = null)
+    {
+        var parameters = new ProjectsUpdateParams([.. projects]) { Loading = loading };
+        return Notify(server => server.ProjectsUpdate(parameters), cancellationToken);
+    }
 
-    public Task RemoveProjectsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken) =>
-        Notify(Methods.ProjectsRemove, new ProjectsRemoveParams([.. paths]), ProtocolJsonContext.Default.ProjectsRemoveParams, cancellationToken);
+    public Task RemoveProjectsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)
+    {
+        var parameters = new ProjectsRemoveParams([.. paths]);
+        return Notify(server => server.ProjectsRemove(parameters), cancellationToken);
+    }
 
-    private Task Notify<T>(string method, T parameters, JsonTypeInfo<T> info, CancellationToken cancellationToken) =>
-        _process.IsRunning ? _process.Connection.NotifyAsync(method, parameters, info, cancellationToken) : Task.CompletedTask;
+    private Task Notify(Action<ILanguageServerRpc> notification, CancellationToken cancellationToken)
+    {
+        if (!_process.IsRunning)
+        {
+            return Task.CompletedTask;
+        }
+
+        var connection = _process.Connection;
+        var server = connection.Attach<ILanguageServerRpc>();
+        return connection.SendAsync(() => notification(server), cancellationToken);
+    }
 
     // ------------------------------------------------------------------ requests
 
     public Task<CompletionList> CompletionAsync(string uri, Position position, CompletionContext? context, CancellationToken cancellationToken) =>
-        Invoke(Methods.Completion, new CompletionParams(new TextDocumentIdentifier(uri), position, context), ProtocolJsonContext.Default.CompletionParams, ProtocolJsonContext.Default.CompletionList, cancellationToken);
+        InvokeRequired(Methods.Completion, server => server.CompletionAsync(new CompletionParams(new TextDocumentIdentifier(uri), position, context), cancellationToken), cancellationToken);
 
     public Task<CompletionItem> ResolveCompletionAsync(CompletionItem item, CancellationToken cancellationToken) =>
-        Invoke(Methods.CompletionResolve, item, ProtocolJsonContext.Default.CompletionItem, ProtocolJsonContext.Default.CompletionItem, cancellationToken);
+        InvokeRequired(Methods.CompletionResolve, server => server.CompletionResolveAsync(item, cancellationToken), cancellationToken);
 
     public Task<Hover?> HoverAsync(string uri, Position position, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.Hover, At(uri, position), ProtocolJsonContext.Default.TextDocumentPositionParams, ProtocolJsonContext.Default.Hover, cancellationToken);
+        Invoke(server => server.HoverAsync(At(uri, position), cancellationToken), cancellationToken);
 
     public Task<SignatureHelp?> SignatureHelpAsync(string uri, Position position, SignatureHelpContext? context, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.SignatureHelp, new SignatureHelpParams(new TextDocumentIdentifier(uri), position, context), ProtocolJsonContext.Default.SignatureHelpParams, ProtocolJsonContext.Default.SignatureHelp, cancellationToken);
+        Invoke(server => server.SignatureHelpAsync(new SignatureHelpParams(new TextDocumentIdentifier(uri), position, context), cancellationToken), cancellationToken);
 
     public async Task<Location[]> DefinitionAsync(string uri, Position position, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.Definition, At(uri, position), ProtocolJsonContext.Default.TextDocumentPositionParams, ProtocolJsonContext.Default.LocationArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.DefinitionAsync(At(uri, position), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public async Task<Location[]> ImplementationAsync(string uri, Position position, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.Implementation, At(uri, position), ProtocolJsonContext.Default.TextDocumentPositionParams, ProtocolJsonContext.Default.LocationArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.ImplementationAsync(At(uri, position), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public async Task<DocumentHighlight[]> DocumentHighlightsAsync(string uri, Position position, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.DocumentHighlight, At(uri, position), ProtocolJsonContext.Default.TextDocumentPositionParams, ProtocolJsonContext.Default.DocumentHighlightArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.DocumentHighlightAsync(At(uri, position), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public async Task<FoldingRange[]> FoldingRangesAsync(string uri, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.FoldingRange, new FoldingRangeParams(new TextDocumentIdentifier(uri)), ProtocolJsonContext.Default.FoldingRangeParams, ProtocolJsonContext.Default.FoldingRangeArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.FoldingRangeAsync(new FoldingRangeParams(new TextDocumentIdentifier(uri)), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public Task<SemanticTokens> SemanticTokensAsync(string uri, Protocol.Range? range, CancellationToken cancellationToken) =>
         range is null
-            ? Invoke(Methods.SemanticTokensFull, new SemanticTokensParams(new TextDocumentIdentifier(uri)), ProtocolJsonContext.Default.SemanticTokensParams, ProtocolJsonContext.Default.SemanticTokens, cancellationToken)
-            : Invoke(Methods.SemanticTokensRange, new SemanticTokensRangeParams(new TextDocumentIdentifier(uri), range), ProtocolJsonContext.Default.SemanticTokensRangeParams, ProtocolJsonContext.Default.SemanticTokens, cancellationToken);
+            ? InvokeRequired(Methods.SemanticTokensFull, server => server.SemanticTokensFullAsync(new SemanticTokensParams(new TextDocumentIdentifier(uri)), cancellationToken), cancellationToken)
+            : InvokeRequired(Methods.SemanticTokensRange, server => server.SemanticTokensRangeAsync(new SemanticTokensRangeParams(new TextDocumentIdentifier(uri), range), cancellationToken), cancellationToken);
 
     public Task<DocumentOptions?> DocumentOptionsAsync(string uri, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.DocumentOptions, new DocumentOptionsParams(new TextDocumentIdentifier(uri)), ProtocolJsonContext.Default.DocumentOptionsParams, ProtocolJsonContext.Default.DocumentOptions, cancellationToken);
+        Invoke(server => server.DocumentOptionsAsync(new DocumentOptionsParams(new TextDocumentIdentifier(uri)), cancellationToken), cancellationToken);
 
     /// <summary><c>codalus/generatedDocuments</c>: a project's source-generated files.</summary>
     public Task<GeneratedDocumentsResult> GeneratedDocumentsAsync(string project, CancellationToken cancellationToken) =>
-        Invoke(Methods.GeneratedDocuments, new GeneratedDocumentsParams(project), ProtocolJsonContext.Default.GeneratedDocumentsParams, ProtocolJsonContext.Default.GeneratedDocumentsResult, cancellationToken);
+        InvokeRequired(Methods.GeneratedDocuments, server => server.GeneratedDocumentsAsync(new GeneratedDocumentsParams(project), cancellationToken), cancellationToken);
 
     /// <summary><c>codalus/browse</c>: Class View's and the Object Browser's items, a level at a time.</summary>
     public Task<BrowseResult> BrowseAsync(BrowseParams parameters, CancellationToken cancellationToken) =>
-        Invoke(Methods.Browse, parameters, ProtocolJsonContext.Default.BrowseParams, ProtocolJsonContext.Default.BrowseResult, cancellationToken);
+        InvokeRequired(Methods.Browse, server => server.BrowseAsync(parameters, cancellationToken), cancellationToken);
 
     /// <summary><c>codalus/browse/describe</c>: an item's declaration, location and summary (null: not found).</summary>
     public Task<BrowseDescription?> DescribeAsync(string project, string id, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.BrowseDescribe, new BrowseDescribeParams(project, id), ProtocolJsonContext.Default.BrowseDescribeParams, ProtocolJsonContext.Default.BrowseDescription, cancellationToken);
+        Invoke(server => server.BrowseDescribeAsync(new BrowseDescribeParams(project, id), cancellationToken), cancellationToken);
 
     public Task<SourceGeneratedText?> SourceGeneratedTextAsync(string uri, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.SourceGeneratedText, new SourceGeneratedTextParams(new TextDocumentIdentifier(uri)), ProtocolJsonContext.Default.SourceGeneratedTextParams, ProtocolJsonContext.Default.SourceGeneratedText, cancellationToken);
+        Invoke(server => server.SourceGeneratedTextAsync(new SourceGeneratedTextParams(new TextDocumentIdentifier(uri)), cancellationToken), cancellationToken);
 
     public async Task<Location[]> ReferencesAsync(string uri, Position position, bool includeDeclaration, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.References, new ReferenceParams(new TextDocumentIdentifier(uri), position, new ReferenceContext(includeDeclaration)), ProtocolJsonContext.Default.ReferenceParams, ProtocolJsonContext.Default.LocationArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.ReferencesAsync(new ReferenceParams(new TextDocumentIdentifier(uri), position, new ReferenceContext(includeDeclaration)), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public Task<PrepareRenameResult?> PrepareRenameAsync(string uri, Position position, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.PrepareRename, At(uri, position), ProtocolJsonContext.Default.TextDocumentPositionParams, ProtocolJsonContext.Default.PrepareRenameResult, cancellationToken);
+        Invoke(server => server.PrepareRenameAsync(At(uri, position), cancellationToken), cancellationToken);
 
     public Task<WorkspaceEdit?> RenameAsync(string uri, Position position, string newName, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.Rename, new RenameParams(new TextDocumentIdentifier(uri), position, newName), ProtocolJsonContext.Default.RenameParams, ProtocolJsonContext.Default.WorkspaceEdit, cancellationToken);
+        Invoke(server => server.RenameAsync(new RenameParams(new TextDocumentIdentifier(uri), position, newName), cancellationToken), cancellationToken);
 
     public async Task<CodeAction[]> CodeActionsAsync(string uri, Protocol.Range range, Diagnostic[] diagnostics, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.CodeAction, new CodeActionParams(new TextDocumentIdentifier(uri), range, new CodeActionContext(diagnostics, null)), ProtocolJsonContext.Default.CodeActionParams, ProtocolJsonContext.Default.CodeActionArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.CodeActionAsync(new CodeActionParams(new TextDocumentIdentifier(uri), range, new CodeActionContext(diagnostics, null)), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public Task<CodeAction> ResolveCodeActionAsync(CodeAction action, CancellationToken cancellationToken) =>
-        Invoke(Methods.CodeActionResolve, action, ProtocolJsonContext.Default.CodeAction, ProtocolJsonContext.Default.CodeAction, cancellationToken);
+        InvokeRequired(Methods.CodeActionResolve, server => server.CodeActionResolveAsync(action, cancellationToken), cancellationToken);
 
     public async Task<TextEdit[]> FormatAsync(string uri, Protocol.Range? range, FormattingOptions options, CancellationToken cancellationToken) =>
         (range is null
-            ? await InvokeNullable(Methods.Formatting, new DocumentFormattingParams(new TextDocumentIdentifier(uri), options), ProtocolJsonContext.Default.DocumentFormattingParams, ProtocolJsonContext.Default.TextEditArray, cancellationToken).ConfigureAwait(false)
-            : await InvokeNullable(Methods.RangeFormatting, new DocumentRangeFormattingParams(new TextDocumentIdentifier(uri), range, options), ProtocolJsonContext.Default.DocumentRangeFormattingParams, ProtocolJsonContext.Default.TextEditArray, cancellationToken).ConfigureAwait(false))
+            ? await Invoke(server => server.FormattingAsync(new DocumentFormattingParams(new TextDocumentIdentifier(uri), options), cancellationToken), cancellationToken).ConfigureAwait(false)
+            : await Invoke(server => server.RangeFormattingAsync(new DocumentRangeFormattingParams(new TextDocumentIdentifier(uri), range, options), cancellationToken), cancellationToken).ConfigureAwait(false))
         ?? [];
 
     public async Task<TextEdit[]> FormatOnTypeAsync(string uri, Position position, string ch, FormattingOptions options, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.OnTypeFormatting, new DocumentOnTypeFormattingParams(new TextDocumentIdentifier(uri), position, ch, options), ProtocolJsonContext.Default.DocumentOnTypeFormattingParams, ProtocolJsonContext.Default.TextEditArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.OnTypeFormattingAsync(new DocumentOnTypeFormattingParams(new TextDocumentIdentifier(uri), position, ch, options), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public async Task<SymbolInformation[]> WorkspaceSymbolsAsync(string query, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.WorkspaceSymbol, new WorkspaceSymbolParams(query), ProtocolJsonContext.Default.WorkspaceSymbolParams, ProtocolJsonContext.Default.SymbolInformationArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.WorkspaceSymbolAsync(new WorkspaceSymbolParams(query), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     /// <summary>Code Search's index: the declarations of the given documents, or of the whole solution (ADR 0078).</summary>
     public async Task<SymbolIndexResult> SymbolIndexAsync(string[]? uris, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.SymbolIndex, new SymbolIndexParams(uris), ProtocolJsonContext.Default.SymbolIndexParams, ProtocolJsonContext.Default.SymbolIndexResult, cancellationToken).ConfigureAwait(false) ?? new SymbolIndexResult([]);
+        await Invoke(server => server.SymbolIndexAsync(new SymbolIndexParams(uris), cancellationToken), cancellationToken).ConfigureAwait(false) ?? new SymbolIndexResult([]);
 
     /// <summary>Types of the referenced assemblies matching a query, in <c>codalus-metadata:</c> documents.</summary>
     public async Task<SymbolInformation[]> ExternalSymbolsAsync(string query, int limit, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.ExternalSymbols, new ExternalSymbolsParams(query, limit), ProtocolJsonContext.Default.ExternalSymbolsParams, ProtocolJsonContext.Default.SymbolInformationArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.ExternalSymbolsAsync(new ExternalSymbolsParams(query, limit), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public Task<MetadataText?> MetadataTextAsync(string uri, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.MetadataText, new MetadataTextParams(new TextDocumentIdentifier(uri)), ProtocolJsonContext.Default.MetadataTextParams, ProtocolJsonContext.Default.MetadataText, cancellationToken);
+        Invoke(server => server.MetadataTextAsync(new MetadataTextParams(new TextDocumentIdentifier(uri)), cancellationToken), cancellationToken);
 
     /// <summary>Test methods and classes in the given documents, from syntax (ADR 0010).</summary>
-    public Task<TestCandidatesResult> TestCandidatesAsync(IReadOnlyList<string> uris, CancellationToken cancellationToken) =>
-        Invoke(Methods.TestCandidates, new TestCandidatesParams([.. uris.Select(u => new TextDocumentIdentifier(u))]), ProtocolJsonContext.Default.TestCandidatesParams, ProtocolJsonContext.Default.TestCandidatesResult, cancellationToken);
+    public Task<TestCandidatesResult> TestCandidatesAsync(IReadOnlyList<string> uris, CancellationToken cancellationToken)
+    {
+        var parameters = new TestCandidatesParams([.. uris.Select(u => new TextDocumentIdentifier(u))]);
+        return InvokeRequired(Methods.TestCandidates, server => server.TestCandidatesAsync(parameters, cancellationToken), cancellationToken);
+    }
 
     /// <summary>The type around a position and its methods (Create Unit Tests), or null.</summary>
     public Task<TypeOutline?> TypeOutlineAsync(string uri, Position position, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.TypeOutline, new TypeOutlineParams(new TextDocumentIdentifier(uri), position), ProtocolJsonContext.Default.TypeOutlineParams, ProtocolJsonContext.Default.TypeOutline, cancellationToken);
+        Invoke(server => server.TypeOutlineAsync(new TypeOutlineParams(new TextDocumentIdentifier(uri), position), cancellationToken), cancellationToken);
 
     // ------------------------------------------------------------------ M12: structure, hierarchies, inline information
 
     public async Task<DocumentSymbol[]> DocumentSymbolsAsync(string uri, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.DocumentSymbol, new DocumentSymbolParams(new TextDocumentIdentifier(uri)), ProtocolJsonContext.Default.DocumentSymbolParams, ProtocolJsonContext.Default.DocumentSymbolArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.DocumentSymbolAsync(new DocumentSymbolParams(new TextDocumentIdentifier(uri)), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public async Task<CallHierarchyItem[]> PrepareCallHierarchyAsync(string uri, Position position, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.PrepareCallHierarchy, At(uri, position), ProtocolJsonContext.Default.TextDocumentPositionParams, ProtocolJsonContext.Default.CallHierarchyItemArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.PrepareCallHierarchyAsync(At(uri, position), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public async Task<CallHierarchyIncomingCall[]> IncomingCallsAsync(CallHierarchyItem item, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.CallHierarchyIncomingCalls, new CallHierarchyCallsParams(item), ProtocolJsonContext.Default.CallHierarchyCallsParams, ProtocolJsonContext.Default.CallHierarchyIncomingCallArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.CallHierarchyIncomingCallsAsync(new CallHierarchyCallsParams(item), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public async Task<CallHierarchyOutgoingCall[]> OutgoingCallsAsync(CallHierarchyItem item, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.CallHierarchyOutgoingCalls, new CallHierarchyCallsParams(item), ProtocolJsonContext.Default.CallHierarchyCallsParams, ProtocolJsonContext.Default.CallHierarchyOutgoingCallArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.CallHierarchyOutgoingCallsAsync(new CallHierarchyCallsParams(item), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public async Task<TypeHierarchyItem[]> PrepareTypeHierarchyAsync(string uri, Position position, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.PrepareTypeHierarchy, At(uri, position), ProtocolJsonContext.Default.TextDocumentPositionParams, ProtocolJsonContext.Default.TypeHierarchyItemArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.PrepareTypeHierarchyAsync(At(uri, position), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public async Task<TypeHierarchyItem[]> SupertypesAsync(TypeHierarchyItem item, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.TypeHierarchySupertypes, new TypeHierarchyParams(item), ProtocolJsonContext.Default.TypeHierarchyParams, ProtocolJsonContext.Default.TypeHierarchyItemArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.TypeHierarchySupertypesAsync(new TypeHierarchyParams(item), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public async Task<TypeHierarchyItem[]> SubtypesAsync(TypeHierarchyItem item, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.TypeHierarchySubtypes, new TypeHierarchyParams(item), ProtocolJsonContext.Default.TypeHierarchyParams, ProtocolJsonContext.Default.TypeHierarchyItemArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.TypeHierarchySubtypesAsync(new TypeHierarchyParams(item), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     /// <summary>LSP 3.17's <c>textDocument/inlineValue</c> (M62): the values to draw after the lines of a stopped frame's method.</summary>
     public async Task<InlineValue[]> InlineValuesAsync(string uri, Protocol.Range range, InlineValueContext context, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.InlineValue, new InlineValueParams(new TextDocumentIdentifier(uri), range, context), ProtocolJsonContext.Default.InlineValueParams, ProtocolJsonContext.Default.InlineValueArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.InlineValueAsync(new InlineValueParams(new TextDocumentIdentifier(uri), range, context), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public async Task<InlayHint[]> InlayHintsAsync(string uri, Protocol.Range range, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.InlayHint, new InlayHintParams(new TextDocumentIdentifier(uri), range), ProtocolJsonContext.Default.InlayHintParams, ProtocolJsonContext.Default.InlayHintArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.InlayHintAsync(new InlayHintParams(new TextDocumentIdentifier(uri), range), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public async Task<CodeLens[]> CodeLensesAsync(string uri, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.CodeLens, new CodeLensParams(new TextDocumentIdentifier(uri)), ProtocolJsonContext.Default.CodeLensParams, ProtocolJsonContext.Default.CodeLensArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.CodeLensAsync(new CodeLensParams(new TextDocumentIdentifier(uri)), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public Task<CodeLens> ResolveCodeLensAsync(CodeLens lens, CancellationToken cancellationToken) =>
-        Invoke(Methods.CodeLensResolve, lens, ProtocolJsonContext.Default.CodeLens, ProtocolJsonContext.Default.CodeLens, cancellationToken);
+        InvokeRequired(Methods.CodeLensResolve, server => server.CodeLensResolveAsync(lens, cancellationToken), cancellationToken);
 
     /// <summary>Find All References with read/write classification (<c>codalus/references</c>, our hosts only).</summary>
     public Task<ReferenceItemsResult?> ReferenceItemsAsync(string uri, Position position, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.ReferenceItems, At(uri, position), ProtocolJsonContext.Default.TextDocumentPositionParams, ProtocolJsonContext.Default.ReferenceItemsResult, cancellationToken);
+        Invoke(server => server.ReferenceItemsAsync(At(uri, position), cancellationToken), cancellationToken);
 
     public async Task<Location[]> GoToBaseAsync(string uri, Position position, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.GoToBase, At(uri, position), ProtocolJsonContext.Default.TextDocumentPositionParams, ProtocolJsonContext.Default.LocationArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.GoToBaseAsync(At(uri, position), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public async Task<InheritanceMarginItem[]> InheritanceMarginAsync(string uri, Protocol.Range range, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.InheritanceMargin, new InheritanceMarginParams(new TextDocumentIdentifier(uri), range), ProtocolJsonContext.Default.InheritanceMarginParams, ProtocolJsonContext.Default.InheritanceMarginItemArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.InheritanceMarginAsync(new InheritanceMarginParams(new TextDocumentIdentifier(uri), range), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     public async Task<SelectionRange[]> SelectionRangesAsync(string uri, Position[] positions, CancellationToken cancellationToken) =>
-        await InvokeNullable(Methods.SelectionRange, new SelectionRangeParams(new TextDocumentIdentifier(uri), positions), ProtocolJsonContext.Default.SelectionRangeParams, ProtocolJsonContext.Default.SelectionRangeArray, cancellationToken).ConfigureAwait(false) ?? [];
+        await Invoke(server => server.SelectionRangeAsync(new SelectionRangeParams(new TextDocumentIdentifier(uri), positions), cancellationToken), cancellationToken).ConfigureAwait(false) ?? [];
 
     /// <summary>The options a refactoring asks for before it runs (our C# host only), or null when it needs none.</summary>
     public Task<CodeActionOptions?> CodeActionOptionsAsync(CodeAction action, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.CodeActionOptions, new CodeActionOptionsParams(action), ProtocolJsonContext.Default.CodeActionOptionsParams, ProtocolJsonContext.Default.CodeActionOptions, cancellationToken);
+        Invoke(server => server.CodeActionOptionsAsync(new CodeActionOptionsParams(action), cancellationToken), cancellationToken);
 
     /// <summary>The syntax tree around a position and the semantics of the node there (the Syntax Visualizer).</summary>
     public Task<SyntaxTreeResult?> SyntaxTreeAsync(string uri, Position position, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.SyntaxTree, new SyntaxTreeParams(new TextDocumentIdentifier(uri), position), ProtocolJsonContext.Default.SyntaxTreeParams, ProtocolJsonContext.Default.SyntaxTreeResult, cancellationToken);
+        Invoke(server => server.SyntaxTreeAsync(new SyntaxTreeParams(new TextDocumentIdentifier(uri), position), cancellationToken), cancellationToken);
 
     /// <summary>Code Metrics for the project of a document (by URI), or for every project (null).</summary>
     /// <summary>The ASP.NET Core endpoints of the solution, or of one project (M15a).</summary>
-    public Task<AspNetEndpointsResult?> AspNetEndpointsAsync(string? projectPath, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.AspNetEndpoints, new AspNetEndpointsParams(projectPath), ProtocolJsonContext.Default.AspNetEndpointsParams, ProtocolJsonContext.Default.AspNetEndpointsResult, cancellationToken);
+    public async Task<AspNetEndpointsResult?> AspNetEndpointsAsync(string? projectPath, CancellationToken cancellationToken) =>
+        await Invoke(server => server.AspNetEndpointsAsync(new AspNetEndpointsParams(projectPath), cancellationToken), cancellationToken).ConfigureAwait(false);
 
     /// <summary><c>codalus/sql/context</c>: a SQL document's dialect and schema for the SQL language server (ADR 0038).</summary>
     public Task SqlContextAsync(SqlContextParams context, CancellationToken cancellationToken) =>
-        Notify(Methods.SqlContext, context, ProtocolJsonContext.Default.SqlContextParams, cancellationToken);
+        Notify(server => server.SqlContext(context), cancellationToken);
 
     /// <summary><c>codalus/ef/contexts</c>: the DbContext types of every project, or of one (ADR 0036).</summary>
-    public Task<EfDiscoveredContextsResult?> EfContextsAsync(string? projectPath, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.EfContexts, new EfContextsParams(projectPath), ProtocolJsonContext.Default.EfContextsParams, ProtocolJsonContext.Default.EfDiscoveredContextsResult, cancellationToken);
+    public async Task<EfDiscoveredContextsResult?> EfContextsAsync(string? projectPath, CancellationToken cancellationToken) =>
+        await Invoke(server => server.EfContextsAsync(new EfContextsParams(projectPath), cancellationToken), cancellationToken).ConfigureAwait(false);
 
     /// <summary>An <c>.axaml</c> file's logical tree, for the previewer's selection (M19a).</summary>
-    public Task<XamlLogicalTreeResult?> XamlLogicalTreeAsync(string uri, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.XamlLogicalTree, new XamlLogicalTreeParams(new TextDocumentIdentifier(uri)), ProtocolJsonContext.Default.XamlLogicalTreeParams, ProtocolJsonContext.Default.XamlLogicalTreeResult, cancellationToken);
+    public async Task<XamlLogicalTreeResult?> XamlLogicalTreeAsync(string uri, CancellationToken cancellationToken) =>
+        await Invoke(server => server.XamlLogicalTreeAsync(new XamlLogicalTreeParams(new TextDocumentIdentifier(uri)), cancellationToken), cancellationToken).ConfigureAwait(false);
 
     /// <summary><c>codalus/winforms/read</c>: a form's designer model from its code or designer file, or why it opens as code (M41a, ADR 0073).</summary>
     public Task<WinFormsReadResult?> WinFormsReadAsync(string uri, CancellationToken cancellationToken) =>
         WinFormsReadAsync(new WinFormsReadParams(new TextDocumentIdentifier(uri)), cancellationToken);
 
     /// <summary><c>codalus/winforms/read</c> with the form's unsaved <c>.resx</c> files (M41b).</summary>
-    public Task<WinFormsReadResult?> WinFormsReadAsync(WinFormsReadParams parameters, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.WinFormsRead, parameters, ProtocolJsonContext.Default.WinFormsReadParams, ProtocolJsonContext.Default.WinFormsReadResult, cancellationToken);
+    public async Task<WinFormsReadResult?> WinFormsReadAsync(WinFormsReadParams parameters, CancellationToken cancellationToken) =>
+        await Invoke(server => server.WinFormsReadAsync(parameters, cancellationToken), cancellationToken).ConfigureAwait(false);
 
     /// <summary><c>codalus/winforms/edit</c>: the designer's changes as minimal text edits (M41a, ADR 0073).</summary>
-    public Task<WinFormsEditResult?> WinFormsEditAsync(WinFormsEditParams parameters, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.WinFormsEdit, parameters, ProtocolJsonContext.Default.WinFormsEditParams, ProtocolJsonContext.Default.WinFormsEditResult, cancellationToken);
+    public async Task<WinFormsEditResult?> WinFormsEditAsync(WinFormsEditParams parameters, CancellationToken cancellationToken) =>
+        await Invoke(server => server.WinFormsEditAsync(parameters, cancellationToken), cancellationToken).ConfigureAwait(false);
 
     /// <summary><c>codalus/winforms/toolbox</c>: a project's own components and controls, and its packages', for the Toolbox (M41a, #454, ADR 0073).</summary>
     public Task<WinFormsToolboxResult?> WinFormsToolboxAsync(string project, CancellationToken cancellationToken) =>
         WinFormsToolboxAsync(project, [], cancellationToken);
 
     /// <summary><c>codalus/winforms/toolbox</c> with the assemblies chosen in Choose Toolbox Items (#460) the project doesn't reference.</summary>
-    public Task<WinFormsToolboxResult?> WinFormsToolboxAsync(string project, IReadOnlyList<string> assemblies, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.WinFormsToolbox, new WinFormsToolboxParams(project) { Assemblies = [.. assemblies] }, ProtocolJsonContext.Default.WinFormsToolboxParams, ProtocolJsonContext.Default.WinFormsToolboxResult, cancellationToken);
+    public async Task<WinFormsToolboxResult?> WinFormsToolboxAsync(string project, IReadOnlyList<string> assemblies, CancellationToken cancellationToken)
+    {
+        var parameters = new WinFormsToolboxParams(project) { Assemblies = [.. assemblies] };
+        return await Invoke(server => server.WinFormsToolboxAsync(parameters, cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// <c>codalus/hotReload/start</c> (M55): a Hot Reload session for a debugged program built from
     /// <paramref name="projects"/>; false when the host has none of them.
     /// </summary>
     public Task<bool> HotReloadStartAsync(string session, string[] projects, string[] capabilities, CancellationToken cancellationToken) =>
-        Invoke(Methods.HotReloadStart, new HotReloadStartParams(session, projects, capabilities), ProtocolJsonContext.Default.HotReloadStartParams, ProtocolJsonContext.Default.Boolean, cancellationToken);
+        Invoke(server => server.HotReloadStartAsync(new HotReloadStartParams(session, projects, capabilities), cancellationToken), cancellationToken);
 
     /// <summary><c>codalus/debug/compileExpression</c> (M58): a debugger expression compiled where a frame is stopped.</summary>
     public Task<CompileExpressionResult> CompileExpressionAsync(CompileExpressionParams parameters, CancellationToken cancellationToken) =>
-        Invoke(Methods.CompileExpression, parameters, ProtocolJsonContext.Default.CompileExpressionParams, ProtocolJsonContext.Default.CompileExpressionResult, cancellationToken);
+        InvokeRequired(Methods.CompileExpression, server => server.CompileExpressionAsync(parameters, cancellationToken), cancellationToken);
 
     /// <summary><c>codalus/hotReload/update</c>: the edits since the session's start or last commit, as deltas or rude edits.</summary>
     public Task<HotReloadUpdateResult> HotReloadUpdateAsync(string session, CancellationToken cancellationToken, HotReloadActiveStatement[]? activeStatements = null) =>
-        Invoke(Methods.HotReloadUpdate, new HotReloadSessionParams(session, activeStatements), ProtocolJsonContext.Default.HotReloadSessionParams, ProtocolJsonContext.Default.HotReloadUpdateResult, cancellationToken);
+        InvokeRequired(Methods.HotReloadUpdate, server => server.HotReloadUpdateAsync(new HotReloadSessionParams(session, activeStatements), cancellationToken), cancellationToken);
 
     /// <summary><c>codalus/hotReload/commit</c>: the debugger applied the last update.</summary>
     public Task<bool> HotReloadCommitAsync(string session, CancellationToken cancellationToken) =>
-        Invoke(Methods.HotReloadCommit, new HotReloadSessionParams(session), ProtocolJsonContext.Default.HotReloadSessionParams, ProtocolJsonContext.Default.Boolean, cancellationToken);
+        Invoke(server => server.HotReloadCommitAsync(new HotReloadSessionParams(session), cancellationToken), cancellationToken);
 
     /// <summary><c>codalus/hotReload/discard</c>: the last update wasn't applied.</summary>
     public Task<bool> HotReloadDiscardAsync(string session, CancellationToken cancellationToken) =>
-        Invoke(Methods.HotReloadDiscard, new HotReloadSessionParams(session), ProtocolJsonContext.Default.HotReloadSessionParams, ProtocolJsonContext.Default.Boolean, cancellationToken);
+        Invoke(server => server.HotReloadDiscardAsync(new HotReloadSessionParams(session), cancellationToken), cancellationToken);
 
     /// <summary><c>codalus/hotReload/end</c>: the debugged program ended.</summary>
     public Task<bool> HotReloadEndAsync(string session, CancellationToken cancellationToken) =>
-        Invoke(Methods.HotReloadEnd, new HotReloadSessionParams(session), ProtocolJsonContext.Default.HotReloadSessionParams, ProtocolJsonContext.Default.Boolean, cancellationToken);
+        Invoke(server => server.HotReloadEndAsync(new HotReloadSessionParams(session), cancellationToken), cancellationToken);
 
     public Task<CodeMetricsResult?> CodeMetricsAsync(string? uri, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.CodeMetrics, new CodeMetricsParams(uri is null ? null : new TextDocumentIdentifier(uri)), ProtocolJsonContext.Default.CodeMetricsParams, ProtocolJsonContext.Default.CodeMetricsResult, cancellationToken);
+        Invoke(server => server.CodeMetricsAsync(new CodeMetricsParams(uri is null ? null : new TextDocumentIdentifier(uri)), cancellationToken), cancellationToken);
 
     /// <summary>Code Cleanup of a document (our C# host only): the edit, or null.</summary>
     /// <summary><c>codalus/pasteImports</c>: the usings pasted code needs (null: none, or not a C#/VB document).</summary>
     public Task<WorkspaceEdit?> PasteImportsAsync(string uri, Protocol.Range range, string[]? namespaces, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.PasteImports, new PasteImportsParams(new TextDocumentIdentifier(uri), range, namespaces), ProtocolJsonContext.Default.PasteImportsParams, ProtocolJsonContext.Default.WorkspaceEdit, cancellationToken);
+        Invoke(server => server.PasteImportsAsync(new PasteImportsParams(new TextDocumentIdentifier(uri), range, namespaces), cancellationToken), cancellationToken);
 
     public Task<WorkspaceEdit?> CodeCleanupAsync(string uri, string[]? fixes, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.CodeCleanup, new CodeCleanupParams(new TextDocumentIdentifier(uri), fixes, null, null), ProtocolJsonContext.Default.CodeCleanupParams, ProtocolJsonContext.Default.WorkspaceEdit, cancellationToken);
+        Invoke(server => server.CodeCleanupAsync(new CodeCleanupParams(new TextDocumentIdentifier(uri), fixes, null, null), cancellationToken), cancellationToken);
 
     /// <summary>The documentation comment template after typing <c>///</c> (our C# host only), or null.</summary>
     public Task<DocCommentTemplate?> DocCommentTemplateAsync(string uri, Position position, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.DocCommentTemplate, At(uri, position), ProtocolJsonContext.Default.TextDocumentPositionParams, ProtocolJsonContext.Default.DocCommentTemplate, cancellationToken);
+        Invoke(server => server.DocCommentTemplateAsync(At(uri, position), cancellationToken), cancellationToken);
 
     public Task<SymbolDetails?> SymbolDetailsAsync(string uri, Position position, CancellationToken cancellationToken) =>
-        InvokeNullable(Methods.SymbolInfo, At(uri, position), ProtocolJsonContext.Default.TextDocumentPositionParams, ProtocolJsonContext.Default.SymbolDetails, cancellationToken);
+        Invoke(server => server.SymbolInfoAsync(At(uri, position), cancellationToken), cancellationToken);
 
     private static TextDocumentPositionParams At(string uri, Position position) => new(new TextDocumentIdentifier(uri), position);
 
-    private async Task<TResult> Invoke<TParams, TResult>(string method, TParams parameters, JsonTypeInfo<TParams> paramsInfo, JsonTypeInfo<TResult> resultInfo, CancellationToken cancellationToken)
+    private async Task<TResult> Invoke<TResult>(Func<ILanguageServerRpc, Task<TResult>> operation, CancellationToken cancellationToken)
     {
-        var raw = await _process.Connection.InvokeRawAsync(method, JsonSerializer.SerializeToElement(parameters, paramsInfo), cancellationToken).ConfigureAwait(false);
-        return LspNormalizer.Result(method, raw).Deserialize(resultInfo)
-            ?? throw new JsonException($"The language server returned no result for {method}.");
+        var connection = _process.Connection;
+        var server = connection.Attach<ILanguageServerRpc>();
+        try
+        {
+            return await connection.SendAsync(() => operation(server), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Nerdbank.Json.JsonSerializationException ex)
+        {
+            throw new JsonException("The language server returned a result that Codalus IDE couldn't read.", ex);
+        }
     }
 
-    /// <summary>A request whose result may be JSON <c>null</c> (LSP's "nothing here").</summary>
-    private async Task<TResult?> InvokeNullable<TParams, TResult>(string method, TParams parameters, JsonTypeInfo<TParams> paramsInfo, JsonTypeInfo<TResult> resultInfo, CancellationToken cancellationToken)
-        where TResult : class
-    {
-        var raw = await _process.Connection.InvokeRawAsync(method, JsonSerializer.SerializeToElement(parameters, paramsInfo), cancellationToken).ConfigureAwait(false);
-        var normalized = LspNormalizer.Result(method, raw);
-        return normalized.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? null : normalized.Deserialize(resultInfo);
-    }
+    private async Task<TResult> InvokeRequired<TResult>(string method, Func<ILanguageServerRpc, Task<TResult>> operation, CancellationToken cancellationToken)
+        where TResult : class =>
+        await Invoke(operation, cancellationToken).ConfigureAwait(false)
+        ?? throw new JsonException($"The language server returned no result for {method}.");
 
     /// <summary>Runs a server's command (<c>workspace/executeCommand</c>, a code action's); its edits come back through <see cref="ApplyEditHandler"/>.</summary>
     public async Task ExecuteCommandAsync(Command command, CancellationToken cancellationToken)
     {
-        var parameters = new System.Text.Json.Nodes.JsonObject
-        {
-            ["command"] = command.CommandId,
-            ["arguments"] = new System.Text.Json.Nodes.JsonArray([.. (command.Arguments ?? []).Select(a => System.Text.Json.Nodes.JsonNode.Parse(a.GetRawText()))]),
-        };
-        using var document = JsonDocument.Parse(parameters.ToJsonString());
-        await _process.Connection.InvokeRawAsync("workspace/executeCommand", document.RootElement.Clone(), cancellationToken).ConfigureAwait(false);
+        var connection = _process.Connection;
+        var commands = connection.Attach<ILanguageServerCommandsRpc>();
+        await connection.SendAsync(() => commands.ExecuteCommandAsync(new ExecuteCommandParams(command.CommandId, command.Arguments), cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -784,8 +832,9 @@ public sealed class LanguageHostClient : IAsyncDisposable
     public async Task<Diagnostic[]?> PullDiagnosticsAsync(string uri, CancellationToken cancellationToken)
     {
         var json = ProtocolJsonContext.Default;
-        using var parameters = JsonDocument.Parse(new System.Text.Json.Nodes.JsonObject { ["textDocument"] = new System.Text.Json.Nodes.JsonObject { ["uri"] = uri } }.ToJsonString());
-        var report = await _process.Connection.InvokeRawAsync("textDocument/diagnostic", parameters.RootElement.Clone(), cancellationToken).ConfigureAwait(false);
+        var connection = _process.Connection;
+        var commands = connection.Attach<ILanguageServerCommandsRpc>();
+        var report = await connection.SendAsync(() => commands.PullDiagnosticsAsync(new FoldingRangeParams(new TextDocumentIdentifier(uri)), cancellationToken), cancellationToken).ConfigureAwait(false) ?? default;
         if (report.ValueKind != JsonValueKind.Object || !report.TryGetProperty("kind", out var kind) || kind.GetString() != "full"
             || !report.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
         {

@@ -41,7 +41,7 @@ public sealed class AzureDevOpsServerHostTests : IAsyncLifetime
         var paths = AppPaths.Resolve(PlatformInfo.Current, _ => null, _userData);
         paths.EnsureCreated();
         _workbench = new WorkbenchServices(paths, PlatformInfo.Current, watchFiles: false);
-        _manager = new PluginManager(_workbench, _ => ProcessLaunchInfo.FromPath(PluginHostIntegrationTests.HostAssembly), "test",
+        _manager = new PluginManager(_workbench, _ => ProcessLaunchInfo.Host(PluginHostIntegrationTests.HostAssembly), "test",
             new SupervisionPolicy { InitialBackoff = TimeSpan.FromMilliseconds(50), MaxRestarts = 2 })
         {
             Secrets = new SecretStorage(_store),

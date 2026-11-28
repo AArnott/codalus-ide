@@ -9,48 +9,49 @@ namespace Codalus.Plugins.Host.Proposed;
 /// The host's tools for AI agents (ADR 0092): registrations go to the shell, and the shell's <c>aiTools/invoke</c>
 /// requests come to the tool they name.
 /// </summary>
-internal sealed class HostAiToolRegistry(PluginHostServer server)
+internal sealed class HostAiToolRegistry(PluginHostServer server) : IPluginAiToolsRpc
 {
     private readonly ConcurrentDictionary<string, AiTool> _tools = new(StringComparer.Ordinal);
 
     public IDisposable Register(string pluginId, AiTool tool)
     {
         _tools[tool.Name] = tool;
-        server.Post(AiToolMethods.RegisterTool, new AiToolParams(pluginId, tool.Name), PluginJsonContext.Default.AiToolParams);
+        server.Post(rpc => rpc.AiToolRegisterTool(new AiToolParams(pluginId, tool.Name)));
         return new PluginHostServer.Disposable(() =>
         {
             if (_tools.TryRemove(new KeyValuePair<string, AiTool>(tool.Name, tool)))
             {
-                server.Post(AiToolMethods.UnregisterTool, new AiToolParams(pluginId, tool.Name), PluginJsonContext.Default.AiToolParams);
+                server.Post(rpc => rpc.AiToolUnregisterTool(new AiToolParams(pluginId, tool.Name)));
             }
         });
     }
 
     public void RegisterHandlers(JsonRpcConnection connection)
     {
-        var json = PluginJsonContext.Default;
-        connection.OnRequest(AiToolMethods.Invoke, json.AiToolInvokeParams, json.AiToolResultDto, async (p, ct) =>
-        {
-            if (!_tools.TryGetValue(p.Name, out var tool))
-            {
-                throw new JsonRpcHandlerException(AiToolErrorCodes.NoTool, $"No AI tool '{p.Name}' is registered.");
-            }
+        server.Connection.AddRpcTarget<IPluginAiToolsRpc>(this);
+    }
 
-            try
-            {
-                var result = await tool.InvokeAsync(p.Arguments, ct).ConfigureAwait(false);
-                return new AiToolResultDto(result.Text, result.IsError);
-            }
-            catch (AiToolException ex)
-            {
-                return new AiToolResultDto(ex.Message, IsError: true);
-            }
-            catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
-            {
-                server.Log(null, "warning", $"AI tool '{p.Name}': {ex}");
-                throw new JsonRpcHandlerException(AiToolErrorCodes.Failed, ex.Message);
-            }
-        });
+    async Task<AiToolResultDto> IPluginAiToolsRpc.AiToolInvokeAsync(AiToolInvokeParams p, CancellationToken cancellationToken)
+    {
+        if (!_tools.TryGetValue(p.Name, out var tool))
+        {
+            throw new JsonRpcHandlerException(AiToolErrorCodes.NoTool, $"No AI tool '{p.Name}' is registered.");
+        }
+
+        try
+        {
+            var result = await tool.InvokeAsync(p.Arguments, cancellationToken).ConfigureAwait(false);
+            return new AiToolResultDto(result.Text, result.IsError);
+        }
+        catch (AiToolException ex)
+        {
+            return new AiToolResultDto(ex.Message, IsError: true);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+        {
+            server.Log(null, "warning", $"AI tool '{p.Name}': {ex}");
+            throw new JsonRpcHandlerException(AiToolErrorCodes.Failed, ex.Message);
+        }
     }
 }
 

@@ -71,7 +71,7 @@ public sealed class SolutionSwitchTests
         await using var solutions = new SolutionService(() => RepoPaths.BuildHostAssembly, policy);
         var items = new ProjectItemService(solutions);
         var registry = new LanguageServiceRegistry();
-        registry.Register(new LanguageServiceDescriptor("csharp", "C#", [".cs"], "C#", () => ProcessLaunchInfo.FromPath(RepoPaths.HostAssembly)) { Languages = ["csharp", "vb"], MoreProjectLanguages = ["VB"] });
+        registry.Register(new LanguageServiceDescriptor("csharp", "C#", [".cs"], "C#", () => ProcessLaunchInfo.Host(RepoPaths.HostAssembly)) { Languages = ["csharp", "vb"], MoreProjectLanguages = ["VB"] });
         await using var languages = new LanguageService(registry, solutions, policy);
         solutions.SolutionChanged += (_, _) => Log($"solution {Path.GetFileName(solutions.Solution?.Path)}");
         languages.StatusChanged += (_, e) => Log($"C# {e.Status}");
@@ -199,7 +199,7 @@ public sealed class SolutionSwitchTests
             }
         };
         var registry = new LanguageServiceRegistry();
-        registry.Register(new LanguageServiceDescriptor("csharp", "C#", [".cs"], "C#", () => ProcessLaunchInfo.FromPath(RepoPaths.HostAssembly)) { Languages = ["csharp", "vb"], MoreProjectLanguages = ["VB"] });
+        registry.Register(new LanguageServiceDescriptor("csharp", "C#", [".cs"], "C#", () => ProcessLaunchInfo.Host(RepoPaths.HostAssembly)) { Languages = ["csharp", "vb"], MoreProjectLanguages = ["VB"] });
         await using var languages = new LanguageService(registry, solutions, policy);
         try
         {

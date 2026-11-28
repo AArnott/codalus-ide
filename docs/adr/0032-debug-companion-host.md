@@ -56,3 +56,7 @@ What netcoredbg (3.2.0-1092) does, probed over DAP for M14b:
 - `[DebuggerDisplay]` costs an evaluation per expression per object shown, cut off after 3 seconds; values keep netcoredbg's text past the budget.
 - Gaps, unless netcoredbg gains them or M14c changes the process model: type proxies, Make Object ID (no handles across evaluations; the companion can't hold handles in a live process it doesn't attach to), return values after a step out, freezing threads, the Memory window, symbol servers, reading another OS's dumps, and Detach All for launched programs. They are listed in the user guide.
 - The plugin visualizer API is proposed: it may change before API 1.0 (ADR 0003).
+
+## Transport update (2026-11-27)
+
+The internal companion endpoint now implements shaped `ICompanionRpc`, with generated Nerdbank.JsonRpc proxies and MessagePack on stdio. The client first sends `initialize` with internal protocol version `1`; the host rejects a mismatch. This binary wire is incompatible with the former JSON transport. DAP modes of the same executable remain separate and retain their interoperable JSON protocol. RPC-only JSON source-generation metadata is removed; debugger persistence and DAP JSON metadata are unchanged.

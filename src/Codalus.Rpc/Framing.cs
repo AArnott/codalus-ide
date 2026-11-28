@@ -98,7 +98,7 @@ public sealed class FramedMessageReader(Stream stream)
         return read > 0;
     }
 
-    private static int ParseContentLength(ReadOnlySpan<byte> headers)
+    internal static int ParseContentLength(ReadOnlySpan<byte> headers)
     {
         foreach (var line in Encoding.ASCII.GetString(headers).Split("\r\n"))
         {
@@ -116,6 +116,9 @@ public sealed class FramedMessageReader(Stream stream)
 /// <summary>How messages are delimited on a connection's streams.</summary>
 public enum JsonRpcFraming
 {
+    /// <summary>Length-prefixed MessagePack for Codalus-owned peers.</summary>
+    MessagePack,
+
     /// <summary>A <c>Content-Length</c> header before each message (LSP, the Debug Adapter Protocol, the hosts).</summary>
     ContentLength,
 

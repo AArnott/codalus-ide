@@ -45,7 +45,7 @@ internal sealed class HostTestRegistry : IDisposable
             _controllers[controller.WireId] = controller;
         }
 
-        _server.Post(ProposedMethods.TestsCreateController, new TestControllerParams(pluginId, controller.WireId, label), PluginJsonContext.Default.TestControllerParams);
+        _server.Post(rpc => rpc.ProposedTestsCreateController(new TestControllerParams(pluginId, controller.WireId, label)));
         return controller;
     }
 
@@ -57,7 +57,7 @@ internal sealed class HostTestRegistry : IDisposable
         }
 
         Flush();
-        _server.Post(ProposedMethods.TestsDisposeController, new TestControllerIdParams(controller.WireId), PluginJsonContext.Default.TestControllerIdParams);
+        _server.Post(rpc => rpc.ProposedTestsDisposeController(new TestControllerIdParams(controller.WireId)));
     }
 
     internal void RunStarted(HostTestRun run, string? profileKind)
@@ -72,7 +72,7 @@ internal sealed class HostTestRegistry : IDisposable
         }
 
         Flush(); // the items the run reports on go first
-        _server.Post(ProposedMethods.TestsRunStarted, new TestRunStartedParams(run.Controller.WireId, run.Id, run.Name, run.RequestId, profileKind), PluginJsonContext.Default.TestRunStartedParams);
+        _server.Post(rpc => rpc.ProposedTestsRunStarted(new TestRunStartedParams(run.Controller.WireId, run.Id, run.Name, run.RequestId, profileKind)));
     }
 
     internal void RunEnded(HostTestRun run)
@@ -83,10 +83,10 @@ internal sealed class HostTestRegistry : IDisposable
             _runs.Remove(run.Id);
         }
 
-        _server.Post(ProposedMethods.TestsRunEnded, new TestRunIdParams(run.Id), PluginJsonContext.Default.TestRunIdParams);
+        _server.Post(rpc => rpc.ProposedTestsRunEnded(new TestRunIdParams(run.Id)));
     }
 
-    internal void Post<T>(string method, T parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info) => _server.Post(method, parameters, info);
+    internal void Post(Action<IPluginCallbacks> notification) => _server.Post(notification);
 
     /// <summary>Schedules a flush within <see cref="FlushInterval"/>.</summary>
     internal void Schedule()
@@ -288,7 +288,7 @@ internal sealed class HostTestController : ITestController
             profiles = [.. _profiles.Select(p => new TestProfileDto(p.Id, p.Label, HostTestRegistry.KindName(p.Kind), p.IsDefault))];
         }
 
-        _registry.Post(ProposedMethods.TestsUpdateProfiles, new TestProfilesParams(WireId, profiles, _refresh is not null), PluginJsonContext.Default.TestProfilesParams);
+        _registry.Post(rpc => rpc.ProposedTestsUpdateProfiles(new TestProfilesParams(WireId, profiles, _refresh is not null)));
     }
 
     public ITestRun CreateRun(TestRunRequest request, string? name = null)
@@ -381,7 +381,7 @@ internal sealed class HostTestController : ITestController
             _removed.Clear();
         }
 
-        _registry.Post(ProposedMethods.TestsUpdateItems, new TestItemsUpdateParams(WireId, items, removed), PluginJsonContext.Default.TestItemsUpdateParams);
+        _registry.Post(rpc => rpc.ProposedTestsUpdateItems(new TestItemsUpdateParams(WireId, items, removed)));
     }
 
     private static int Depth(TestItem item)
@@ -505,13 +505,10 @@ internal sealed class HostTestRun(HostTestRegistry registry, HostTestController 
     public void AddCoverage(CoverageReport coverage)
     {
         registry.Flush();
-        registry.Post(
-            ProposedMethods.TestsRunCoverage,
-            new TestRunCoverageParams(
+        registry.Post(rpc => rpc.ProposedTestsRunCoverage(new TestRunCoverageParams(
                 Id,
                 [.. coverage.Files.Select(f => new FileCoverageDto(f.Uri, [.. f.Lines.Select(l => new LineCoverageDto(l.Line, l.Hits, l.BranchesCovered, l.BranchesTotal))]))],
-                [.. coverage.Methods.Select(m => new MethodCoverageDto(m.Assembly, m.Namespace, m.Class, m.Method, m.Uri, m.Line, m.LinesCovered, m.LinesTotal, m.BranchesCovered, m.BranchesTotal))]),
-            PluginJsonContext.Default.TestRunCoverageParams);
+                [.. coverage.Methods.Select(m => new MethodCoverageDto(m.Assembly, m.Namespace, m.Class, m.Method, m.Uri, m.Line, m.LinesCovered, m.LinesTotal, m.BranchesCovered, m.BranchesTotal))])));
     }
 
     public void Complete()
@@ -568,6 +565,6 @@ internal sealed class HostTestRun(HostTestRegistry registry, HostTestController 
             _attachments.Clear();
         }
 
-        registry.Post(ProposedMethods.TestsRunUpdate, update, PluginJsonContext.Default.TestRunUpdateParams);
+        registry.Post(rpc => rpc.ProposedTestsRunUpdate(update));
     }
 }

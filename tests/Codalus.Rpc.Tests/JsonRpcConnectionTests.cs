@@ -1,6 +1,9 @@
+using System.Buffers;
 using System.IO.Pipelines;
+using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using Nerdbank.MessagePack;
+using PolyType;
 
 namespace Codalus.Rpc.Tests;
 
@@ -9,31 +12,42 @@ public sealed record Ping(string Text, int Delay = 0);
 public sealed record Pong(string Text);
 
 /// <summary>Parameters whose serialization waits for <see cref="Gate"/> (a big text being encoded), and says when it started.</summary>
-[JsonConverter(typeof(GatedConverter))]
-public sealed record Gated(string Text)
+public sealed record Gated
 {
+    private string _text;
+
+    public Gated(string text) => _text = text;
+
+    [PropertyShape(Ignore = true)]
     public ManualResetEventSlim? Gate { get; init; }
 
+    [PropertyShape(Ignore = true)]
     public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-}
 
-public sealed class GatedConverter : JsonConverter<Gated>
-{
-    public override Gated Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => new(reader.GetString()!);
-
-    public override void Write(Utf8JsonWriter writer, Gated value, JsonSerializerOptions options)
+    public string Text
     {
-        value.Entered.TrySetResult();
-        value.Gate?.Wait(TimeSpan.FromSeconds(30));
-        writer.WriteStringValue(value.Text);
+        get
+        {
+            Entered.TrySetResult();
+            Gate?.Wait(TimeSpan.FromSeconds(30));
+            return _text;
+        }
+        init => _text = value;
     }
 }
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
-[JsonSerializable(typeof(Ping))]
-[JsonSerializable(typeof(Pong))]
-[JsonSerializable(typeof(Gated))]
-internal sealed partial class TestJsonContext : JsonSerializerContext;
+[GenerateShapeFor<Ping>]
+[GenerateShapeFor<Pong>]
+[GenerateShapeFor<Gated>]
+[GenerateShapeFor<JsonElement>]
+internal sealed partial class RpcTestShapes
+{
+    public static RpcTestShapes Default { get; } = new();
+    public ITypeShape<Ping> Ping => GeneratedTypeShapeProvider.GetTypeShape<Ping>()!;
+    public ITypeShape<Pong> Pong => GeneratedTypeShapeProvider.GetTypeShape<Pong>()!;
+    public ITypeShape<Gated> Gated => GeneratedTypeShapeProvider.GetTypeShape<Gated>()!;
+    public ITypeShape<JsonElement> JsonElement => GeneratedTypeShapeProvider.GetTypeShape<JsonElement>()!;
+}
 
 public sealed class JsonRpcConnectionTests : IAsyncLifetime
 {
@@ -58,16 +72,24 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
 
     private static CancellationToken Timeout() => new CancellationTokenSource(s_timeout).Token;
 
+    private async Task UseJsonAsync()
+    {
+        await _a.DisposeAsync();
+        await _b.DisposeAsync();
+        _a = new JsonRpcConnection(_bToA.Reader.AsStream(), _aToB.Writer.AsStream(), JsonRpcFraming.ContentLength);
+        _b = new JsonRpcConnection(_aToB.Reader.AsStream(), _bToA.Writer.AsStream(), JsonRpcFraming.ContentLength);
+    }
+
     [Fact]
     public async Task Requests_work_in_both_directions()
     {
-        _a.OnRequest("echo", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (p, _) => Task.FromResult(new Pong("a:" + p.Text)));
-        _b.OnRequest("echo", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (p, _) => Task.FromResult(new Pong("b:" + p.Text)));
+        _a.OnRequest("echo", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (p, _) => Task.FromResult(new Pong("a:" + p.Text)));
+        _b.OnRequest("echo", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (p, _) => Task.FromResult(new Pong("b:" + p.Text)));
         _a.Start();
         _b.Start();
 
-        var fromB = await _a.InvokeAsync("echo", new Ping("hi"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
-        var fromA = await _b.InvokeAsync("echo", new Ping("yo"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
+        var fromB = await _a.InvokeAsync("echo", new Ping("hi"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
+        var fromA = await _b.InvokeAsync("echo", new Ping("yo"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
 
         Assert.Equal("b:hi", fromB.Text);
         Assert.Equal("a:yo", fromA.Text);
@@ -78,7 +100,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     {
         var received = new List<string>();
         var done = new TaskCompletionSource();
-        _b.OnNotification("note", TestJsonContext.Default.Ping, async p =>
+        _b.OnNotification("note", RpcTestShapes.Default.Ping, async p =>
         {
             await Task.Delay(p.Delay, TestContext.Current.CancellationToken);
             received.Add(p.Text);
@@ -90,9 +112,9 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         _a.Start();
         _b.Start();
 
-        await _a.NotifyAsync("note", new Ping("1", Delay: 50), TestJsonContext.Default.Ping, Timeout());
-        await _a.NotifyAsync("note", new Ping("2", Delay: 0), TestJsonContext.Default.Ping, Timeout());
-        await _a.NotifyAsync("note", new Ping("3", Delay: 10), TestJsonContext.Default.Ping, Timeout());
+        await _a.NotifyAsync("note", new Ping("1", Delay: 50), RpcTestShapes.Default.Ping, Timeout());
+        await _a.NotifyAsync("note", new Ping("2", Delay: 0), RpcTestShapes.Default.Ping, Timeout());
+        await _a.NotifyAsync("note", new Ping("3", Delay: 10), RpcTestShapes.Default.Ping, Timeout());
         await done.Task.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
 
         Assert.Equal(["1", "2", "3"], received);
@@ -103,7 +125,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     {
         var release = new TaskCompletionSource();
         var received = new List<string>();
-        _a.OnNotification("note", TestJsonContext.Default.Ping, async p =>
+        _a.OnNotification("note", RpcTestShapes.Default.Ping, async p =>
         {
             await release.Task.WaitAsync(TestContext.Current.CancellationToken);
             lock (received)
@@ -111,17 +133,17 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
                 received.Add(p.Text);
             }
         });
-        _b.OnRequest("build", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, async (p, ct) =>
+        _b.OnRequest("build", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, async (p, ct) =>
         {
-            await _b.NotifyAsync("note", new Ping("error 1"), TestJsonContext.Default.Ping, ct);
-            await _b.NotifyAsync("note", new Ping("error 2"), TestJsonContext.Default.Ping, ct);
+            await _b.NotifyAsync("note", new Ping("error 1"), RpcTestShapes.Default.Ping, ct);
+            await _b.NotifyAsync("note", new Ping("error 2"), RpcTestShapes.Default.Ping, ct);
             return new Pong("failed");
         });
         _a.Start();
         _b.Start();
 
         // The response is read while the first notification's handler still runs: the call completes first.
-        var result = await _a.InvokeAsync("build", new Ping("x"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
+        var result = await _a.InvokeAsync("build", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
         Assert.Equal("failed", result.Text);
         var dispatched = _a.WhenDispatchedAsync();
         Assert.False(dispatched.IsCompleted);
@@ -147,7 +169,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     public async Task When_dispatched_called_from_a_notification_handler_does_not_wait_for_itself()
     {
         var handled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _a.OnNotification("note", TestJsonContext.Default.Ping, async _ =>
+        _a.OnNotification("note", RpcTestShapes.Default.Ping, async _ =>
         {
             // The dispatch loop waits for this handler: a marker queued behind it would never be reached.
             await Task.Yield();
@@ -157,7 +179,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         _a.Start();
         _b.Start();
 
-        await _b.NotifyAsync("note", new Ping("x"), TestJsonContext.Default.Ping, Timeout());
+        await _b.NotifyAsync("note", new Ping("x"), RpcTestShapes.Default.Ping, Timeout());
         await handled.Task.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
 
         // Outside the handler it waits for the dispatch loop again.
@@ -169,7 +191,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _a.OnNotification("note", TestJsonContext.Default.Ping, async _ =>
+        _a.OnNotification("note", RpcTestShapes.Default.Ping, async _ =>
         {
             entered.TrySetResult();
             await release.Task;
@@ -177,7 +199,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         _a.Start();
         _b.Start();
 
-        await _b.NotifyAsync("note", new Ping("x"), TestJsonContext.Default.Ping, Timeout());
+        await _b.NotifyAsync("note", new Ping("x"), RpcTestShapes.Default.Ping, Timeout());
         await entered.Task.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
         var dispatched = _a.WhenDispatchedAsync();
         Assert.False(dispatched.IsCompleted);
@@ -196,15 +218,15 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     [Fact]
     public async Task Unknown_methods_and_failing_handlers_return_errors()
     {
-        _b.OnRequest("fail", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (_, _) => throw new InvalidOperationException("boom"));
-        _b.OnRequest("coded", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (_, _) => throw new JsonRpcHandlerException(-33000, "plugin not found"));
-        _b.OnRequest("detailed", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (_, _) => throw new JsonRpcHandlerException(-33001, "Handle is not initialized.") { Details = "System.InvalidOperationException: Handle is not initialized.\n   at Somewhere()" });
+        _b.OnRequest("fail", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (_, _) => throw new InvalidOperationException("boom"));
+        _b.OnRequest("coded", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (_, _) => throw new JsonRpcHandlerException(-33000, "plugin not found"));
+        _b.OnRequest("detailed", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (_, _) => throw new JsonRpcHandlerException(-33001, "Handle is not initialized.") { Details = "System.InvalidOperationException: Handle is not initialized.\n   at Somewhere()" });
         _a.Start();
         _b.Start();
 
-        var missing = await Assert.ThrowsAsync<JsonRpcRemoteException>(() => _a.InvokeAsync("nope", new Ping("x"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout()));
-        var failed = await Assert.ThrowsAsync<JsonRpcRemoteException>(() => _a.InvokeAsync("fail", new Ping("x"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout()));
-        var coded = await Assert.ThrowsAsync<JsonRpcRemoteException>(() => _a.InvokeAsync("coded", new Ping("x"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout()));
+        var missing = await Assert.ThrowsAsync<JsonRpcRemoteException>(() => _a.InvokeAsync("nope", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout()));
+        var failed = await Assert.ThrowsAsync<JsonRpcRemoteException>(() => _a.InvokeAsync("fail", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout()));
+        var coded = await Assert.ThrowsAsync<JsonRpcRemoteException>(() => _a.InvokeAsync("coded", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout()));
 
         Assert.Equal(JsonRpcConnection.MethodNotFound, missing.Code);
         Assert.Equal(JsonRpcConnection.InternalError, failed.Code);
@@ -218,7 +240,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         Assert.Equal("coded", coded.Method);
 
         // The error's data (a string): the full exception behind a bug, shown with the remote exception.
-        var detailed = await Assert.ThrowsAsync<JsonRpcRemoteException>(() => _a.InvokeAsync("detailed", new Ping("x"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout()));
+        var detailed = await Assert.ThrowsAsync<JsonRpcRemoteException>(() => _a.InvokeAsync("detailed", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout()));
         Assert.Equal("Handle is not initialized.", detailed.Message);
         Assert.Equal("System.InvalidOperationException: Handle is not initialized.\n   at Somewhere()", detailed.Details);
         Assert.Contains("at Somewhere()", detailed.ToString(), StringComparison.Ordinal);
@@ -229,7 +251,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     {
         var handlerCancelled = new TaskCompletionSource();
         var handlerStarted = new TaskCompletionSource();
-        _b.OnRequest("slow", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, async (_, ct) =>
+        _b.OnRequest("slow", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, async (_, ct) =>
         {
             handlerStarted.TrySetResult();
             try
@@ -249,7 +271,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
 
         // Cancelled once the handler runs: a fixed delay could fire before the request is sent on a loaded machine.
         using var cts = new CancellationTokenSource();
-        var call = _a.InvokeAsync("slow", new Ping("x"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, cts.Token);
+        var call = _a.InvokeAsync("slow", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, cts.Token);
         await handlerStarted.Task.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
@@ -260,17 +282,17 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     public async Task A_slow_request_does_not_block_later_messages()
     {
         var release = new TaskCompletionSource();
-        _b.OnRequest("slow", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, async (_, _) =>
+        _b.OnRequest("slow", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, async (_, _) =>
         {
             await release.Task.WaitAsync(TestContext.Current.CancellationToken);
             return new Pong("slow");
         });
-        _b.OnRequest("fast", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (_, _) => Task.FromResult(new Pong("fast")));
+        _b.OnRequest("fast", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (_, _) => Task.FromResult(new Pong("fast")));
         _a.Start();
         _b.Start();
 
-        var slow = _a.InvokeAsync("slow", new Ping("x"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
-        var fast = await _a.InvokeAsync("fast", new Ping("x"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
+        var slow = _a.InvokeAsync("slow", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
+        var fast = await _a.InvokeAsync("fast", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
         Assert.Equal("fast", fast.Text);
         Assert.False(slow.IsCompleted);
         release.SetResult();
@@ -282,7 +304,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     {
         var disconnected = new TaskCompletionSource();
         _a.Disconnected += (_, _) => disconnected.TrySetResult();
-        _b.OnRequest("hang", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, async (_, ct) =>
+        _b.OnRequest("hang", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, async (_, ct) =>
         {
             await Task.Delay(s_timeout, ct);
             return new Pong("never");
@@ -290,7 +312,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         _a.Start();
         _b.Start();
 
-        var pending = _a.InvokeAsync("hang", new Ping("x"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
+        var pending = _a.InvokeAsync("hang", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
         await Task.Delay(100, TestContext.Current.CancellationToken);
         await _bToA.Writer.CompleteAsync(); // the peer's outgoing stream ends
 
@@ -305,11 +327,74 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         _a.Start();
         _b.Start();
 
-        using var doc = JsonDocument.Parse("""{"a":[1,2,3],"b":"x"}""");
+        using var doc = JsonDocument.Parse("""{"a":[1,2,3],"b":"x","decimal":1234567890.1234567890123456789,"uint64":18446744073709551615}""");
         var result = await _a.InvokeRawAsync("raw", doc.RootElement, Timeout());
 
         Assert.Equal(3, result.GetProperty("a").GetArrayLength());
         Assert.Equal("x", result.GetProperty("b").GetString());
+        Assert.Equal(doc.RootElement.GetProperty("decimal").GetDecimal(), result.GetProperty("decimal").GetDecimal());
+        Assert.Equal(ulong.MaxValue, result.GetProperty("uint64").GetUInt64());
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("-0")]
+    [InlineData("1234567890.1234567890123456789")]
+    [InlineData("1e400")]
+    [InlineData("[null,1234567890123456789012345678901234567890,-0,1e-400]")]
+    [InlineData("{\"key\":1,\"key\":2}")]
+    public async Task Json_values_preserve_null_numbers_and_duplicate_properties(string json)
+    {
+        _b.AddRpcTarget<IJsonValueRpc>(new JsonValueTarget(_b));
+        _a.Start();
+        _b.Start();
+        using var document = JsonDocument.Parse(json);
+
+        var result = await _a.SendAsync(() => _a.Attach<IJsonValueRpc>().EchoAsync(document.RootElement, Timeout()), Timeout());
+
+        Assert.Equal(document.RootElement.GetRawText(), result.GetRawText());
+    }
+
+    [Theory]
+    [InlineData("{\"path\":\"/remote/file\"}")]
+    [InlineData("[1,2]")]
+    [InlineData("\"123\"")]
+    public void Json_number_extensions_reject_non_numeric_payloads(string json)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        var writer = new MessagePackWriter(buffer);
+        writer.Write(new Extension(42, Encoding.UTF8.GetBytes(json).AsMemory()));
+        writer.Flush();
+        var serializer = new MessagePackSerializer { Converters = [new JsonElementMessagePackConverter()] };
+
+        var error = Record.Exception(() => serializer.Deserialize(buffer.WrittenMemory, RpcTestShapes.Default.JsonElement,
+            cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.NotNull(error);
+        Assert.IsType<InvalidDataException>(error.GetBaseException());
+    }
+
+    [Theory]
+    [InlineData("\"peer detail\"", "peer detail")]
+    [InlineData("42", "42")]
+    [InlineData("null", null)]
+    [InlineData("{\"reason\":\"invalid\",\"items\":[null,1]}", "{\"reason\":\"invalid\",\"items\":[null,1]}")]
+    public async Task External_error_data_preserves_the_remote_error(string data, string? details)
+    {
+        await UseJsonAsync();
+        _a.Start();
+        var call = _a.InvokeAsync("echo", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
+        var request = await new FramedMessageReader(_aToB.Reader.AsStream()).ReadMessageAsync(Timeout());
+        using var document = JsonDocument.Parse(request!);
+        var id = document.RootElement.GetProperty("id").GetRawText();
+        await WriteFrameAsync(_bToA.Writer.AsStream(),
+            $$$"""{"jsonrpc":"2.0","id":{{{id}}},"error":{"code":-32010,"message":"peer failure","data":{{{data}}}}}""");
+
+        var error = await Assert.ThrowsAsync<JsonRpcRemoteException>(() => call);
+        Assert.Equal(-32010, error.Code);
+        Assert.Equal("peer failure", error.Message);
+        Assert.Equal("echo", error.Method);
+        Assert.Equal(details, error.Details);
     }
 
     [Fact]
@@ -319,20 +404,20 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         using var cts = new CancellationTokenSource();
         var cancelling = new CancelOnFirstWriteStream(_aToB.Writer.AsStream(), cts);
         await using var a = new JsonRpcConnection(_bToA.Reader.AsStream(), cancelling);
-        _b.OnRequest("echo", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
+        _b.OnRequest("echo", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
         a.Start();
         _b.Start();
 
         try
         {
             // Cancelled, or answered before the cancellation was seen: either way the frame went out whole.
-            await a.InvokeAsync("echo", new Ping("first"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, cts.Token);
+            await a.InvokeAsync("echo", new Ping("first"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, cts.Token);
         }
         catch (OperationCanceledException)
         {
         }
 
-        var next = await a.InvokeAsync("echo", new Ping("second"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
+        var next = await a.InvokeAsync("echo", new Ping("second"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
 
         Assert.Equal("second", next.Text);
     }
@@ -340,16 +425,36 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     [Fact]
     public async Task A_cancel_that_races_with_the_end_of_its_request_leaves_the_connection_working()
     {
+        await UseJsonAsync();
         // Each $/cancelRequest follows its request at once, so some arrive just as the request ends and disposes
         // its token source. That once threw in the dispatch loop, and the peer went silent for good.
-        _b.OnRequest("echo", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, async (p, _) =>
+        _b.OnRequest("echo", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, async (p, _) =>
         {
             await Task.Yield();
             return new Pong(p.Text);
         });
-        _a.Start();
+        var failures = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+        _b.HandlerFailed += (_, error) => failures.Enqueue(error);
         _b.Start();
 
+        // These synthetic request IDs belong to the raw peer, not to the generated client.
+        const int sentinel = 1_003_000;
+        var receivedReplies = 0;
+        var replies = Task.Run(async () =>
+        {
+            var reader = new FramedMessageReader(_bToA.Reader.AsStream());
+            while (true)
+            {
+                var bytes = await reader.ReadMessageAsync(Timeout());
+                Assert.NotNull(bytes);
+                Interlocked.Increment(ref receivedReplies);
+                using var reply = JsonDocument.Parse(bytes);
+                if (reply.RootElement.TryGetProperty("id", out var id) && id.GetInt32() == sentinel)
+                {
+                    return reply.RootElement.GetProperty("result").GetProperty("text").GetString();
+                }
+            }
+        }, TestContext.Current.CancellationToken);
         var input = _aToB.Writer.AsStream();
         for (var id = 1_000_000; id < 1_003_000; id++)
         {
@@ -357,9 +462,12 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
             await WriteFrameAsync(input, $$$"""{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":{{{id}}}}}""");
         }
 
-        var next = await _a.InvokeAsync("echo", new Ping("after"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
-
-        Assert.Equal("after", next.Text);
+        // Cancelled calls may have no response; a non-cancelled sentinel proves the stream still works.
+        await WriteFrameAsync(input, $$$"""{"jsonrpc":"2.0","id":{{{sentinel}}},"method":"echo","params":{"text":"after"}}""");
+        await Task.WhenAny(replies, Task.Delay(s_timeout, TestContext.Current.CancellationToken));
+        Assert.True(replies.IsCompletedSuccessfully,
+            $"No sentinel after {Volatile.Read(ref receivedReplies)} replies; {_b.Describe()}; reply task: {replies.Exception}; failures: {string.Join(" | ", failures)}");
+        Assert.Equal("after", await replies);
     }
 
     [Fact]
@@ -380,7 +488,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
             }
         }
 
-        _b.OnRequest<Ping, Pong>("race", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (_, _) =>
+        _b.OnRequest("race", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (_, _) =>
             throw new JsonRpcHandlerException(JsonRpcConnection.RequestCancelled, "Request cancelled."));
         _a.Start();
         _b.Start();
@@ -391,7 +499,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
             for (var i = 0; i < 2000; i++)
             {
                 using var cts = new CancellationTokenSource();
-                var call = _a.InvokeAsync("race", new Ping("x"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, cts.Token);
+                var call = _a.InvokeAsync("race", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, cts.Token);
                 for (var spin = i % 50; spin > 0; spin--)
                 {
                     Thread.SpinWait(200);
@@ -422,17 +530,18 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     [Fact]
     public async Task When_dispatched_after_the_end_waits_for_the_notifications_read_before_it()
     {
+        await UseJsonAsync();
         // The end of the input fails a pending request at once, ahead of the notifications read before the end. A caller
         // that then waits for them (an agent's last words before it crashed) got none: the channel the end completed
         // refused the marker and the wait returned at once (macOS CI, run 44259758111).
         var handled = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        _a.OnNotification("note", TestJsonContext.Default.Ping, p =>
+        _a.OnNotification("note", RpcTestShapes.Default.Ping, p =>
         {
             Thread.Sleep(100);
             handled.Enqueue(p.Text);
         });
         _a.Start();
-        var pending = _a.InvokeAsync("echo", new Ping("x"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
+        var pending = _a.InvokeAsync("echo", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
         var input = _bToA.Writer.AsStream();
         for (var i = 1; i <= 3; i++)
         {
@@ -449,14 +558,15 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     [Fact]
     public async Task A_message_the_dispatcher_cannot_read_is_reported_and_later_messages_still_arrive()
     {
+        await UseJsonAsync();
         var failures = new List<Exception>();
         _b.HandlerFailed += (_, ex) => failures.Add(ex);
-        _b.OnRequest("echo", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
+        _b.OnRequest("echo", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
         _a.Start();
         _b.Start();
 
         await WriteFrameAsync(_aToB.Writer.AsStream(), """{"jsonrpc":"2.0","method":42}""");
-        var next = await _a.InvokeAsync("echo", new Ping("after"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
+        var next = await _a.InvokeAsync("echo", new Ping("after"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
 
         Assert.Equal("after", next.Text);
         Assert.Single(failures);
@@ -465,11 +575,12 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     [Fact]
     public async Task A_malformed_response_ends_the_connection_instead_of_leaving_requests_waiting()
     {
+        await UseJsonAsync();
         var disconnected = new TaskCompletionSource<Exception?>();
         _a.Disconnected += (_, ex) => disconnected.TrySetResult(ex);
         _a.Start();
 
-        var pending = _a.InvokeAsync("echo", new Ping("x"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
+        var pending = _a.InvokeAsync("echo", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
         await WriteFrameAsync(_bToA.Writer.AsStream(), """{"jsonrpc":"2.0","id":1,"error":{"code":"not a number","message":"x"}}""");
 
         await Assert.ThrowsAsync<JsonRpcConnectionLostException>(() => pending);
@@ -483,7 +594,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     {
         var gate = new ManualResetEventSlim();
         var gated = new Gated("gate") { Gate = gate };
-        var sent = Task.Run(() => connection.NotifyAsync("gated", gated, TestJsonContext.Default.Gated, CancellationToken.None), TestContext.Current.CancellationToken);
+        var sent = Task.Run(() => connection.NotifyAsync("gated", gated, RpcTestShapes.Default.Gated, CancellationToken.None), TestContext.Current.CancellationToken);
         await gated.Entered.Task.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
         return (gated, sent, gate);
     }
@@ -494,8 +605,8 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         // The didOpen of a large file: the caller (the UI thread) must not encode its text, and a request queued after it
         // still reaches the peer after it.
         var received = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        _b.OnNotification("gated", TestJsonContext.Default.Gated, g => received.Enqueue("gated " + g.Text));
-        _b.OnRequest("echo", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (p, _) =>
+        _b.OnNotification("gated", RpcTestShapes.Default.Gated, g => received.Enqueue("gated " + g.Text));
+        _b.OnRequest("echo", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (p, _) =>
         {
             received.Enqueue("echo " + p.Text);
             return Task.FromResult(new Pong(p.Text));
@@ -507,8 +618,8 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         var gated = new Gated("big") { Gate = gate };
         var queueing = Task.Run(() =>
         {
-            var sent = _a.NotifyAsync("gated", gated, TestJsonContext.Default.Gated, Timeout());
-            var echo = _a.InvokeAsync("echo", new Ping("after"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
+            var sent = _a.NotifyAsync("gated", gated, RpcTestShapes.Default.Gated, Timeout());
+            var echo = _a.InvokeAsync("echo", new Ping("after"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
             return (sent, echo);
         }, TestContext.Current.CancellationToken);
 
@@ -529,14 +640,14 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     public async Task A_lazy_notification_whose_parameters_are_null_sends_nothing()
     {
         var received = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        _b.OnNotification("note", TestJsonContext.Default.Ping, p => received.Enqueue(p.Text));
-        _b.OnRequest("echo", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
+        _b.OnNotification("note", RpcTestShapes.Default.Ping, p => received.Enqueue(p.Text));
+        _b.OnRequest("echo", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
         _a.Start();
         _b.Start();
 
-        await _a.NotifyAsync("note", () => (Ping?)null, TestJsonContext.Default.Ping, null, Timeout());
-        await _a.NotifyAsync("note", () => new Ping("made"), TestJsonContext.Default.Ping, null, Timeout());
-        await _a.InvokeAsync("echo", new Ping("x"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
+        await _a.NotifyAsync("note", () => (Ping?)null, RpcTestShapes.Default.Ping, null, Timeout());
+        await _a.NotifyAsync("note", () => new Ping("made"), RpcTestShapes.Default.Ping, null, Timeout());
+        await _a.InvokeAsync("echo", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
         await _b.WhenDispatchedAsync();
 
         Assert.Equal(["made"], received);
@@ -549,7 +660,7 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         const int Each = 250;
         var received = new List<int>();
         var done = new TaskCompletionSource();
-        _b.OnNotification("note", TestJsonContext.Default.Ping, p =>
+        _b.OnNotification("note", RpcTestShapes.Default.Ping, p =>
         {
             received.Add(int.Parse(p.Text, System.Globalization.CultureInfo.InvariantCulture));
             if (received.Count == Threads * Each)
@@ -572,8 +683,8 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
                 {
                     var text = (order++).ToString(System.Globalization.CultureInfo.InvariantCulture);
                     sent.Add(i % 2 == 0
-                        ? _a.NotifyAsync("note", new Ping(text), TestJsonContext.Default.Ping, Timeout())
-                        : _a.NotifyAsync("note", () => new Ping(text), TestJsonContext.Default.Ping, null, Timeout()));
+                        ? _a.NotifyAsync("note", new Ping(text), RpcTestShapes.Default.Ping, Timeout())
+                        : _a.NotifyAsync("note", () => new Ping(text), RpcTestShapes.Default.Ping, null, Timeout()));
                 }
             }
         }, TestContext.Current.CancellationToken)));
@@ -586,20 +697,22 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     [Fact]
     public async Task Text_goes_out_as_utf8_with_only_what_json_needs_escaped_one_write_a_frame()
     {
+        await UseJsonAsync();
         var recording = new RecordingStream(_aToB.Writer.AsStream());
-        await using var a = new JsonRpcConnection(_bToA.Reader.AsStream(), recording);
-        _b.OnRequest("echo", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
+        await using var a = new JsonRpcConnection(_bToA.Reader.AsStream(), recording, JsonRpcFraming.ContentLength);
+        _b.OnRequest("echo", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
         a.Start();
         _b.Start();
 
         const string text = "<Page x:Name='a'> & + é 😀 \"quoted\" back\\slash\nline\r\u2028\u0085\u0001";
-        Assert.Equal(text, (await a.InvokeAsync("echo", new Ping(text), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout())).Text);
-        Assert.Equal("lone \ud800", (await a.InvokeAsync("echo", new Ping("lone \ud800"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout())).Text.Replace("\ufffd", "\ud800", StringComparison.Ordinal));
+        Assert.Equal(text, (await a.InvokeAsync("echo", new Ping(text), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout())).Text);
+        Assert.Equal("lone \ud800", (await a.InvokeAsync("echo", new Ping("lone \ud800"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout())).Text.Replace("\ufffd", "\ud800", StringComparison.Ordinal));
 
         var written = recording.Text;
         Assert.Contains("<Page x:Name='a'> & + é ", written, StringComparison.Ordinal);
-        Assert.Contains("\\uD83D\\uDE00", written, StringComparison.Ordinal); // outside the basic plane: still escaped
-        Assert.Contains("\\u2028\\u0085\\u0001", written, StringComparison.Ordinal); // so are line separators and controls
+        Assert.Contains("😀", written, StringComparison.Ordinal);
+        Assert.Contains("\u2028\u0085", written, StringComparison.Ordinal);
+        Assert.Contains("\\u0001", written, StringComparison.Ordinal);
         Assert.Contains("\\\"quoted\\\" back\\\\slash\\nline\\r", written, StringComparison.Ordinal);
         Assert.Equal(2, recording.Writes);
 
@@ -624,26 +737,26 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         var recording = new RecordingStream(_aToB.Writer.AsStream());
         await using var a = new JsonRpcConnection(_bToA.Reader.AsStream(), recording);
         var slowCalled = false;
-        _b.OnRequest("slow", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (p, _) =>
+        _b.OnRequest("slow", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (p, _) =>
         {
             slowCalled = true;
             return Task.FromResult(new Pong(p.Text));
         });
-        _b.OnRequest("echo", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
-        _b.OnNotification("gated", TestJsonContext.Default.Gated, _ => { });
+        _b.OnRequest("echo", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
+        _b.OnNotification("gated", RpcTestShapes.Default.Gated, _ => { });
         a.Start();
         _b.Start();
 
         var (_, held, gate) = await HoldWriterAsync(a);
         using var cts = new CancellationTokenSource();
-        var slow = a.InvokeAsync("slow", new Ping("never"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, cts.Token);
+        var slow = a.InvokeAsync("slow", new Ping("never"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, cts.Token);
         await cts.CancelAsync();
 
         // Cancelled at once, while the writer is still busy before it.
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => slow.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
         gate.Set();
         await held.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
-        Assert.Equal("after", (await a.InvokeAsync("echo", new Ping("after"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout())).Text);
+        Assert.Equal("after", (await a.InvokeAsync("echo", new Ping("after"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout())).Text);
 
         var written = recording.Text;
         Assert.DoesNotContain("\"slow\"", written, StringComparison.Ordinal);
@@ -656,21 +769,21 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     public async Task A_queued_notification_is_never_dropped_even_when_its_caller_stops_waiting()
     {
         var received = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        _b.OnNotification("note", TestJsonContext.Default.Ping, p => received.Enqueue(p.Text));
-        _b.OnNotification("gated", TestJsonContext.Default.Gated, _ => { });
-        _b.OnRequest("echo", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
+        _b.OnNotification("note", RpcTestShapes.Default.Ping, p => received.Enqueue(p.Text));
+        _b.OnNotification("gated", RpcTestShapes.Default.Gated, _ => { });
+        _b.OnRequest("echo", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
         _a.Start();
         _b.Start();
 
         var (_, held, gate) = await HoldWriterAsync(_a);
         using var cts = new CancellationTokenSource();
-        var kept = _a.NotifyAsync("note", new Ping("kept"), TestJsonContext.Default.Ping, cts.Token);
+        var kept = _a.NotifyAsync("note", new Ping("kept"), RpcTestShapes.Default.Ping, cts.Token);
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => kept.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
 
         gate.Set();
         await held.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
-        await _a.InvokeAsync("echo", new Ping("x"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
+        await _a.InvokeAsync("echo", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
         await _b.WhenDispatchedAsync();
         Assert.Equal(["kept"], received);
         gate.Dispose();
@@ -680,9 +793,9 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     public async Task A_newer_whole_text_replaces_one_still_queued_but_never_moves_past_a_request()
     {
         var received = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        _b.OnNotification("note", TestJsonContext.Default.Ping, p => received.Enqueue(p.Text));
-        _b.OnNotification("gated", TestJsonContext.Default.Gated, g => received.Enqueue(g.Text));
-        _b.OnRequest("echo", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (p, _) =>
+        _b.OnNotification("note", RpcTestShapes.Default.Ping, p => received.Enqueue(p.Text));
+        _b.OnNotification("gated", RpcTestShapes.Default.Gated, g => received.Enqueue(g.Text));
+        _b.OnRequest("echo", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (p, _) =>
         {
             received.Enqueue("echo");
             return Task.FromResult(new Pong(p.Text));
@@ -691,13 +804,13 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         _b.Start();
 
         var (_, held, gate) = await HoldWriterAsync(_a);
-        Task Text(string text) => _a.NotifyAsync("note", () => new Ping(text), TestJsonContext.Default.Ping, "doc", Timeout());
+        Task Text(string text) => _a.NotifyAsync("note", () => new Ping(text), RpcTestShapes.Default.Ping, "doc", Timeout());
         var first = Text("v1");
         var second = Text("v2");
         var third = Text("v3");
-        var echo = _a.InvokeAsync("echo", new Ping("x"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
+        var echo = _a.InvokeAsync("echo", new Ping("x"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
         var fourth = Text("v4");
-        var other = _a.NotifyAsync("note", () => new Ping("other"), TestJsonContext.Default.Ping, "another doc", Timeout());
+        var other = _a.NotifyAsync("note", () => new Ping("other"), RpcTestShapes.Default.Ping, "another doc", Timeout());
         var fifth = Text("v5");
 
         // Replaced ones complete as written.
@@ -724,21 +837,21 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
     [Fact]
     public async Task Disposing_fails_every_queued_message_with_a_lost_connection()
     {
-        _b.OnNotification("gated", TestJsonContext.Default.Gated, _ => { });
+        _b.OnNotification("gated", RpcTestShapes.Default.Gated, _ => { });
         _a.Start();
         _b.Start();
 
         var (_, held, gate) = await HoldWriterAsync(_a);
-        var note = _a.NotifyAsync("note", new Ping("queued"), TestJsonContext.Default.Ping, CancellationToken.None);
-        var lazy = _a.NotifyAsync("note", () => new Ping("queued"), TestJsonContext.Default.Ping, "doc", CancellationToken.None);
-        var request = _a.InvokeAsync("echo", new Ping("queued"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
+        var note = _a.NotifyAsync("note", new Ping("queued"), RpcTestShapes.Default.Ping, CancellationToken.None);
+        var lazy = _a.NotifyAsync("note", () => new Ping("queued"), RpcTestShapes.Default.Ping, "doc", CancellationToken.None);
+        var request = _a.InvokeAsync("echo", new Ping("queued"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
 
         // Disposing doesn't wait for the message stuck being written.
         await _a.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         await Assert.ThrowsAsync<JsonRpcConnectionLostException>(() => note);
         await Assert.ThrowsAsync<JsonRpcConnectionLostException>(() => lazy);
         await Assert.ThrowsAsync<JsonRpcConnectionLostException>(() => request);
-        await Assert.ThrowsAsync<JsonRpcConnectionLostException>(() => _a.NotifyAsync("note", new Ping("later"), TestJsonContext.Default.Ping, CancellationToken.None));
+        await Assert.ThrowsAsync<JsonRpcConnectionLostException>(() => _a.NotifyAsync("note", new Ping("later"), RpcTestShapes.Default.Ping, CancellationToken.None));
 
         gate.Set();
         await Assert.ThrowsAnyAsync<Exception>(() => held.WaitAsync(s_timeout, TestContext.Current.CancellationToken)); // its stream is gone
@@ -753,16 +866,16 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         await using var a = new JsonRpcConnection(_bToA.Reader.AsStream(), stream);
         var reports = new System.Collections.Concurrent.ConcurrentQueue<string>();
         a.Slow += (_, message) => reports.Enqueue(message);
-        _b.OnNotification("note", TestJsonContext.Default.Ping, _ => { });
+        _b.OnNotification("note", RpcTestShapes.Default.Ping, _ => { });
         _b.Start();
 
-        var first = a.NotifyAsync("note", new Ping("first"), TestJsonContext.Default.Ping, CancellationToken.None);
+        var first = a.NotifyAsync("note", new Ping("first"), RpcTestShapes.Default.Ping, CancellationToken.None);
         await stream.Entered.Task.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
-        var second = a.NotifyAsync("note", new Ping("second"), TestJsonContext.Default.Ping, CancellationToken.None);
+        var second = a.NotifyAsync("note", new Ping("second"), RpcTestShapes.Default.Ping, CancellationToken.None);
         a.ReportSlow(TimeSpan.Zero);
 
         Assert.Contains(reports, r => r.StartsWith("Writing notification note has been in progress", StringComparison.Ordinal));
-        Assert.Contains(reports, r => r.StartsWith("Writing notification note has waited", StringComparison.Ordinal) && r.Contains("2 write(s) pending", StringComparison.Ordinal));
+        Assert.Contains(reports, r => r.StartsWith("RPC notification has waited", StringComparison.Ordinal) && r.Contains("2 write(s) pending", StringComparison.Ordinal));
         Assert.Contains("2 write(s) pending", a.Describe(), StringComparison.Ordinal);
 
         stuck.Set();
@@ -780,19 +893,19 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var reports = new System.Collections.Concurrent.ConcurrentQueue<string>();
         _b.Slow += (_, message) => reports.Enqueue(message);
-        _b.OnRequest("hold", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (p, ct) =>
+        _b.OnRequest("hold", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (p, ct) =>
         {
             entered.TrySetResult();
             release.Wait(s_timeout, ct);
             return Task.FromResult(new Pong(p.Text));
         });
-        _b.OnRequest("echo", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
+        _b.OnRequest("echo", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, (p, _) => Task.FromResult(new Pong(p.Text)));
         _a.Start();
         _b.Start();
 
-        var held = _a.InvokeAsync("hold", new Ping("held"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
+        var held = _a.InvokeAsync("hold", new Ping("held"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
         await entered.Task.WaitAsync(s_timeout, TestContext.Current.CancellationToken);
-        var behind = _a.InvokeAsync("echo", new Ping("behind"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout());
+        var behind = _a.InvokeAsync("echo", new Ping("behind"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout());
         var clock = System.Diagnostics.Stopwatch.StartNew();
         while (!_b.Describe().Contains("1 message(s) queued", StringComparison.Ordinal) && clock.Elapsed < s_timeout)
         {
@@ -817,12 +930,12 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         _b.HandlerFailed += (_, ex) => failures.Enqueue(ex);
         var disconnected = false;
         _b.Disconnected += (_, _) => disconnected = true;
-        _b.OnRequest("echo", TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, async (p, _) =>
+        _b.OnRequest("echo", RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, async (p, _) =>
         {
             await Task.Yield();
             return new Pong(p.Text);
         });
-        _b.OnNotification("note", TestJsonContext.Default.Ping, _ => { });
+        _b.OnNotification("note", RpcTestShapes.Default.Ping, _ => { });
         _a.Start();
         _b.Start();
 
@@ -834,16 +947,16 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         {
             var cts = new CancellationTokenSource();
             cts.CancelAfter(TimeSpan.FromMilliseconds(i % 4));
-            calls.Add(_a.InvokeAsync("echo", new Ping(i.ToString(System.Globalization.CultureInfo.InvariantCulture)), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, cts.Token)
+            calls.Add(_a.InvokeAsync("echo", new Ping(i.ToString(System.Globalization.CultureInfo.InvariantCulture)), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, cts.Token)
                 .ContinueWith(_ => cts.Dispose(), TaskScheduler.Default));
             if (i % 10 == 0)
             {
-                calls.Add(_a.NotifyAsync("note", new Ping(big), TestJsonContext.Default.Ping, CancellationToken.None));
+                calls.Add(_a.NotifyAsync("note", new Ping(big), RpcTestShapes.Default.Ping, CancellationToken.None));
             }
         }
 
         await Task.WhenAll(calls).WaitAsync(s_timeout, TestContext.Current.CancellationToken);
-        Assert.Equal("after", (await _a.InvokeAsync("echo", new Ping("after"), TestJsonContext.Default.Ping, TestJsonContext.Default.Pong, Timeout())).Text);
+        Assert.Equal("after", (await _a.InvokeAsync("echo", new Ping("after"), RpcTestShapes.Default.Ping, RpcTestShapes.Default.Pong, Timeout())).Text);
         Assert.Empty(failures);
         Assert.False(disconnected);
     }
@@ -863,12 +976,12 @@ public sealed class JsonRpcConnectionTests : IAsyncLifetime
         a.Start();
 
         var first = a.InvokeAsync("first", CancellationToken.None);
-        var note = a.NotifyAsync("note", new Ping("queued"), TestJsonContext.Default.Ping, CancellationToken.None);
+        var note = a.NotifyAsync("note", new Ping("queued"), RpcTestShapes.Default.Ping, CancellationToken.None);
         var lost = await Assert.ThrowsAsync<JsonRpcConnectionLostException>(() => first.WaitAsync(s_timeout, TestContext.Current.CancellationToken));
         Assert.IsType<InvalidDataException>(lost.InnerException);
         await Assert.ThrowsAsync<JsonRpcConnectionLostException>(() => note.WaitAsync(s_timeout, TestContext.Current.CancellationToken));
         await Assert.ThrowsAsync<JsonRpcConnectionLostException>(() => a.InvokeAsync("second", CancellationToken.None).WaitAsync(s_timeout, TestContext.Current.CancellationToken));
-        await Assert.ThrowsAsync<JsonRpcConnectionLostException>(() => a.NotifyAsync("note", new Ping("later"), TestJsonContext.Default.Ping, CancellationToken.None).WaitAsync(s_timeout, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<JsonRpcConnectionLostException>(() => a.NotifyAsync("note", new Ping("later"), RpcTestShapes.Default.Ping, CancellationToken.None).WaitAsync(s_timeout, TestContext.Current.CancellationToken));
     }
 
     /// <summary>Records what is written through it.</summary>

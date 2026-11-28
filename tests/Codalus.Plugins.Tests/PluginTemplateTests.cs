@@ -75,7 +75,7 @@ public sealed class PluginTemplateTests : IDisposable
         var paths = AppPaths.Resolve(PlatformInfo.Current, _ => null, userData);
         paths.EnsureCreated();
         using var workbench = new WorkbenchServices(paths, PlatformInfo.Current, watchFiles: false);
-        await using var manager = new PluginManager(workbench, _ => ProcessLaunchInfo.FromPath(PluginHostIntegrationTests.HostAssembly), "test");
+        await using var manager = new PluginManager(workbench, _ => ProcessLaunchInfo.Host(PluginHostIntegrationTests.HostAssembly), "test");
         manager.AddPlugins(PluginDiscovery.Scan([(output, false)], PlatformInfo.Current));
         var plugin = Assert.Single(manager.Plugins, p => p.Id == "contoso.contoso.greeter");
         Assert.True(plugin.State == PluginState.Ready, plugin.Error);

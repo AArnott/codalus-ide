@@ -40,7 +40,7 @@ public sealed class PluginHostIntegrationTests : IAsyncLifetime
         var paths = AppPaths.Resolve(PlatformInfo.Current, _ => null, _userData);
         paths.EnsureCreated();
         _workbench = new WorkbenchServices(paths, PlatformInfo.Current, watchFiles: false);
-        _manager = new PluginManager(_workbench, _ => ProcessLaunchInfo.FromPath(HostAssembly), "test",
+        _manager = new PluginManager(_workbench, _ => ProcessLaunchInfo.Host(HostAssembly), "test",
             new SupervisionPolicy { InitialBackoff = TimeSpan.FromMilliseconds(50), MaxRestarts = 2 })
         {
             TreeTimeout = s_timeout, // a host just started on a busy CI runner can take longer than the shell's guard

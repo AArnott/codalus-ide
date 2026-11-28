@@ -22,7 +22,7 @@ public sealed class PluginDevelopmentHostTests : IAsyncDisposable
         paths.EnsureCreated();
         using var workbench = new WorkbenchServices(paths, PlatformInfo.Current, watchFiles: false);
         // The host waits a second for a debugger that never comes, then activates the plugin.
-        var launch = ProcessLaunchInfo.FromPath(PluginHostIntegrationTests.HostAssembly) with
+        var launch = ProcessLaunchInfo.Host(PluginHostIntegrationTests.HostAssembly) with
         {
             Environment = new Dictionary<string, string> { ["CODALUS_PLUGINHOST_DEBUG_WAIT"] = "1" },
         };

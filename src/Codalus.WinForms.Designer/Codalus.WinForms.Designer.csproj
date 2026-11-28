@@ -6,7 +6,7 @@
       project's app's runtimeconfig.json and deps.json (so on the app's .NET and Windows Forms), hosting the framework's
       own DesignSurface (dotnet/winforms, MIT, part of the Windows Desktop runtime: nothing of it ships with the IDE).
       It loads into the user's Windows Forms version, so it targets the oldest supported one and references nothing but
-      the framework. It builds on every OS (EnableWindowsTargeting) and ships only in the Windows package
+      the framework plus the RPC runtime. It builds on every OS (EnableWindowsTargeting) and ships only in the Windows package
       (winformsdesigner/ next to the shell).
     -->
     <TargetFramework>net8.0-windows</TargetFramework>
@@ -24,16 +24,30 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Nerdbank.JsonRpc" />
+    <!--
+      The RPC netstandard2.0 asset references the version 11 forwarding assembly. Its netstandard2.1 runtime asset
+      forwards every public API to .NET 8's CoreLib; retain it rather than downgrading that assembly reference.
+      Only the package's blanket net10 support-warning target is excluded, not its compatible compile/runtime assets.
+    -->
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" ExcludeAssets="buildTransitive" />
+    <!-- The pinned RPC package's netstandard2.0 DLL references this shim but omits it from its dependency group. -->
+    <PackageReference Include="Microsoft.Bcl.HashCode" />
     <!-- Windows Forms' implicit usings bring its Timer; the linked JSON-RPC code means the threading one. -->
     <Using Include="System.Threading.Timer" Alias="Timer" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- JSON-RPC over stdio, as every host speaks it, and the designer's model and protocol: linked, so nothing but the framework is referenced. -->
+    <!-- MessagePack RPC over stdio and the designer's model and generated contract, linked for .NET 8. -->
     <Compile Include="..\Codalus.Rpc\Framing.cs" Link="Protocol\Framing.cs" />
     <Compile Include="..\Codalus.Rpc\JsonRpcConnection.cs" Link="Protocol\JsonRpcConnection.cs" />
+    <Compile Include="..\Codalus.Rpc\JsonElementMessagePackConverter.cs" Link="Protocol\JsonElementMessagePackConverter.cs" />
+    <Compile Include="..\Codalus.Rpc\RpcExceptions.cs" Link="Protocol\RpcExceptions.cs" />
+    <Compile Include="..\Codalus.Rpc\ExternalRpcStream.cs" Link="Protocol\ExternalRpcStream.cs" />
+    <Compile Include="..\Codalus.Rpc\PipeStartGuard.cs" Link="Protocol\PipeStartGuard.cs" />
     <Compile Include="..\Codalus.LanguageServices.Protocol\WinFormsDesign.cs" Link="Protocol\WinFormsDesign.cs" />
     <Compile Include="..\Codalus.Workbench\WinForms\WinFormsDesignerProtocol.cs" Link="Protocol\WinFormsDesignerProtocol.cs" />
+    <Compile Include="..\Codalus.Workbench\WinForms\IWinFormsDesignerRpc.cs" Link="Protocol\IWinFormsDesignerRpc.cs" />
   </ItemGroup>
 
   <ItemGroup>

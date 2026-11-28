@@ -281,13 +281,7 @@ public sealed class HostingService : IHostingSink
         var hosts = ordered.Select(r => HostOf(r.FetchUrl)).OfType<string>().ToList();
         foreach (var provider in Providers.Where(p => AccountFor(p.Id) is not null && hosts.Any(h => Serves(p, h))))
         {
-            var result = await InvokeAsync(
-                provider.Id,
-                HostingMethods.Resolve,
-                new HostingResolveParams(provider.Id, [.. ordered.Select(r => new HostingRemoteDto(r.Name, r.FetchUrl))]),
-                PluginJsonContext.Default.HostingResolveParams,
-                PluginJsonContext.Default.HostingResolveResult,
-                cancellationToken).ConfigureAwait(false);
+            var result = await InvokeAsync(provider.Id, (rpc, rpcCancellationToken) => rpc.Attach<IPluginHostingRpc>().HostingResolveAsync(new HostingResolveParams(provider.Id, [.. ordered.Select(r => new HostingRemoteDto(r.Name, r.FetchUrl))]), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
             if (result.Repository is { } repository)
             {
                 return new HostingMatch(Provider(provider.Id) ?? provider, repository);
@@ -305,7 +299,7 @@ public sealed class HostingService : IHostingSink
     /// </summary>
     public async Task<HostingAccountRecord> SignInAsync(string providerId, string? token, CancellationToken cancellationToken, bool integrated = false)
     {
-        var account = await InvokeAsync(providerId, HostingMethods.SignIn, new HostingSignInParams(providerId, token) { Integrated = integrated }, PluginJsonContext.Default.HostingSignInParams, PluginJsonContext.Default.HostingAccountDto, cancellationToken).ConfigureAwait(false);
+        var account = await InvokeAsync(providerId, (rpc, rpcCancellationToken) => rpc.Attach<IPluginHostingRpc>().HostingSignInAsync(new HostingSignInParams(providerId, token) { Integrated = integrated }, rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         var record = new HostingAccountRecord(providerId, account.Name, account.Host) { DisplayName = account.DisplayName, Url = account.Url };
         UpdateAccounts(list =>
         {
@@ -320,7 +314,7 @@ public sealed class HostingService : IHostingSink
     {
         try
         {
-            await InvokeAsync(providerId, HostingMethods.SignOut, new HostingIdParams(providerId), PluginJsonContext.Default.HostingIdParams, PluginJsonContext.Default.EmptyResult, cancellationToken).ConfigureAwait(false);
+            await InvokeAsync(providerId, (rpc, rpcCancellationToken) => rpc.Attach<IPluginHostingRpc>().HostingSignOutAsync(new HostingIdParams(providerId), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -331,7 +325,7 @@ public sealed class HostingService : IHostingSink
     /// <summary>Asks the provider whether its stored session is still there (its plugin is activated).</summary>
     public async Task<HostingAccountDto?> CheckAccountAsync(string providerId, CancellationToken cancellationToken)
     {
-        var result = await InvokeAsync(providerId, HostingMethods.Account, new HostingIdParams(providerId), PluginJsonContext.Default.HostingIdParams, PluginJsonContext.Default.HostingAccountResult, cancellationToken).ConfigureAwait(false);
+        var result = await InvokeAsync(providerId, (rpc, rpcCancellationToken) => rpc.Attach<IPluginHostingRpc>().HostingAccountAsync(new HostingIdParams(providerId), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         if (result.Account is null)
         {
             UpdateAccounts(list => list.RemoveAll(a => a.ProviderId == providerId));
@@ -437,46 +431,37 @@ public sealed class HostingService : IHostingSink
     // ------------------------------------------------------------------ requests
 
     public Task<HostingRepositoryInfoDto> RepositoryInfoAsync(HostingMatch match, CancellationToken cancellationToken) =>
-        InvokeAsync(match.Provider.Id, HostingMethods.RepositoryInfo, new HostingRepositoryParams(match.Provider.Id, match.Repository), PluginJsonContext.Default.HostingRepositoryParams, PluginJsonContext.Default.HostingRepositoryInfoDto, cancellationToken);
+        InvokeAsync(match.Provider.Id, (rpc, rpcCancellationToken) => rpc.Attach<IPluginHostingRpc>().HostingRepositoryInfoAsync(new HostingRepositoryParams(match.Provider.Id, match.Repository), rpcCancellationToken), cancellationToken);
 
     /// <summary>Open pull requests; <paramref name="filter"/> is <c>all</c>, <c>mine</c> or <c>reviewRequested</c>.</summary>
     public async Task<IReadOnlyList<PullRequestDto>> PullRequestsAsync(HostingMatch match, string filter, CancellationToken cancellationToken) =>
-        (await InvokeAsync(match.Provider.Id, HostingMethods.PullRequests, new HostingPullRequestsParams(match.Provider.Id, match.Repository, filter), PluginJsonContext.Default.HostingPullRequestsParams, PluginJsonContext.Default.PullRequestsResult, cancellationToken).ConfigureAwait(false)).PullRequests;
+        (await InvokeAsync(match.Provider.Id, (rpc, rpcCancellationToken) => rpc.Attach<IPluginHostingRpc>().HostingPullRequestsAsync(new HostingPullRequestsParams(match.Provider.Id, match.Repository, filter), rpcCancellationToken), cancellationToken).ConfigureAwait(false)).PullRequests;
 
     public Task<PullRequestDetailsDto> PullRequestAsync(HostingMatch match, string number, CancellationToken cancellationToken) =>
-        InvokeAsync(match.Provider.Id, HostingMethods.PullRequest, new HostingPullRequestParams(match.Provider.Id, match.Repository, number), PluginJsonContext.Default.HostingPullRequestParams, PluginJsonContext.Default.PullRequestDetailsDto, cancellationToken);
+        InvokeAsync(match.Provider.Id, (rpc, rpcCancellationToken) => rpc.Attach<IPluginHostingRpc>().HostingPullRequestAsync(new HostingPullRequestParams(match.Provider.Id, match.Repository, number), rpcCancellationToken), cancellationToken);
 
     public Task<PullRequestCheckoutDto> CheckoutAsync(HostingMatch match, PullRequestDto pullRequest, CancellationToken cancellationToken) =>
-        InvokeAsync(match.Provider.Id, HostingMethods.Checkout, new HostingCheckoutParams(match.Provider.Id, match.Repository, pullRequest), PluginJsonContext.Default.HostingCheckoutParams, PluginJsonContext.Default.PullRequestCheckoutDto, cancellationToken);
+        InvokeAsync(match.Provider.Id, (rpc, rpcCancellationToken) => rpc.Attach<IPluginHostingRpc>().HostingCheckoutAsync(new HostingCheckoutParams(match.Provider.Id, match.Repository, pullRequest), rpcCancellationToken), cancellationToken);
 
     public Task<PullRequestDto> CreatePullRequestAsync(HostingMatch match, string title, string description, string sourceBranch, string targetBranch, bool isDraft, CancellationToken cancellationToken) =>
-        InvokeAsync(
-            match.Provider.Id,
-            HostingMethods.CreatePullRequest,
-            new HostingCreatePullRequestParams(match.Provider.Id, match.Repository, title, description, sourceBranch, targetBranch, isDraft),
-            PluginJsonContext.Default.HostingCreatePullRequestParams,
-            PluginJsonContext.Default.PullRequestDto,
-            cancellationToken);
+        InvokeAsync(match.Provider.Id, (rpc, rpcCancellationToken) => rpc.Attach<IPluginHostingRpc>().HostingCreatePullRequestAsync(new HostingCreatePullRequestParams(match.Provider.Id, match.Repository, title, description, sourceBranch, targetBranch, isDraft), rpcCancellationToken), cancellationToken);
 
     public Task<BranchStatusDto> BranchStatusAsync(HostingMatch match, string branch, string? commit, CancellationToken cancellationToken) =>
-        InvokeAsync(match.Provider.Id, HostingMethods.BranchStatus, new HostingBranchStatusParams(match.Provider.Id, match.Repository, branch, commit), PluginJsonContext.Default.HostingBranchStatusParams, PluginJsonContext.Default.BranchStatusDto, cancellationToken);
+        InvokeAsync(match.Provider.Id, (rpc, rpcCancellationToken) => rpc.Attach<IPluginHostingRpc>().HostingBranchStatusAsync(new HostingBranchStatusParams(match.Provider.Id, match.Repository, branch, commit), rpcCancellationToken), cancellationToken);
 
     public async Task<IReadOnlyList<WorkItemDto>> WorkItemsAsync(HostingMatch match, bool assignedToMe, string? text, int limit, CancellationToken cancellationToken) =>
-        (await InvokeAsync(match.Provider.Id, HostingMethods.WorkItems, new HostingWorkItemsParams(match.Provider.Id, match.Repository, assignedToMe, text, limit), PluginJsonContext.Default.HostingWorkItemsParams, PluginJsonContext.Default.WorkItemsResult, cancellationToken).ConfigureAwait(false)).WorkItems;
+        (await InvokeAsync(match.Provider.Id, (rpc, rpcCancellationToken) => rpc.Attach<IPluginHostingRpc>().HostingWorkItemsAsync(new HostingWorkItemsParams(match.Provider.Id, match.Repository, assignedToMe, text, limit), rpcCancellationToken), cancellationToken).ConfigureAwait(false)).WorkItems;
 
     public async Task<IReadOnlyList<HostingOwnerDto>> OwnersAsync(string providerId, CancellationToken cancellationToken) =>
-        (await InvokeAsync(providerId, HostingMethods.Owners, new HostingIdParams(providerId), PluginJsonContext.Default.HostingIdParams, PluginJsonContext.Default.HostingOwnersResult, cancellationToken).ConfigureAwait(false)).Owners;
+        (await InvokeAsync(providerId, (rpc, rpcCancellationToken) => rpc.Attach<IPluginHostingRpc>().HostingOwnersAsync(new HostingIdParams(providerId), rpcCancellationToken), cancellationToken).ConfigureAwait(false)).Owners;
 
     public Task<PublishedRepositoryDto> PublishAsync(string providerId, string owner, string name, string? description, bool isPrivate, CancellationToken cancellationToken) =>
-        InvokeAsync(providerId, HostingMethods.Publish, new HostingPublishParams(providerId, owner, name, description, isPrivate), PluginJsonContext.Default.HostingPublishParams, PluginJsonContext.Default.PublishedRepositoryDto, cancellationToken);
+        InvokeAsync(providerId, (rpc, rpcCancellationToken) => rpc.Attach<IPluginHostingRpc>().HostingPublishAsync(new HostingPublishParams(providerId, owner, name, description, isPrivate), rpcCancellationToken), cancellationToken);
 
     /// <summary>Activates the provider's plugin if needed, waits for the provider, and sends the request; errors become <see cref="HostingRequestException"/> or <see cref="HostingSignInRequiredException"/>.</summary>
-    private async Task<TResult> InvokeAsync<TParams, TResult>(
+    private async Task<TResult> InvokeAsync<TResult>(
         string providerId,
-        string method,
-        TParams parameters,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TParams> paramsInfo,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> resultInfo,
+        Func<JsonRpcConnection, CancellationToken, Task<TResult>> operation,
         CancellationToken cancellationToken)
     {
         if (!IsEnabled)
@@ -487,7 +472,7 @@ public sealed class HostingService : IHostingSink
         var connection = await ConnectAsync(providerId, cancellationToken).ConfigureAwait(false);
         try
         {
-            return await connection.InvokeAsync(method, parameters, paramsInfo, resultInfo, cancellationToken).ConfigureAwait(false);
+            return await connection.InvokeAsync(operation, cancellationToken).ConfigureAwait(false);
         }
         catch (JsonRpcRemoteException ex) when (ex.Code == HostingErrorCodes.NotSignedIn)
         {

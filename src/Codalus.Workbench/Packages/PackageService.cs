@@ -44,10 +44,9 @@ public sealed class PackageService
     /// <summary>Package sources or mappings were saved.</summary>
     public event EventHandler? SourcesChanged;
 
-    private static PackageJsonContext Json => PackageJsonContext.Default;
 
     public Task<PackageSearchResult> SearchAsync(string query, bool prerelease, int skip, int take, string? source, CancellationToken cancellationToken, bool refresh = false) =>
-        _solutions.RequestAsync(PackageMethods.Search, new PackageSearchParams(query, prerelease, skip, take, source, Offline, refresh), Json.PackageSearchParams, Json.PackageSearchResult, cancellationToken, s_networkTimeout);
+        _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().PackageSearchAsync(new PackageSearchParams(query, prerelease, skip, take, source, Offline, refresh), rpcCancellationToken), cancellationToken, s_networkTimeout);
 
     /// <param name="targetFrameworks">A project's frameworks: each version says whether it supports them (M33).</param>
     /// <param name="verified">
@@ -55,34 +54,28 @@ public sealed class PackageService
     /// makes the host ask nuget.org for <see cref="PackageDetails.Verified"/>.
     /// </param>
     public Task<PackageDetails> DetailsAsync(string id, bool prerelease, string? version, string? source, CancellationToken cancellationToken, IReadOnlyList<string>? targetFrameworks = null, bool? verified = null) =>
-        _solutions.RequestAsync(
-            PackageMethods.Details,
-            new PackageDetailsParams(id, prerelease, version, source, Offline, targetFrameworks is { Count: > 0 } ? [.. targetFrameworks] : null, verified),
-            Json.PackageDetailsParams,
-            Json.PackageDetails,
-            cancellationToken,
-            s_networkTimeout);
+        _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().PackageDetailsAsync(new PackageDetailsParams(id, prerelease, version, source, Offline, targetFrameworks is { Count: > 0 } ? [.. targetFrameworks] : null, verified), rpcCancellationToken), cancellationToken, s_networkTimeout);
 
     public Task<PackageStatusResult> StatusAsync(IReadOnlyList<PackageStatusQuery> packages, bool prerelease, CancellationToken cancellationToken, bool refresh = false) =>
-        _solutions.RequestAsync(PackageMethods.Status, new PackageStatusParams([.. packages], prerelease, Offline, refresh), Json.PackageStatusParams, Json.PackageStatusResult, cancellationToken, s_networkTimeout);
+        _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().PackageStatusAsync(new PackageStatusParams([.. packages], prerelease, Offline, refresh), rpcCancellationToken), cancellationToken, s_networkTimeout);
 
     /// <summary>Installed packages of one project, or of every loaded project when <paramref name="project"/> is null.</summary>
     public async Task<IReadOnlyList<ProjectPackages>> InstalledAsync(string? project, CancellationToken cancellationToken) =>
-        (await _solutions.RequestAsync(PackageMethods.Installed, new InstalledPackagesParams(project), Json.InstalledPackagesParams, Json.InstalledPackagesResult, cancellationToken).ConfigureAwait(false)).Projects;
+        (await _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().PackageInstalledAsync(new InstalledPackagesParams(project), rpcCancellationToken), cancellationToken).ConfigureAwait(false)).Projects;
 
     public async Task<IReadOnlyList<PackageWhyPath>> WhyAsync(string project, string id, CancellationToken cancellationToken) =>
-        (await _solutions.RequestAsync(PackageMethods.Why, new PackageWhyParams(project, id), Json.PackageWhyParams, Json.PackageWhyResult, cancellationToken).ConfigureAwait(false)).Paths;
+        (await _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().PackageWhyAsync(new PackageWhyParams(project, id), rpcCancellationToken), cancellationToken).ConfigureAwait(false)).Paths;
 
     public async Task<IReadOnlyList<string>> InstallAsync(IReadOnlyList<PackageEditTarget> projects, string id, string version, bool versionOverride, CancellationToken cancellationToken)
     {
-        var result = await _solutions.RequestAsync(PackageMethods.Install, new PackageInstallParams([.. projects], id, version, versionOverride), Json.PackageInstallParams, Json.PackageEditResult, cancellationToken).ConfigureAwait(false);
+        var result = await _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().PackageInstallAsync(new PackageInstallParams([.. projects], id, version, versionOverride), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         PackagesChanged?.Invoke(this, EventArgs.Empty);
         return result.UpdatedFiles;
     }
 
     public async Task<IReadOnlyList<string>> UninstallAsync(IReadOnlyList<string> projects, string id, CancellationToken cancellationToken)
     {
-        var result = await _solutions.RequestAsync(PackageMethods.Uninstall, new PackageUninstallParams([.. projects], id), Json.PackageUninstallParams, Json.PackageEditResult, cancellationToken).ConfigureAwait(false);
+        var result = await _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().PackageUninstallAsync(new PackageUninstallParams([.. projects], id), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         PackagesChanged?.Invoke(this, EventArgs.Empty);
         return result.UpdatedFiles;
     }
@@ -93,7 +86,7 @@ public sealed class PackageService
     /// </summary>
     public async Task<PackageSignInResult> SignInAsync(string source, CancellationToken cancellationToken)
     {
-        var result = await _solutions.RequestAsync(PackageMethods.SignIn, new PackageSignInParams(source), Json.PackageSignInParams, Json.PackageSignInResult, cancellationToken, TimeSpan.FromMinutes(10)).ConfigureAwait(false);
+        var result = await _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().PackageSignInAsync(new PackageSignInParams(source), rpcCancellationToken), cancellationToken, TimeSpan.FromMinutes(10)).ConfigureAwait(false);
         if (result.SignedIn)
         {
             SourcesChanged?.Invoke(this, EventArgs.Empty);
@@ -116,19 +109,19 @@ public sealed class PackageService
         || message.Contains("--interactive", StringComparison.Ordinal);
 
     public Task<PackageSourcesResult> SourcesAsync(CancellationToken cancellationToken) =>
-        _solutions.RequestAsync(PackageMethods.Sources, new EmptyParams(), Json.EmptyParams, Json.PackageSourcesResult, cancellationToken);
+        _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().PackageSourcesAsync(new EmptyParams(), rpcCancellationToken), cancellationToken);
 
     public async Task SetSourcesAsync(IReadOnlyList<PackageSourceInfo> sources, IReadOnlyList<PackageSourceMapping> mappings, CancellationToken cancellationToken)
     {
-        await _solutions.RequestAsync(PackageMethods.SetSources, new SetPackageSourcesParams([.. sources], [.. mappings]), Json.SetPackageSourcesParams, Json.EmptyResult, cancellationToken).ConfigureAwait(false);
+        await _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().PackageSetSourcesAsync(new SetPackageSourcesParams([.. sources], [.. mappings]), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         SourcesChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public Task<ToolsResult> ToolsAsync(CancellationToken cancellationToken) =>
-        _solutions.RequestAsync(PackageMethods.Tools, new EmptyParams(), Json.EmptyParams, Json.ToolsResult, cancellationToken, s_toolTimeout);
+        _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().PackageToolsAsync(new EmptyParams(), rpcCancellationToken), cancellationToken, s_toolTimeout);
 
     public Task<ToolCommandResult> RunToolCommandAsync(ToolCommandParams command, CancellationToken cancellationToken) =>
-        _solutions.RequestAsync(PackageMethods.ToolCommand, command, Json.ToolCommandParams, Json.ToolCommandResult, cancellationToken, s_toolTimeout);
+        _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().PackageToolCommandAsync(command, rpcCancellationToken), cancellationToken, s_toolTimeout);
 }
 
 /// <summary>

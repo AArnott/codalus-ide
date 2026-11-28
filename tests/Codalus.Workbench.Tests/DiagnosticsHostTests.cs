@@ -119,7 +119,7 @@ public sealed class DiagnosticsHostTests(DiagnosticsFixture fixture) : IClassFix
     {
         Assert.True(File.Exists(DiagnosticsFixture.HostPath), $"Diagnostics host not built: {DiagnosticsFixture.HostPath}");
         Directory.CreateDirectory(_work);
-        _diagnostics = new DiagnosticsService(() => ProcessLaunchInfo.FromPath(DiagnosticsFixture.HostPath));
+        _diagnostics = new DiagnosticsService(() => ProcessLaunchInfo.Host(DiagnosticsFixture.HostPath));
         return ValueTask.CompletedTask;
     }
 
@@ -217,7 +217,7 @@ public sealed class DiagnosticsHostTests(DiagnosticsFixture fixture) : IClassFix
     {
         // A host that sends nothing before the session's end, as one that reads the stream late on a loaded machine: the
         // profiler's stop as the program ended dropped every value and event (the 1.0 validation's WSL smoke, 2026-11-20).
-        await using var late = new DiagnosticsService(() => ProcessLaunchInfo.FromPath(DiagnosticsFixture.HostPath) with
+        await using var late = new DiagnosticsService(() => ProcessLaunchInfo.Host(DiagnosticsFixture.HostPath) with
         {
             Environment = new Dictionary<string, string> { ["CODALUS_TEST_COUNTERS_FLUSH_MS"] = "3600000" },
         });

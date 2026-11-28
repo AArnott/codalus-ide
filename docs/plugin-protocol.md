@@ -1,6 +1,6 @@
-# Shell ↔ plugin host protocol (v0.2, plugin API 1.0)
+# Shell ↔ plugin host protocol (v1.0, plugin API 1.0)
 
-This is the transport between the shell and `codalus-pluginhost`: **JSON-RPC 2.0** over stdio, framed with LSP `Content-Length` headers, the same framing as `docs/protocol.md`. Requests flow in both directions. Parameters are a single camelCase object. Cancellation uses `$/cancelRequest`. The design decisions are in [ADR 0003](adr/0003-plugin-api.md). The C# contracts live in `src/Codalus.Plugins.Protocol`.
+This is the transport between the shell and `codalus-pluginhost`: **Nerdbank.JsonRpc with MessagePack** over stdio. Requests flow in both directions through generated proxies and implemented, shaped interfaces in `src/Codalus.Plugins.Protocol`: `IPluginRpc`, the proposed/hosting/language-model/AI-tool endpoint contracts, and `IPluginCallbacks`. Explicit method-name attributes preserve the names below. Object notation describes DTOs, not JSON framing. Initialization rejects a mismatched internal protocol version; the previous JSON wire is incompatible. This does not change plugin API 1.0. The design decisions are in [ADR 0003](adr/0003-plugin-api.md). JSON metadata remains only for plugin manifests and pending install state.
 
 ## Lifecycle
 
@@ -10,7 +10,7 @@ This is the transport between the shell and `codalus-pluginhost`: **JSON-RPC 2.0
 | `plugins/load` | shell → host | request | `{plugins: [{id, version, installPath, assembly, entryType?, enableProposedApi}]}` → `{results: [{id, loaded, error?}]}` |
 | `plugins/activate` | shell → host | request | `{id, reason}` → `{activated, error?}` |
 | `plugins/deactivate` | shell → host | request | `{id}` → `{}` |
-| `shutdown` | shell → host | request | `{}` → `{}` (deactivates every plugin) |
+| `shutdown` | shell → host | request | no parameters → no result (deactivates every plugin) |
 | `exit` | shell → host | notification | |
 
 A protocol major mismatch in `initialize` is an error. On a minor mismatch, both sides use the lower minor.

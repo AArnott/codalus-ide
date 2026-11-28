@@ -38,32 +38,30 @@ public sealed class DebugCompanion(Func<ProcessLaunchInfo?> launch) : IAsyncDisp
     }
 
     public async Task<TypeDisplayResult> TypeDisplayAsync(string typeName, IReadOnlyList<string> modules, CancellationToken cancellationToken) =>
-        await InvokeAsync(CompanionMethods.TypeDisplay, new TypeDisplayParams(typeName, modules), Json.TypeDisplayParams, Json.TypeDisplayResult, cancellationToken).ConfigureAwait(false);
+        await InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<ICompanionRpc>().TypeDisplayAsync(new TypeDisplayParams(typeName, modules), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
 
     public async Task<DumpSummary> OpenDumpAsync(string path, CancellationToken cancellationToken) =>
-        await InvokeAsync(CompanionMethods.OpenDump, new OpenDumpParams(path), Json.OpenDumpParams, Json.DumpSummary, cancellationToken).ConfigureAwait(false);
+        await InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<ICompanionRpc>().OpenDumpAsync(new OpenDumpParams(path), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
 
     public async Task<DumpHeapResult> DumpHeapAsync(string id, int top, CancellationToken cancellationToken) =>
-        await InvokeAsync(CompanionMethods.DumpHeap, new DumpHeapParams(id, top), Json.DumpHeapParams, Json.DumpHeapResult, cancellationToken).ConfigureAwait(false);
+        await InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<ICompanionRpc>().DumpHeapAsync(new DumpHeapParams(id, top), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
 
     public async Task<ulong[]> DumpInstancesAsync(string id, ulong methodTable, int max, CancellationToken cancellationToken) =>
-        await InvokeAsync(CompanionMethods.DumpInstances, new DumpInstancesParams(id, methodTable, max), Json.DumpInstancesParams, Json.UInt64Array, cancellationToken).ConfigureAwait(false);
+        await InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<ICompanionRpc>().DumpInstancesAsync(new DumpInstancesParams(id, methodTable, max), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
 
     public async Task<DumpObject> DumpObjectAsync(string id, ulong address, CancellationToken cancellationToken) =>
-        await InvokeAsync(CompanionMethods.DumpObject, new DumpObjectParams(id, address), Json.DumpObjectParams, Json.DumpObject, cancellationToken).ConfigureAwait(false);
+        await InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<ICompanionRpc>().DumpObjectAsync(new DumpObjectParams(id, address), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
 
     public async Task CloseDumpAsync(string id, CancellationToken cancellationToken) =>
-        await InvokeAsync(CompanionMethods.CloseDump, new CloseDumpParams(id), Json.CloseDumpParams, Json.Boolean, cancellationToken).ConfigureAwait(false);
+        await InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<ICompanionRpc>().CloseDumpAsync(new CloseDumpParams(id), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
 
     public async Task<CreateDumpResult> CreateDumpAsync(int processId, string path, string kind, CancellationToken cancellationToken) =>
-        await InvokeAsync(CompanionMethods.CreateDump, new CreateDumpParams(processId, path, kind), Json.CreateDumpParams, Json.CreateDumpResult, cancellationToken).ConfigureAwait(false);
+        await InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<ICompanionRpc>().CreateDumpAsync(new CreateDumpParams(processId, path, kind), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
 
-    private static CompanionJsonContext Json => CompanionJsonContext.Default;
-
-    private async Task<TResult> InvokeAsync<TParams, TResult>(string method, TParams parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TParams> paramsInfo, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> resultInfo, CancellationToken cancellationToken)
+    private async Task<TResult> InvokeAsync<TResult>(Func<JsonRpcConnection, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
     {
         var connection = await ConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.InvokeAsync(method, parameters, paramsInfo, resultInfo, cancellationToken).ConfigureAwait(false);
+        return await connection.SendAsync(() => operation(connection, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<JsonRpcConnection> ConnectionAsync(CancellationToken cancellationToken)
@@ -74,7 +72,10 @@ public sealed class DebugCompanion(Func<ProcessLaunchInfo?> launch) : IAsyncDisp
             if (_process is null)
             {
                 var info = launch() ?? throw new InvalidOperationException("The debug companion host (codalus-debughost) was not found.");
-                _process = new SupervisedProcess("debug companion host", info, s_policy);
+                _process = new SupervisedProcess("debug companion host", info, s_policy)
+                {
+                    Initialize = (connection, _, ct) => connection.SendAsync(() => connection.Attach<ICompanionRpc>().InitializeAsync(new CompanionInitializeParams(CompanionMethods.ProtocolVersion), ct), ct),
+                };
                 _process.Log += (_, line) => Log?.Invoke(this, line);
             }
 

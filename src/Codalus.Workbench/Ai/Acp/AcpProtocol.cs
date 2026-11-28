@@ -1,11 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using PolyType;
 
 namespace Codalus.Workbench.Ai.Acp;
 
 // The Agent Client Protocol's messages that Codalus IDE uses as a client (M48, ADR 0079), hand-written from the official
 // JSON schema: protocol version 1, schema/v1/schema.json of agent-client-protocol 1.12.0 (2026-10-16). Only the fields
-// the IDE reads or writes are here; unknown fields are ignored, and serialization is source-generated (Native AOT).
+// the IDE reads or writes are here; unknown fields are ignored. RPC shapes are generated from the contracts (Native AOT).
 // Outgoing messages are records; incoming ones are classes with optional members, so a field an agent leaves out reads
 // as its default rather than failing.
 
@@ -83,6 +84,7 @@ public sealed class AcpAgentCapabilities
     public AcpAgentAuthCapabilities? Auth { get; init; }
 
     [JsonPropertyName("_meta")]
+    [PropertyShape(Name = "_meta")]
     public AcpAgentCapabilitiesMeta? Meta { get; init; }
 }
 
@@ -126,10 +128,11 @@ public sealed record AcpAuthenticateRequest(string MethodId)
     /// <c>_meta["api-key"].apiKey</c> and keeps the key in its own store; ADR 0083), or null.
     /// </summary>
     [JsonPropertyName("_meta")]
+    [PropertyShape(Name = "_meta")]
     public AcpAuthenticateMeta? Meta { get; init; }
 }
 
-public sealed record AcpAuthenticateMeta([property: JsonPropertyName("api-key")] JsonElement? ApiKey);
+public sealed record AcpAuthenticateMeta([property: JsonPropertyName("api-key"), PropertyShape(Name = "api-key")] JsonElement? ApiKey);
 
 /// <summary>
 /// <c>_auth/status_update</c>, a vendor extension of Claude's adapter (not the ACP schema's): who the agent's own process
@@ -516,37 +519,14 @@ public static class AcpMethods
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(AcpInitializeRequest))]
-[JsonSerializable(typeof(AcpInitializeResponse))]
-[JsonSerializable(typeof(AcpAuthenticateRequest))]
-[JsonSerializable(typeof(AcpAuthStatusUpdate))]
-[JsonSerializable(typeof(AcpNewSessionRequest))]
-[JsonSerializable(typeof(AcpNewSessionResponse))]
-[JsonSerializable(typeof(AcpSetModeRequest))]
-[JsonSerializable(typeof(AcpSetModelRequest))]
-[JsonSerializable(typeof(AcpSetConfigOptionRequest))]
-[JsonSerializable(typeof(AcpConfigOptionsUpdate))]
 [JsonSerializable(typeof(string))]
-[JsonSerializable(typeof(AcpPromptRequest))]
-[JsonSerializable(typeof(AcpPromptResponse))]
-[JsonSerializable(typeof(AcpCancelNotification))]
-[JsonSerializable(typeof(AcpSessionNotification))]
 [JsonSerializable(typeof(AcpContentChunk))]
 [JsonSerializable(typeof(AcpToolCall))]
 [JsonSerializable(typeof(AcpPlan))]
 [JsonSerializable(typeof(AcpAvailableCommandsUpdate))]
 [JsonSerializable(typeof(AcpCurrentModeUpdate))]
+[JsonSerializable(typeof(AcpConfigOptionsUpdate))]
 [JsonSerializable(typeof(AcpNotice))]
 [JsonSerializable(typeof(AcpCompactionUpdate))]
-[JsonSerializable(typeof(AcpRequestPermissionRequest))]
-[JsonSerializable(typeof(AcpRequestPermissionResponse))]
-[JsonSerializable(typeof(AcpReadTextFileRequest))]
-[JsonSerializable(typeof(AcpReadTextFileResponse))]
-[JsonSerializable(typeof(AcpWriteTextFileRequest))]
-[JsonSerializable(typeof(AcpCreateTerminalRequest))]
-[JsonSerializable(typeof(AcpCreateTerminalResponse))]
-[JsonSerializable(typeof(AcpTerminalRequest))]
-[JsonSerializable(typeof(AcpTerminalOutputResponse))]
-[JsonSerializable(typeof(AcpTerminalExitStatus))]
-[JsonSerializable(typeof(AcpEmpty))]
+// These roots decode the protocol's open-ended session/update union, not RPC envelopes.
 public sealed partial class AcpJsonContext : JsonSerializerContext;

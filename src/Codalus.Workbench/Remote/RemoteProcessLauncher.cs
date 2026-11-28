@@ -29,7 +29,7 @@ public sealed class RemoteProcessLauncher(RemoteConnection connection, RemotePat
             launch.ToolTelemetryOptOut);
         try
         {
-            return await connection.SpawnAsync(parameters, cancellationToken, mapJson ? map : null).ConfigureAwait(false);
+            return await connection.SpawnAsync(parameters, cancellationToken, mapJson ? map : null, launch.RpcFraming).ConfigureAwait(false);
         }
         catch (JsonRpcRemoteException ex)
         {

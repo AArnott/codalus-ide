@@ -19,6 +19,9 @@ public sealed record LanguageServiceDescriptor(
 
     public System.Text.Json.JsonElement? InitializationOptions { get; init; }
 
+    /// <summary>An optional framing override; otherwise the host launch selects MessagePack or external LSP JSON.</summary>
+    public JsonRpcFraming? Framing { get; init; }
+
     /// <summary>The settings section it reads through <c>workspace/configuration</c>.</summary>
     public string? SettingsSection { get; init; }
 

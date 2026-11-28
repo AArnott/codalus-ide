@@ -39,7 +39,6 @@ public sealed class WcfReferenceService
     ];
 
     private static readonly TimeSpan s_runTimeout = TimeSpan.FromMinutes(10);
-    private static WcfJsonContext Json => WcfJsonContext.Default;
 
     private readonly SolutionService _solutions;
     private readonly OutputService _output;
@@ -57,18 +56,18 @@ public sealed class WcfReferenceService
     public event EventHandler<string>? Changed;
 
     public Task<WcfToolStatusResult> StatusAsync(string project, CancellationToken cancellationToken) =>
-        _solutions.RequestAsync(WcfReferenceMethods.Status, new WcfToolStatusParams(project), Json.WcfToolStatusParams, Json.WcfToolStatusResult, cancellationToken);
+        _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().WcfReferenceStatusAsync(new WcfToolStatusParams(project), rpcCancellationToken), cancellationToken);
 
     /// <summary>Installs <c>dotnet-svcutil</c> as a local tool (or restores the manifest's tools).</summary>
     public Task<WcfToolStatusResult> InstallAsync(string project, CancellationToken cancellationToken) =>
-        _solutions.RequestAsync(WcfReferenceMethods.Install, new WcfToolInstallParams(project), Json.WcfToolInstallParams, Json.WcfToolStatusResult, cancellationToken, s_runTimeout);
+        _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().WcfReferenceInstallAsync(new WcfToolInstallParams(project), rpcCancellationToken), cancellationToken, s_runTimeout);
 
     public async Task<IReadOnlyList<WcfReferenceInfo>> ListAsync(string project, CancellationToken cancellationToken) =>
-        (await _solutions.RequestAsync(WcfReferenceMethods.List, new WcfReferencesParams(project), Json.WcfReferencesParams, Json.WcfReferencesResult, cancellationToken).ConfigureAwait(false)).References;
+        (await _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().WcfReferenceListAsync(new WcfReferencesParams(project), rpcCancellationToken), cancellationToken).ConfigureAwait(false)).References;
 
     public async Task<WcfReferenceRunResult> AddAsync(WcfReferenceParams parameters, CancellationToken cancellationToken)
     {
-        var result = await _solutions.RequestAsync(WcfReferenceMethods.Add, parameters, Json.WcfReferenceParams, Json.WcfReferenceRunResult, cancellationToken, s_runTimeout).ConfigureAwait(false);
+        var result = await _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().WcfReferenceAddAsync(parameters, rpcCancellationToken), cancellationToken, s_runTimeout).ConfigureAwait(false);
         Changed?.Invoke(this, parameters.Project);
         return result;
     }
@@ -76,14 +75,14 @@ public sealed class WcfReferenceService
     /// <summary>Generates the reference again, with <paramref name="parameters"/>' options (a null input keeps its own).</summary>
     public async Task<WcfReferenceRunResult> UpdateAsync(WcfReferenceParams parameters, CancellationToken cancellationToken)
     {
-        var result = await _solutions.RequestAsync(WcfReferenceMethods.Update, parameters, Json.WcfReferenceParams, Json.WcfReferenceRunResult, cancellationToken, s_runTimeout).ConfigureAwait(false);
+        var result = await _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().WcfReferenceUpdateAsync(parameters, rpcCancellationToken), cancellationToken, s_runTimeout).ConfigureAwait(false);
         Changed?.Invoke(this, parameters.Project);
         return result;
     }
 
     public async Task<IReadOnlyList<WcfReferenceInfo>> RemoveAsync(string project, string name, CancellationToken cancellationToken)
     {
-        var result = await _solutions.RequestAsync(WcfReferenceMethods.Remove, new WcfReferenceRemoveParams(project, name), Json.WcfReferenceRemoveParams, Json.WcfReferencesResult, cancellationToken).ConfigureAwait(false);
+        var result = await _solutions.RequestAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().WcfReferenceRemoveAsync(new WcfReferenceRemoveParams(project, name), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         Changed?.Invoke(this, project);
         return result.References;
     }

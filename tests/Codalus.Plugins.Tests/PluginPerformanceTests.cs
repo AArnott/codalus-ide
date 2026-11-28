@@ -18,7 +18,7 @@ public sealed class PluginPerformanceTests : IDisposable
         var paths = AppPaths.Resolve(PlatformInfo.Current, _ => null, Path.Combine(_root, "user-data"));
         paths.EnsureCreated();
         using var workbench = new WorkbenchServices(paths, PlatformInfo.Current, watchFiles: false);
-        await using var manager = new PluginManager(workbench, _ => ProcessLaunchInfo.FromPath(PluginHostIntegrationTests.HostAssembly), "test")
+        await using var manager = new PluginManager(workbench, _ => ProcessLaunchInfo.Host(PluginHostIntegrationTests.HostAssembly), "test")
         {
             SlowActivation = TimeSpan.Zero, // every activation counts as slow here
         };

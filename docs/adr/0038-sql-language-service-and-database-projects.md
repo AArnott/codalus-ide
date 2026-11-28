@@ -38,3 +38,7 @@ The roadmap's M27 asks for a SQL language service (highlighting, completion of k
 - T-SQL diagnostics and formatting are exact (Microsoft's parser); PostgreSQL, MySQL and SQLite get highlighting and completion only.
 - `TODO(issue)`: SQL Tools Service integration for its refactorings and object navigation, as an opt-in download.
 - `TODO(issue)`: schema compare and publish of `.sqlproj` (D15: DacFx is proprietary); the maintainer decides about the user's own SqlPackage.
+
+## Transport update (2026-11-27)
+
+The built-in SQL server uses Nerdbank.JsonRpc and MessagePack over stdio, like the data endpoint of the same executable. It implements the generated markup lifecycle/document/completion/hover contract and a separate shaped `ISqlLanguageServerRpc` for SQL context and formatting; its diagnostics and logs use generated `ILanguageClientRpc` notifications. The workbench launches it as an internal host. External LSP servers keep interoperable JSON. RPC-only JSON metadata is removed, while database connection and query-history persistence remain JSON.

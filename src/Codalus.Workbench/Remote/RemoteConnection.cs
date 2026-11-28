@@ -19,9 +19,9 @@ public sealed record RemoteTransport(string Program, IReadOnlyList<string> Argum
 /// multiplexer on its stdio, and the control channel. Channels for hosts, terminals and tunnels are opened here.
 /// The server never listens on a port: its stdio, through the user's ssh or wsl.exe, is the only way in.
 /// </summary>
-public sealed class RemoteConnection : IAsyncDisposable
+public sealed class RemoteConnection : IAsyncDisposable, IRemoteClient
 {
-    private static readonly RemoteJsonContext Json = RemoteJsonContext.Default;
+
     private Process _transport;
     private readonly ChannelMultiplexer _multiplexer;
     private readonly JsonRpcConnection _control;
@@ -139,7 +139,7 @@ public sealed class RemoteConnection : IAsyncDisposable
         connection.Start();
         try
         {
-            remote.Server = await connection.InvokeAsync(RemoteMethods.Hello, new HelloParams(clientVersion, RemoteMethods.ProtocolVersion), Json.HelloParams, Json.HelloResult, cancellationToken).ConfigureAwait(false);
+            remote.Server = await connection.SendAsync(() => connection.Attach<IRemoteServer>().HelloAsync(new HelloParams(clientVersion, RemoteMethods.ProtocolVersion), cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is JsonRpcRemoteException or JsonRpcConnectionLostException or IOException)
         {
@@ -218,6 +218,10 @@ public sealed class RemoteConnection : IAsyncDisposable
             wait.CancelAfter(timeout);
             var (frames, preamble) = await ReadPreambleAsync(process.StandardOutput.BaseStream, wait.Token).ConfigureAwait(false);
             var fields = preamble.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length < 3 || !int.TryParse(fields[2], out var protocol) || protocol != RemoteMethods.ProtocolVersion)
+            {
+                throw new InvalidDataException($"The remote server speaks protocol {(fields.Length > 2 ? fields[2] : "?")}; Codalus IDE requires {RemoteMethods.ProtocolVersion}. Update the remote server to match this IDE.");
+            }
             var instance = fields is [_, _, _, "resumable", var id, ..] ? id : null;
             link = new TransportLink(process, frames, instance, stderr) { Log = log };
             return link;
@@ -430,30 +434,34 @@ public sealed class RemoteConnection : IAsyncDisposable
 
     private void Configure()
     {
-        _control.OnNotification(RemoteMethods.Stderr, Json.StderrParams, p =>
-        {
-            if (_processes.TryGetValue(p.Channel, out var process))
-            {
-                process.OnErrorLine(p.Line);
-            }
-        });
-        _control.OnNotification(RemoteMethods.Exited, Json.ExitedParams, p =>
-        {
-            if (_processes.TryRemove(p.Channel, out var process))
-            {
-                process.OnExited(p.ExitCode);
-            }
-        });
-        _control.OnNotification(RemoteMethods.Changed, Json.FileChangesParams, p =>
-        {
-            if (_watches.TryGetValue(p.Id, out var handler))
-            {
-                handler(p.Changes);
-            }
-        });
-        _control.OnNotification(RemoteMethods.PortsChanged, Json.PortsResult, p => PortsChanged?.Invoke(this, p.Ports));
+        _control.AddRpcTarget<IRemoteClient>(this);
     }
 
+    void IRemoteClient.Stderr(StderrParams p)
+    {
+        if (_processes.TryGetValue(p.Channel, out var process))
+        {
+            process.OnErrorLine(p.Line);
+        }
+    }
+
+    void IRemoteClient.Exited(ExitedParams p)
+    {
+        if (_processes.TryRemove(p.Channel, out var process))
+        {
+            process.OnExited(p.ExitCode);
+        }
+    }
+
+    void IRemoteClient.Changed(FileChangesParams p)
+    {
+        if (_watches.TryGetValue(p.Id, out var handler))
+        {
+            handler(p.Changes);
+        }
+    }
+
+    void IRemoteClient.PortsChanged(PortsResult p) => PortsChanged?.Invoke(this, p.Ports);
     private void OnDisconnected(Exception? error)
     {
         foreach (var process in _processes.Values)
@@ -480,15 +488,15 @@ public sealed class RemoteConnection : IAsyncDisposable
     // ------------------------------------------------------------------ processes, terminals, tunnels
 
     /// <summary>Starts a process on the server, its stdio on a new channel (paths already in the server's terms).</summary>
-    public async Task<ChannelProcess> SpawnAsync(SpawnParams parameters, CancellationToken cancellationToken, RemotePathMap? map = null)
+    public async Task<ChannelProcess> SpawnAsync(SpawnParams parameters, CancellationToken cancellationToken, RemotePathMap? map = null, JsonRpcFraming framing = JsonRpcFraming.ContentLength)
     {
         var id = _multiplexer.NextId();
         var channel = _multiplexer.Open(id);
-        var process = new ChannelProcess(this, channel) { Map = map };
+        var process = new ChannelProcess(this, channel) { Map = map, Framing = framing };
         _processes[id] = process;
         try
         {
-            var result = await _control.InvokeAsync(RemoteMethods.Spawn, parameters with { Channel = id }, Json.SpawnParams, Json.SpawnResult, cancellationToken).ConfigureAwait(false);
+            var result = await _control.SendAsync(() => _control.Attach<IRemoteServer>().SpawnAsync(parameters with { Channel = id }, cancellationToken), cancellationToken).ConfigureAwait(false);
             process.Id = result.ProcessId;
             return process;
         }
@@ -509,7 +517,7 @@ public sealed class RemoteConnection : IAsyncDisposable
         _processes[id] = process;
         try
         {
-            var result = await _control.InvokeAsync(RemoteMethods.PtyOpen, parameters with { Channel = id }, Json.PtyOpenParams, Json.SpawnResult, cancellationToken).ConfigureAwait(false);
+            var result = await _control.SendAsync(() => _control.Attach<IRemoteServer>().PtyOpenAsync(parameters with { Channel = id }, cancellationToken), cancellationToken).ConfigureAwait(false);
             process.Id = result.ProcessId;
             return process;
         }
@@ -522,10 +530,10 @@ public sealed class RemoteConnection : IAsyncDisposable
     }
 
     public Task ResizeTerminalAsync(uint channel, int columns, int rows) =>
-        _control.InvokeAsync(RemoteMethods.PtyResize, new PtyResizeParams(channel, columns, rows), Json.PtyResizeParams, Json.EmptyResult, CancellationToken.None);
+        _control.SendAsync(() => _control.Attach<IRemoteServer>().PtyResizeAsync(new PtyResizeParams(channel, columns, rows), CancellationToken.None), CancellationToken.None);
 
     public Task KillAsync(uint channel) =>
-        _control.InvokeAsync(RemoteMethods.Kill, new ChannelParams(channel), Json.ChannelParams, Json.EmptyResult, CancellationToken.None);
+        _control.SendAsync(() => _control.Attach<IRemoteServer>().KillAsync(new ChannelParams(channel), CancellationToken.None), CancellationToken.None);
 
     /// <summary>A TCP connection the server makes to <paramref name="host"/>:<paramref name="port"/> on its machine, as a channel.</summary>
     public async Task<MuxChannel> OpenTunnelAsync(string host, int port, CancellationToken cancellationToken)
@@ -534,7 +542,7 @@ public sealed class RemoteConnection : IAsyncDisposable
         var channel = _multiplexer.Open(id);
         try
         {
-            await _control.InvokeAsync(RemoteMethods.OpenTunnel, new TunnelParams(id, host, port), Json.TunnelParams, Json.EmptyResult, cancellationToken).ConfigureAwait(false);
+            await _control.SendAsync(() => _control.Attach<IRemoteServer>().OpenTunnelAsync(new TunnelParams(id, host, port), cancellationToken), cancellationToken).ConfigureAwait(false);
             return channel;
         }
         catch
@@ -545,10 +553,10 @@ public sealed class RemoteConnection : IAsyncDisposable
     }
 
     public async Task<IReadOnlyList<ListeningPort>> ListPortsAsync(CancellationToken cancellationToken) =>
-        (await _control.InvokeAsync(RemoteMethods.ListPorts, new EmptyResult(), Json.EmptyResult, Json.PortsResult, cancellationToken).ConfigureAwait(false)).Ports;
+        (await _control.SendAsync(() => _control.Attach<IRemoteServer>().ListPortsAsync(new EmptyResult(), cancellationToken), cancellationToken).ConfigureAwait(false)).Ports;
 
     public Task WatchPortsAsync(bool enabled, TimeSpan interval, CancellationToken cancellationToken) =>
-        _control.InvokeAsync(RemoteMethods.WatchPorts, new WatchPortsParams(enabled, (int)interval.TotalMilliseconds), Json.WatchPortsParams, Json.EmptyResult, cancellationToken);
+        _control.SendAsync(() => _control.Attach<IRemoteServer>().WatchPortsAsync(new WatchPortsParams(enabled, (int)interval.TotalMilliseconds), cancellationToken), cancellationToken);
 
     private int _nextWatch;
 
@@ -558,7 +566,7 @@ public sealed class RemoteConnection : IAsyncDisposable
         _watches[id] = changed;
         try
         {
-            await _control.InvokeAsync(RemoteMethods.Watch, new WatchParams(id, remotePath, recursive), Json.WatchParams, Json.EmptyResult, cancellationToken).ConfigureAwait(false);
+            await _control.SendAsync(() => _control.Attach<IRemoteServer>().WatchAsync(new WatchParams(id, remotePath, recursive), cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -572,7 +580,7 @@ public sealed class RemoteConnection : IAsyncDisposable
             {
                 try
                 {
-                    await _control.InvokeAsync(RemoteMethods.Unwatch, new UnwatchParams(id), Json.UnwatchParams, Json.EmptyResult, CancellationToken.None).ConfigureAwait(false);
+                    await _control.SendAsync(() => _control.Attach<IRemoteServer>().UnwatchAsync(new UnwatchParams(id), CancellationToken.None), CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is JsonRpcRemoteException or JsonRpcConnectionLostException or IOException)
                 {
@@ -723,7 +731,9 @@ public sealed class ChannelProcess : IHostProcess
     /// <summary>Set before the first read or write: rewrites the paths of the JSON messages on the channel.</summary>
     public RemotePathMap? Map { get; init; }
 
-    private Stream Stream => Map is { IsIdentity: false } map ? _mapped ??= new MappedJsonStream(Channel.Stream, map) : Channel.Stream;
+    private Stream Stream => Map is { IsIdentity: false } map ? _mapped ??= new MappedRpcStream(Channel.Stream, map, Framing) : Channel.Stream;
+
+    public JsonRpcFraming Framing { get; init; } = JsonRpcFraming.ContentLength;
 
     public Stream Output => Stream;
 

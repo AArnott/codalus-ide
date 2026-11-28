@@ -85,11 +85,7 @@ internal sealed class ReplOutput : TextWriter
                 _buffer.Clear();
             }
 
-            await _connection.NotifyAsync(
-                InteractiveMethods.Output,
-                new OutputParams(_submission(), text, _isError),
-                InteractiveJsonContext.Default.OutputParams,
-                CancellationToken.None).ConfigureAwait(false);
+            await _connection.SendAsync(() => _connection.Attach<IInteractiveCallbacks>().Output(new OutputParams(_submission(), text, _isError)), CancellationToken.None).ConfigureAwait(false);
         }
         catch (JsonRpcConnectionLostException)
         {

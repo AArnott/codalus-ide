@@ -21,7 +21,7 @@ public sealed class LoadingTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         Directory.CreateDirectory(_root);
-        _client = new LanguageHostClient("C# language service", ProcessLaunchInfo.FromPath(RepoPaths.HostAssembly), policy: new SupervisionPolicy { InitialBackoff = TimeSpan.FromMilliseconds(50) });
+        _client = new LanguageHostClient("C# language service", ProcessLaunchInfo.Host(RepoPaths.HostAssembly), policy: new SupervisionPolicy { InitialBackoff = TimeSpan.FromMilliseconds(50) });
         _client.Diagnostics += (_, p) => _diagnostics[p.Uri] = p.Diagnostics;
         _client.WorkspaceStatus += (_, s) => _status.Enqueue(s);
         await _client.StartAsync(Ct);

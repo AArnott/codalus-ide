@@ -1,0 +1,8 @@
+<Project>
+  <!-- Nerdbank.JsonRpc brings these transitively; Codalus uses cancellable async services, not JTF. -->
+  <Target Name="RemoveTransitiveJtfAnalyzer" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Analyzer.NuGetPackageId)' == 'Microsoft.VisualStudio.Threading.Analyzers'" />
+    </ItemGroup>
+  </Target>
+</Project>

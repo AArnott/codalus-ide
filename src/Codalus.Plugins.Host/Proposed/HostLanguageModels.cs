@@ -10,49 +10,26 @@ namespace Codalus.Plugins.Host.Proposed;
 /// requests come to the provider they name, and a chat's parts go back as <c>languageModels/chatPart</c> notifications
 /// before the request's response.
 /// </summary>
-internal sealed class HostLanguageModelRegistry(PluginHostServer server)
+internal sealed class HostLanguageModelRegistry(PluginHostServer server) : IPluginLanguageModelsRpc
 {
     private readonly ConcurrentDictionary<string, LanguageModelProvider> _providers = new(StringComparer.Ordinal);
 
     public IDisposable Register(string pluginId, LanguageModelProvider provider)
     {
         _providers[provider.Id] = provider;
-        server.Post(LanguageModelMethods.RegisterProvider, new LanguageModelProviderParams(pluginId, provider.Id), PluginJsonContext.Default.LanguageModelProviderParams);
+        server.Post(rpc => rpc.LanguageModelRegisterProvider(new LanguageModelProviderParams(pluginId, provider.Id)));
         return new PluginHostServer.Disposable(() =>
         {
             if (_providers.TryRemove(new KeyValuePair<string, LanguageModelProvider>(provider.Id, provider)))
             {
-                server.Post(LanguageModelMethods.UnregisterProvider, new LanguageModelProviderParams(pluginId, provider.Id), PluginJsonContext.Default.LanguageModelProviderParams);
+                server.Post(rpc => rpc.LanguageModelUnregisterProvider(new LanguageModelProviderParams(pluginId, provider.Id)));
             }
         });
     }
 
     public void RegisterHandlers(JsonRpcConnection connection)
     {
-        var json = PluginJsonContext.Default;
-        connection.OnRequest(LanguageModelMethods.Models, json.LanguageModelProviderIdParams, json.LanguageModelsResult, (p, ct) => Call(p.ProviderId, async provider =>
-            new LanguageModelsResult([.. (await provider.GetModelsAsync(ct).ConfigureAwait(false))
-                .Select(m => new LanguageModelDto(m.Id, m.Name, m.ContextWindow, m.MaxOutputTokens, m.SupportsTools))])));
-        connection.OnRequest(LanguageModelMethods.Status, json.LanguageModelProviderIdParams, json.LanguageModelStatusDto, (p, ct) => Call(p.ProviderId, async provider =>
-            ToDto(await provider.GetStatusAsync(ct).ConfigureAwait(false))));
-        connection.OnRequest(LanguageModelMethods.Configure, json.LanguageModelProviderIdParams, json.LanguageModelStatusDto, (p, ct) => Call(p.ProviderId, async provider =>
-            ToDto(await provider.ConfigureAsync(ct).ConfigureAwait(false))));
-        connection.OnRequest(LanguageModelMethods.Chat, json.ChatParams, json.ChatResultDto, (p, ct) => Call(p.ProviderId, async provider =>
-        {
-            var request = new ChatRequest(p.ModelId, [.. p.Messages.Select(FromDto)])
-            {
-                Tools = p.Tools is null ? null : [.. p.Tools.Select(t => new ChatTool(t.Name, t.Description, t.Parameters))],
-                MaxOutputTokens = p.MaxOutputTokens,
-                Stop = p.Stop,
-                Options = p.Options,
-            };
-            var sink = new PartSink(server, p.RequestId);
-            var result = await provider.ChatAsync(request, sink, ct).ConfigureAwait(false);
-
-            // The parts were queued as notifications: the response goes after them.
-            await server.FlushAsync(ct).ConfigureAwait(false);
-            return new ChatResultDto(ToWire(result.FinishReason), result.InputTokens, result.OutputTokens, sink.Count);
-        }));
+        server.Connection.AddRpcTarget<IPluginLanguageModelsRpc>(this);
     }
 
     private async Task<T> Call<T>(string providerId, Func<LanguageModelProvider, Task<T>> body)
@@ -120,12 +97,36 @@ internal sealed class HostLanguageModelRegistry(PluginHostServer server)
         public void Report(ChatResponsePart value)
         {
             Interlocked.Increment(ref _count);
-            server.Post(
-                LanguageModelMethods.ChatPart,
-                new ChatPartParams(requestId, value.Text, value.ToolCall is { } call ? new ChatToolCallDto(call.Id, call.Name, call.Arguments) : null),
-                PluginJsonContext.Default.ChatPartParams);
+            server.Post(rpc => rpc.LanguageModelChatPart(new ChatPartParams(requestId, value.Text, value.ToolCall is { } call ? new ChatToolCallDto(call.Id, call.Name, call.Arguments) : null)));
         }
     }
+
+    Task<LanguageModelsResult> IPluginLanguageModelsRpc.LanguageModelModelsAsync(LanguageModelProviderIdParams p, CancellationToken cancellationToken) => Call(p.ProviderId, async provider =>
+            new LanguageModelsResult([.. (await provider.GetModelsAsync(cancellationToken).ConfigureAwait(false))
+                .Select(m => new LanguageModelDto(m.Id, m.Name, m.ContextWindow, m.MaxOutputTokens, m.SupportsTools))]));
+
+    Task<LanguageModelStatusDto> IPluginLanguageModelsRpc.LanguageModelStatusAsync(LanguageModelProviderIdParams p, CancellationToken cancellationToken) => Call(p.ProviderId, async provider =>
+            ToDto(await provider.GetStatusAsync(cancellationToken).ConfigureAwait(false)));
+
+    Task<LanguageModelStatusDto> IPluginLanguageModelsRpc.LanguageModelConfigureAsync(LanguageModelProviderIdParams p, CancellationToken cancellationToken) => Call(p.ProviderId, async provider =>
+            ToDto(await provider.ConfigureAsync(cancellationToken).ConfigureAwait(false)));
+
+    Task<ChatResultDto> IPluginLanguageModelsRpc.LanguageModelChatAsync(ChatParams p, CancellationToken cancellationToken) => Call(p.ProviderId, async provider =>
+        {
+            var request = new ChatRequest(p.ModelId, [.. p.Messages.Select(FromDto)])
+            {
+                Tools = p.Tools is null ? null : [.. p.Tools.Select(t => new ChatTool(t.Name, t.Description, t.Parameters))],
+                MaxOutputTokens = p.MaxOutputTokens,
+                Stop = p.Stop,
+                Options = p.Options,
+            };
+            var sink = new PartSink(server, p.RequestId);
+            var result = await provider.ChatAsync(request, sink, cancellationToken).ConfigureAwait(false);
+
+            // The parts were queued as notifications: the response goes after them.
+            await server.FlushAsync(cancellationToken).ConfigureAwait(false);
+            return new ChatResultDto(ToWire(result.FinishReason), result.InputTokens, result.OutputTokens, sink.Count);
+        });
 }
 
 /// <summary>A plugin's view of the language model registry.</summary>

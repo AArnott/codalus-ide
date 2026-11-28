@@ -108,7 +108,7 @@ public sealed class DiagnosticsToolsTests(DiagnosticsSamplesFixture fixture) : I
     {
         Assert.True(File.Exists(DiagnosticsFixture.HostPath), $"Diagnostics host not built: {DiagnosticsFixture.HostPath}");
         Directory.CreateDirectory(_work);
-        _diagnostics = new DiagnosticsService(() => ProcessLaunchInfo.FromPath(DiagnosticsFixture.HostPath));
+        _diagnostics = new DiagnosticsService(() => ProcessLaunchInfo.Host(DiagnosticsFixture.HostPath));
         return ValueTask.CompletedTask;
     }
 

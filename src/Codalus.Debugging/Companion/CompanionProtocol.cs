@@ -1,13 +1,16 @@
-using System.Text.Json.Serialization;
 
 namespace Codalus.Debugging.Companion;
 
 /// <summary>
-/// The debug companion host's requests (M14b, ADR 0032): what netcoredbg can't do. JSON-RPC over stdio, like the other
-/// hosts; method names carry the <c>codalus/</c> prefix (docs/protocol.md).
+/// The debug companion host's requests (M14b, ADR 0032): what netcoredbg can't do. Nerdbank.JsonRpc with MessagePack
+/// over stdio; initialization rejects a mismatched version, and feature methods carry the <c>codalus/</c> prefix.
 /// </summary>
 public static class CompanionMethods
 {
+    public const string ProtocolVersion = "1";
+
+    public const string Initialize = "initialize";
+
     /// <summary>The debugger attributes of a type, read from the debuggee's assemblies' metadata.</summary>
     public const string TypeDisplay = "codalus/debug/typeDisplay";
 
@@ -28,6 +31,8 @@ public static class CompanionMethods
     /// <summary>Writes a dump of a running .NET process (DiagnosticsClient).</summary>
     public const string CreateDump = "codalus/debug/createDump";
 }
+
+public sealed record CompanionInitializeParams(string ProtocolVersion);
 
 public sealed record TypeDisplayParams(string TypeName, IReadOnlyList<string> Modules);
 
@@ -110,20 +115,3 @@ public static class DumpAdvice
         System.Globalization.CultureInfo.InvariantCulture,
         $"The dump wasn't written within {timeout.TotalSeconds:0} s{(progress is null ? string.Empty : $" ({progress})")}. {MacOSPrompt}");
 }
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(TypeDisplayParams))]
-[JsonSerializable(typeof(TypeDisplayResult))]
-[JsonSerializable(typeof(OpenDumpParams))]
-[JsonSerializable(typeof(DumpSummary))]
-[JsonSerializable(typeof(DumpHeapParams))]
-[JsonSerializable(typeof(DumpHeapResult))]
-[JsonSerializable(typeof(DumpInstancesParams))]
-[JsonSerializable(typeof(ulong[]))]
-[JsonSerializable(typeof(DumpObjectParams))]
-[JsonSerializable(typeof(DumpObject))]
-[JsonSerializable(typeof(CloseDumpParams))]
-[JsonSerializable(typeof(bool))]
-[JsonSerializable(typeof(CreateDumpParams))]
-[JsonSerializable(typeof(CreateDumpResult))]
-public sealed partial class CompanionJsonContext : JsonSerializerContext;

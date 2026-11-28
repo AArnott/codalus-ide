@@ -37,6 +37,8 @@ Opening the folder again reuses the same container (starting it if it stopped), 
 
 On the first connection, Codalus IDE copies its server into `~/.codalus-server/<version>/` on the other machine. It checks the copy against its SHA-256 there and starts it through ssh or `wsl.exe`. The server never opens a network port: it talks only through that ssh session's input and output. Later connections reuse the copy. A new Codalus IDE version copies its own, so the server always matches the window.
 
+The window and server now use a binary transport. An older, manually deployed server cannot connect: if the **Remote** output reports an incompatible protocol, redeploy the server bundled with the same Codalus IDE version.
+
 ## What works in a remote window
 
 - **The status bar** shows the machine and the round trip (`WSL: Ubuntu · 3 ms`). Click it for the remote actions: the Ports window, Forward a Port, the Remote log, Close Remote Connection.

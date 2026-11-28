@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization;
 
 namespace Codalus.Projects.Protocol;
 
@@ -97,15 +96,3 @@ public sealed record WcfReferencesResult(WcfReferenceInfo[] References);
 public sealed record WcfReferenceRunResult(WcfReferenceInfo Reference, string[] Created, string[] Modified, string Output);
 
 public sealed record WcfReferenceRemoveParams(string Project, string Name);
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(WcfToolStatusParams))]
-[JsonSerializable(typeof(WcfToolStatusResult))]
-[JsonSerializable(typeof(WcfToolInstallParams))]
-[JsonSerializable(typeof(WcfReferencesParams))]
-[JsonSerializable(typeof(WcfReferencesResult))]
-[JsonSerializable(typeof(WcfReferenceParams))]
-[JsonSerializable(typeof(WcfReferenceRunResult))]
-[JsonSerializable(typeof(WcfReferenceRemoveParams))]
-[JsonSerializable(typeof(ScaffoldOutputParams))]
-public sealed partial class WcfJsonContext : JsonSerializerContext;

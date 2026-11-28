@@ -258,96 +258,17 @@ public sealed class SolutionService : IAsyncDisposable
 
     private void Configure(JsonRpcConnection connection, int generation)
     {
-        var json = ProjectJsonContext.Default;
+        connection.AddRpcTarget<IProjectsCallbacks>(new RpcCallbacks(this, generation));
 
         // The solution's state comes from the open solution's host only. A closed solution's host finishes the
         // design-time build it was running before it answers the shutdown, and sends the results: taken, they brought a
         // closed folder's projects back after the close (the smoke test's EF step after the folder step, on macOS).
-        bool Current() => Volatile.Read(ref _hostGeneration) == generation;
-        connection.OnNotification(ProjectMethods.SolutionChanged, json.SolutionInfo, solution =>
-        {
-            if (!Current())
-            {
-                return;
-            }
-
-            _solution = solution;
-            foreach (var removed in _projects.Keys.Where(k => !solution.Projects.Any(p => PathComparer.Equals(p.Path, k))).ToList())
-            {
-                _projects.TryRemove(removed, out _);
-                _compilerInputs.TryRemove(removed, out _);
-            }
-
-            SolutionChanged?.Invoke(this, EventArgs.Empty);
-        });
-        connection.OnNotification(ProjectMethods.ProjectEvaluated, json.ProjectInfo, project =>
-        {
-            if (!Current())
-            {
-                return;
-            }
-
-            _projects[project.Path] = project;
-            ProjectChanged?.Invoke(this, project);
-        });
-        connection.OnNotification(ProjectMethods.EvaluationProgress, json.EvaluationProgressParams, progress =>
-        {
-            if (!Current())
-            {
-                return;
-            }
-
-            Progress = progress;
-            ProgressChanged?.Invoke(this, progress);
-        });
-        connection.OnNotification(ProjectMethods.CompilerInputs, json.CompilerInputsInfo, inputs =>
-        {
-            if (!Current())
-            {
-                return;
-            }
-
-            _compilerInputs[inputs.Path] = inputs;
-            CompilerInputsChanged?.Invoke(this, inputs);
-        });
-        connection.OnNotification(ProjectMethods.DesignTimeProgress, json.DesignTimeProgressParams, progress =>
-        {
-            if (!Current())
-            {
-                return;
-            }
-
-            DesignTimeProgress = progress;
-            DesignTimeProgressChanged?.Invoke(this, progress);
-        });
-        connection.OnNotification(ProjectMethods.RestoreOutput, json.RestoreOutputParams, p => RestoreOutput?.Invoke(this, p.Line));
-        connection.OnNotification(ProjectMethods.RestoreState, json.RestoreStateParams, p =>
-        {
-            if (!Current())
-            {
-                return;
-            }
-
-            RestoreState = p.State;
-            RestoreStateChanged?.Invoke(this, new RestoreStateChangedEventArgs(p.State, p.Message));
-        });
-        connection.OnNotification(ProjectMethods.Log, json.LogParams, p => Log?.Invoke(this, $"[{p.Level}] {p.Message}"));
-        connection.OnNotification(ProjectMethods.BuildOutput, json.BuildOutputParams, p => BuildOutput?.Invoke(this, p.Line));
-        connection.OnNotification(ProjectMethods.BuildDiagnostic, json.BuildDiagnosticInfo, d => BuildDiagnostic?.Invoke(this, d));
-        connection.OnNotification(ItemMethods.FilesChanged, ItemJsonContext.Default.FilesChangedParams, p => FilesChanged?.Invoke(this, p));
-        connection.OnNotification(EfMethods.Output, EntityFrameworkJsonContext.Default.EfOutputParams, o => EfOutput?.Invoke(this, o));
-        connection.OnNotification(ScaffoldMethods.Output, WebToolsJsonContext.Default.ScaffoldOutputParams, o => ScaffoldOutput?.Invoke(this, o));
-        connection.OnNotification(WcfReferenceMethods.Output, WcfJsonContext.Default.ScaffoldOutputParams, o => WcfOutput?.Invoke(this, o));
-        connection.OnNotification(PackageMethods.SignInMessage, PackageJsonContext.Default.PackageSignInMessage, m => PackageSignInMessage?.Invoke(this, m));
     }
 
     /// <summary>Runs for the first start and after every restart: (re)opens the solution with the latest settings.</summary>
     private async Task InitializeAsync(JsonRpcConnection connection, bool isRestart, CancellationToken cancellationToken)
     {
-        var json = ProjectJsonContext.Default;
-        var host = await connection.InvokeAsync(
-            ProjectMethods.Initialize, new InitializeParams(Environment.ProcessId, "codalus", ProjectMethods.ProtocolVersion),
-            json.InitializeParams, json.InitializeResult, cancellationToken).ConfigureAwait(false);
+        var host = await connection.SendAsync(() => connection.Attach<IProjectsRpc>().InitializeAsync(new InitializeParams(Environment.ProcessId, "codalus", ProjectMethods.ProtocolVersion), cancellationToken), cancellationToken).ConfigureAwait(false);
         SdkPath = host.SdkPath;
         SdkWarning = host.SdkWarning;
         if (host.SdkWarning is { } warning && !isRestart)
@@ -369,7 +290,7 @@ public sealed class SolutionService : IAsyncDisposable
         open = open with { ActiveFrameworks = _activeFrameworks.IsEmpty ? null : new Dictionary<string, string>(_activeFrameworks) };
         _projects.Clear();
         _compilerInputs.Clear();
-        _solution = await connection.InvokeAsync(ProjectMethods.OpenSolution, open, json.OpenSolutionParams, json.SolutionInfo, cancellationToken).ConfigureAwait(false);
+        _solution = await connection.SendAsync(() => connection.Attach<IProjectsRpc>().OpenSolutionAsync(open, cancellationToken), cancellationToken).ConfigureAwait(false);
         SolutionChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -377,7 +298,7 @@ public sealed class SolutionService : IAsyncDisposable
 
     public async Task TrustAsync(bool restore, CancellationToken cancellationToken)
     {
-        await InvokeAsync(ProjectMethods.Trust, new TrustParams(restore), ProjectJsonContext.Default.TrustParams, cancellationToken).ConfigureAwait(false);
+        await InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().TrustAsync(new TrustParams(restore), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         _solution = _solution! with { Trusted = true };
         _openParams = _openParams! with { Trusted = true };
         SolutionChanged?.Invoke(this, EventArgs.Empty);
@@ -385,13 +306,13 @@ public sealed class SolutionService : IAsyncDisposable
 
     public async Task SetConfigurationAsync(SolutionConfigurationInfo configuration, CancellationToken cancellationToken)
     {
-        await InvokeAsync(ProjectMethods.SetConfiguration, new SetConfigurationParams(configuration.Configuration, configuration.Platform), ProjectJsonContext.Default.SetConfigurationParams, cancellationToken).ConfigureAwait(false);
+        await InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().SetConfigurationAsync(new SetConfigurationParams(configuration.Configuration, configuration.Platform), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         _solution = _solution! with { Active = configuration };
         SolutionChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public Task RestoreAsync(string? path, CancellationToken cancellationToken) =>
-        InvokeAsync(ProjectMethods.Restore, new RestoreParams(path), ProjectJsonContext.Default.RestoreParams, cancellationToken);
+        InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().RestoreAsync(new RestoreParams(path), rpcCancellationToken), cancellationToken);
 
     /// <summary>The target framework the language service sees for a multi-targeted project.</summary>
     public string? ActiveFramework(string projectPath)
@@ -407,13 +328,13 @@ public sealed class SolutionService : IAsyncDisposable
 
     public async Task SetActiveFrameworkAsync(string projectPath, string targetFramework, CancellationToken cancellationToken)
     {
-        await InvokeAsync(ProjectMethods.SetActiveFramework, new SetActiveFrameworkParams(projectPath, targetFramework), ProjectJsonContext.Default.SetActiveFrameworkParams, cancellationToken).ConfigureAwait(false);
+        await InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().SetActiveFrameworkAsync(new SetActiveFrameworkParams(projectPath, targetFramework), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
         _activeFrameworks[projectPath] = targetFramework;
     }
 
     /// <summary>Runs design-time builds again (one project, or every project when null).</summary>
     public Task DesignTimeBuildAsync(string? projectPath, CancellationToken cancellationToken) =>
-        InvokeAsync(ProjectMethods.DesignTimeBuild, new DesignTimeBuildParams(projectPath), ProjectJsonContext.Default.DesignTimeBuildParams, cancellationToken);
+        InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().DesignTimeBuildAsync(new DesignTimeBuildParams(projectPath), rpcCancellationToken), cancellationToken);
 
     /// <summary>
     /// Builds the solution (<paramref name="projectPath"/> null) or a project, and completes when the build has finished:
@@ -424,8 +345,7 @@ public sealed class SolutionService : IAsyncDisposable
     {
         var connection = Connection;
         await using var registration = cancellationToken.Register(() => _ = CancelBuildAsync(connection)).ConfigureAwait(false);
-        var result = await connection.InvokeAsync(
-            ProjectMethods.Build, new BuildParams(target, projectPath, Options: options), ProjectJsonContext.Default.BuildParams, ProjectJsonContext.Default.BuildResultInfo, CancellationToken.None).ConfigureAwait(false);
+        var result = await connection.SendAsync(() => connection.Attach<IProjectsRpc>().BuildAsync(new BuildParams(target, projectPath, Options: options), CancellationToken.None), CancellationToken.None).ConfigureAwait(false);
 
         // The host sends the build's output and diagnostics before its result, but the result completes this call as
         // soon as it is read: wait until they have been raised (a failed build's errors were missing: Windows CI).
@@ -438,8 +358,7 @@ public sealed class SolutionService : IAsyncDisposable
     {
         var connection = Connection;
         await using var registration = cancellationToken.Register(() => _ = CancelBuildAsync(connection)).ConfigureAwait(false);
-        var result = await connection.InvokeAsync(
-            BuildDepthMethods.Batch, parameters, BuildDepthJsonContext.Default.BatchBuildParams, BuildDepthJsonContext.Default.BatchBuildResult, CancellationToken.None).ConfigureAwait(false);
+        var result = await connection.SendAsync(() => connection.Attach<IProjectsRpc>().BuildDepthBatchAsync(parameters, CancellationToken.None), CancellationToken.None).ConfigureAwait(false);
         await connection.WhenDispatchedAsync().ConfigureAwait(false); // its output and diagnostics first, as for a build
         return result;
     }
@@ -448,7 +367,7 @@ public sealed class SolutionService : IAsyncDisposable
     {
         try
         {
-            await connection.InvokeAsync(ProjectMethods.CancelBuild, new EmptyParams(), ProjectJsonContext.Default.EmptyParams, ProjectJsonContext.Default.EmptyResult, CancellationToken.None).ConfigureAwait(false);
+            await connection.SendAsync(() => connection.Attach<IProjectsRpc>().CancelBuildAsync(new EmptyParams(), CancellationToken.None), CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is JsonRpcConnectionLostException or JsonRpcRemoteException or ObjectDisposedException)
         {
@@ -464,58 +383,62 @@ public sealed class SolutionService : IAsyncDisposable
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(s_operationTimeout);
-        return await Connection.InvokeAsync(ProjectMethods.RunInfo, new RunInfoParams(projectPath, targetFramework), ProjectJsonContext.Default.RunInfoParams, ProjectJsonContext.Default.RunInfo, timeout.Token).ConfigureAwait(false);
+        var connection = Connection;
+        return await connection.SendAsync(() => connection.Attach<IProjectsRpc>().RunInfoAsync(new RunInfoParams(projectPath, targetFramework), timeout.Token), timeout.Token).ConfigureAwait(false);
     }
 
     public Task ReevaluateAsync(string projectPath, CancellationToken cancellationToken) =>
-        InvokeAsync(ProjectMethods.Reevaluate, new ProjectPathParams(projectPath), ProjectJsonContext.Default.ProjectPathParams, cancellationToken);
+        InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().ReevaluateAsync(new ProjectPathParams(projectPath), rpcCancellationToken), cancellationToken);
 
     // ------------------------------------------------------------------ file operations
 
-    public async Task<IReadOnlyList<DirectoryEntry>> ListDirectoryAsync(string path, CancellationToken cancellationToken) =>
-        (await Connection.InvokeAsync(ProjectMethods.ListDirectory, new ListDirectoryParams(path), ProjectJsonContext.Default.ListDirectoryParams, ProjectJsonContext.Default.ListDirectoryResult, cancellationToken).ConfigureAwait(false)).Entries;
+    public async Task<IReadOnlyList<DirectoryEntry>> ListDirectoryAsync(string path, CancellationToken cancellationToken)
+    {
+        var connection = Connection;
+        return (await connection.SendAsync(() => connection.Attach<IProjectsRpc>().ListDirectoryAsync(new ListDirectoryParams(path), cancellationToken), cancellationToken).ConfigureAwait(false)).Entries;
+    }
 
     public Task<FileOperationResult> CreateFileAsync(string path, string? contents, CancellationToken cancellationToken) =>
-        FileOperationAsync(ProjectMethods.CreateFile, new CreateFileParams(path, contents), ProjectJsonContext.Default.CreateFileParams, cancellationToken);
+        FileOperationAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().CreateFileAsync(new CreateFileParams(path, contents), rpcCancellationToken), cancellationToken);
 
     public Task<FileOperationResult> CreateFolderAsync(string path, CancellationToken cancellationToken) =>
-        FileOperationAsync(ProjectMethods.CreateFolder, new CreateFolderParams(path), ProjectJsonContext.Default.CreateFolderParams, cancellationToken);
+        FileOperationAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().CreateFolderAsync(new CreateFolderParams(path), rpcCancellationToken), cancellationToken);
 
     public Task<FileOperationResult> RenameAsync(string oldPath, string newPath, CancellationToken cancellationToken) =>
-        FileOperationAsync(ProjectMethods.Rename, new RenameParams(oldPath, newPath), ProjectJsonContext.Default.RenameParams, cancellationToken);
+        FileOperationAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().RenameAsync(new RenameParams(oldPath, newPath), rpcCancellationToken), cancellationToken);
 
     public Task<FileOperationResult> MoveAsync(IReadOnlyList<string> sources, string targetFolder, bool copy, CancellationToken cancellationToken) =>
-        FileOperationAsync(ProjectMethods.Move, new MoveParams([.. sources], targetFolder, copy), ProjectJsonContext.Default.MoveParams, cancellationToken);
+        FileOperationAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().MoveAsync(new MoveParams([.. sources], targetFolder, copy), rpcCancellationToken), cancellationToken);
 
     /// <summary>Moves <paramref name="paths"/> to the OS trash and updates project and solution files.</summary>
     public Task<FileOperationResult> DeleteAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken) =>
-        FileOperationAsync(ProjectMethods.Delete, new DeleteParams([.. paths]), ProjectJsonContext.Default.DeleteParams, cancellationToken);
+        FileOperationAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().DeleteAsync(new DeleteParams([.. paths]), rpcCancellationToken), cancellationToken);
 
     // ------------------------------------------------------------------ solution edits
 
     public Task AddProjectAsync(string projectPath, string? solutionFolder, CancellationToken cancellationToken) =>
-        InvokeAsync(ProjectMethods.AddProject, new AddProjectParams(projectPath, solutionFolder), ProjectJsonContext.Default.AddProjectParams, cancellationToken);
+        InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().AddProjectAsync(new AddProjectParams(projectPath, solutionFolder), rpcCancellationToken), cancellationToken);
 
     public Task RemoveProjectAsync(string projectPath, CancellationToken cancellationToken) =>
-        InvokeAsync(ProjectMethods.RemoveProject, new ProjectPathParams(projectPath), ProjectJsonContext.Default.ProjectPathParams, cancellationToken);
+        InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().RemoveProjectAsync(new ProjectPathParams(projectPath), rpcCancellationToken), cancellationToken);
 
     public Task AddSolutionFolderAsync(string name, string? parent, CancellationToken cancellationToken) =>
-        InvokeAsync(ProjectMethods.AddSolutionFolder, new SolutionFolderParams(name, parent), ProjectJsonContext.Default.SolutionFolderParams, cancellationToken);
+        InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().AddSolutionFolderAsync(new SolutionFolderParams(name, parent), rpcCancellationToken), cancellationToken);
 
     public Task RenameSolutionFolderAsync(string id, string newName, CancellationToken cancellationToken) =>
-        InvokeAsync(ProjectMethods.RenameSolutionFolder, new RenameSolutionFolderParams(id, newName), ProjectJsonContext.Default.RenameSolutionFolderParams, cancellationToken);
+        InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().RenameSolutionFolderAsync(new RenameSolutionFolderParams(id, newName), rpcCancellationToken), cancellationToken);
 
     public Task RemoveSolutionFolderAsync(string id, CancellationToken cancellationToken) =>
-        InvokeAsync(ProjectMethods.RemoveSolutionFolder, new RemoveSolutionFolderParams(id), ProjectJsonContext.Default.RemoveSolutionFolderParams, cancellationToken);
+        InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().RemoveSolutionFolderAsync(new RemoveSolutionFolderParams(id), rpcCancellationToken), cancellationToken);
 
     public Task MoveInSolutionAsync(string item, string? targetFolder, CancellationToken cancellationToken) =>
-        InvokeAsync(ProjectMethods.MoveInSolution, new MoveInSolutionParams(item, targetFolder), ProjectJsonContext.Default.MoveInSolutionParams, cancellationToken);
+        InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().MoveInSolutionAsync(new MoveInSolutionParams(item, targetFolder), rpcCancellationToken), cancellationToken);
 
     public Task AddProjectReferenceAsync(string projectPath, string referencePath, CancellationToken cancellationToken) =>
-        InvokeAsync(ProjectMethods.AddProjectReference, new ProjectReferenceParams(projectPath, referencePath), ProjectJsonContext.Default.ProjectReferenceParams, cancellationToken);
+        InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().AddProjectReferenceAsync(new ProjectReferenceParams(projectPath, referencePath), rpcCancellationToken), cancellationToken);
 
     public Task RemoveProjectReferenceAsync(string projectPath, string referencePath, CancellationToken cancellationToken) =>
-        InvokeAsync(ProjectMethods.RemoveProjectReference, new ProjectReferenceParams(projectPath, referencePath), ProjectJsonContext.Default.ProjectReferenceParams, cancellationToken);
+        InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IProjectsRpc>().RemoveProjectReferenceAsync(new ProjectReferenceParams(projectPath, referencePath), rpcCancellationToken), cancellationToken);
 
     // ------------------------------------------------------------------ plumbing
 
@@ -528,39 +451,132 @@ public sealed class SolutionService : IAsyncDisposable
     /// It completes after the notifications the host sent before its result (a tool's output: Entity Framework,
     /// scaffolding, WCF), and times out after <paramref name="timeout"/> (default two minutes).
     /// </summary>
-    public async Task<TResult> RequestAsync<TParams, TResult>(
-        string method,
-        TParams parameters,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TParams> parametersInfo,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> resultInfo,
+    public async Task<TResult> RequestAsync<TResult>(
+        Func<JsonRpcConnection, CancellationToken, Task<TResult>> operation,
         CancellationToken cancellationToken,
         TimeSpan? timeout = null)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limit.CancelAfter(timeout ?? s_operationTimeout);
         var connection = Connection;
-        var result = await connection.InvokeAsync(method, parameters, parametersInfo, resultInfo, limit.Token).ConfigureAwait(false);
+        var result = await connection.SendAsync(() => operation(connection, limit.Token), limit.Token).ConfigureAwait(false);
         await connection.WhenDispatchedAsync().ConfigureAwait(false); // as for a build: the output sent before the result first
         return result;
     }
 
-    private async Task InvokeAsync<T>(string method, T parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info, CancellationToken cancellationToken)
+    private async Task InvokeAsync(Func<JsonRpcConnection, CancellationToken, Task> operation, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(s_operationTimeout);
-        await Connection.InvokeAsync(method, parameters, info, ProjectJsonContext.Default.EmptyResult, timeout.Token).ConfigureAwait(false);
+        var connection = Connection;
+        await connection.SendAsync(() => operation(connection, timeout.Token), timeout.Token).ConfigureAwait(false);
     }
 
-    private async Task<FileOperationResult> FileOperationAsync<T>(string method, T parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info, CancellationToken cancellationToken)
+    private async Task<FileOperationResult> FileOperationAsync(Func<JsonRpcConnection, CancellationToken, Task<FileOperationResult>> operation, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(s_operationTimeout);
-        return await Connection.InvokeAsync(method, parameters, info, ProjectJsonContext.Default.FileOperationResult, timeout.Token).ConfigureAwait(false);
+        var connection = Connection;
+        return await connection.SendAsync(() => operation(connection, timeout.Token), timeout.Token).ConfigureAwait(false);
     }
 
     public async ValueTask DisposeAsync()
     {
         await CloseAsync().ConfigureAwait(false);
         _gate.Dispose();
+    }
+    private sealed class RpcCallbacks(SolutionService owner, int generation) : IProjectsCallbacks
+    {
+        private bool Current() => Volatile.Read(ref owner._hostGeneration) == generation;
+
+        void IProjectsCallbacks.SolutionChanged(SolutionInfo p)
+        {
+            if (!Current())
+            {
+                return;
+            }
+
+            owner._solution = p;
+            foreach (var removed in owner._projects.Keys.Where(k => !p.Projects.Any(project => PathComparer.Equals(project.Path, k))).ToList())
+            {
+                owner._projects.TryRemove(removed, out _);
+                owner._compilerInputs.TryRemove(removed, out _);
+            }
+
+            owner.SolutionChanged?.Invoke(owner, EventArgs.Empty);
+        }
+
+        void IProjectsCallbacks.ProjectEvaluated(ProjectInfo p)
+        {
+            if (!Current())
+            {
+                return;
+            }
+
+            owner._projects[p.Path] = p;
+            owner.ProjectChanged?.Invoke(owner, p);
+        }
+
+        void IProjectsCallbacks.EvaluationProgress(EvaluationProgressParams p)
+        {
+            if (!Current())
+            {
+                return;
+            }
+
+            owner.Progress = p;
+            owner.ProgressChanged?.Invoke(owner, p);
+        }
+
+        void IProjectsCallbacks.CompilerInputs(CompilerInputsInfo p)
+        {
+            if (!Current())
+            {
+                return;
+            }
+
+            owner._compilerInputs[p.Path] = p;
+            owner.CompilerInputsChanged?.Invoke(owner, p);
+        }
+
+        void IProjectsCallbacks.DesignTimeProgress(DesignTimeProgressParams p)
+        {
+            if (!Current())
+            {
+                return;
+            }
+
+            owner.DesignTimeProgress = p;
+            owner.DesignTimeProgressChanged?.Invoke(owner, p);
+        }
+
+        void IProjectsCallbacks.RestoreOutput(RestoreOutputParams p) => owner.RestoreOutput?.Invoke(owner, p.Line);
+
+        void IProjectsCallbacks.RestoreState(RestoreStateParams p)
+        {
+            if (!Current())
+            {
+                return;
+            }
+
+            owner.RestoreState = p.State;
+            owner.RestoreStateChanged?.Invoke(owner, new RestoreStateChangedEventArgs(p.State, p.Message));
+        }
+
+        void IProjectsCallbacks.Log(LogParams p) => owner.Log?.Invoke(owner, $"[{p.Level}] {p.Message}");
+
+        void IProjectsCallbacks.BuildOutput(BuildOutputParams p) => owner.BuildOutput?.Invoke(owner, p.Line);
+
+        void IProjectsCallbacks.BuildDiagnostic(BuildDiagnosticInfo p) => owner.BuildDiagnostic?.Invoke(owner, p);
+
+        void IProjectsCallbacks.ItemFilesChanged(FilesChangedParams p) => owner.FilesChanged?.Invoke(owner, p);
+
+        void IProjectsCallbacks.EfOutput(EfOutputParams p) => owner.EfOutput?.Invoke(owner, p);
+
+        void IProjectsCallbacks.ScaffoldOutput(ScaffoldOutputParams p) => owner.ScaffoldOutput?.Invoke(owner, p);
+
+        void IProjectsCallbacks.WcfReferenceOutput(ScaffoldOutputParams p) => owner.WcfOutput?.Invoke(owner, p);
+
+        void IProjectsCallbacks.PackageSignInMessage(PackageSignInMessage p) => owner.PackageSignInMessage?.Invoke(owner, p);
     }
 }

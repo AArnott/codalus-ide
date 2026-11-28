@@ -61,7 +61,7 @@ public class LanguageFixture : IAsyncLifetime
         var policy = new SupervisionPolicy { InitialBackoff = TimeSpan.FromMilliseconds(50) };
         Solutions = new SolutionService(() => RepoPaths.BuildHostAssembly, policy);
         var registry = new LanguageServiceRegistry();
-        registry.Register(new LanguageServiceDescriptor("csharp", "C#", [".cs"], "C#", () => ProcessLaunchInfo.FromPath(RepoPaths.HostAssembly)) { Languages = ["csharp", "razor", "axaml", "xaml", "vb"], MoreProjectLanguages = ["VB"] });
+        registry.Register(new LanguageServiceDescriptor("csharp", "C#", [".cs"], "C#", () => ProcessLaunchInfo.Host(RepoPaths.HostAssembly)) { Languages = ["csharp", "razor", "axaml", "xaml", "vb"], MoreProjectLanguages = ["VB"] });
         Languages = new LanguageService(registry, Solutions, policy);
         Solutions.Log += (_, line) => Record("[build] " + line);
         Solutions.RestoreOutput += (_, line) => Record("[restore] " + line);

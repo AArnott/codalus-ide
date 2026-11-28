@@ -88,11 +88,8 @@ public interface IHostingSink
 /// <summary>Requests to a hosting provider's plugin host (<c>hosting/*</c>).</summary>
 public interface IHostingConnection
 {
-    Task<TResult> InvokeAsync<TParams, TResult>(
-        string method,
-        TParams parameters,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TParams> paramsInfo,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> resultInfo,
+    Task<TResult> InvokeAsync<TResult>(
+        Func<Codalus.Rpc.JsonRpcConnection, CancellationToken, Task<TResult>> operation,
         CancellationToken cancellationToken);
 }
 

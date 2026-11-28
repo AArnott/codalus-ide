@@ -43,7 +43,7 @@ public sealed class CustomToolIntegrationTests : IAsyncLifetime
         _solutions = new SolutionService(() => BuildHostIntegrationTests.HostAssemblyPath);
         _solutions.Log += (_, line) => Console.Error.WriteLine("[host] " + line);
         Assert.True(File.Exists(T4HostPath), "T4 host not built: " + T4HostPath);
-        _templates = new TextTemplatingService(() => ProcessLaunchInfo.FromPath(T4HostPath));
+        _templates = new TextTemplatingService(() => ProcessLaunchInfo.Host(T4HostPath));
         _templates.Log += (_, line) => Console.Error.WriteLine("[t4host] " + line);
         return ValueTask.CompletedTask;
     }
@@ -157,7 +157,7 @@ public sealed class CustomToolIntegrationTests : IAsyncLifetime
         await using var templates = new TextTemplatingService(() =>
         {
             Interlocked.Increment(ref launches);
-            return ProcessLaunchInfo.FromPath(T4HostPath);
+            return ProcessLaunchInfo.Host(T4HostPath);
         });
         templates.Log += (_, line) => log.Enqueue(line);
         var template = Path.Combine(ItemsDir, "Greeting.tt");

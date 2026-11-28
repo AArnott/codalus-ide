@@ -14,12 +14,13 @@ namespace Codalus.Markup.Host;
 /// <c>.editorconfig</c>. Diagnostics are published 250 ms after the last edit. MSBuild hover asks the shell for evaluated
 /// values (<c>codalus/msbuild/property</c>), which it gets from the build host.
 /// </summary>
-internal sealed class MarkupServer
+internal sealed class MarkupServer : IMarkupLanguageServerRpc
 {
     public const string EvaluatePropertyMethod = "codalus/msbuild/property";
     private static readonly TimeSpan s_debounce = TimeSpan.FromMilliseconds(250);
 
     private readonly JsonRpcConnection _connection;
+    private readonly ILanguageClientRpc _client;
     private readonly TextDocuments _documents = new();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _pending = new(StringComparer.Ordinal);
     private readonly TaskCompletionSource _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -31,6 +32,7 @@ internal sealed class MarkupServer
     public MarkupServer(JsonRpcConnection connection)
     {
         _connection = connection;
+        _client = connection.Attach<ILanguageClientRpc>();
         _json = new JsonLanguage(_schemas);
         _yaml = new YamlLanguage(_schemas);
         _xml = new XmlLanguage(EvaluateAsync);
@@ -38,12 +40,12 @@ internal sealed class MarkupServer
 
     public Task ExitRequested => _exit.Task;
 
-    public void Register()
-    {
-        var json = ProtocolJsonContext.Default;
-        _connection.OnRequest(Methods.Initialize, json.InitializeParams, json.InitializeResult, (p, _) =>
+    public void Register() => _connection.AddRpcTarget<IMarkupLanguageServerRpc>(this);
+
+    public Task<InitializeResult> InitializeAsync(InitializeParams parameters, CancellationToken cancellationToken) =>
+        _connection.HandleRequestAsync(() =>
         {
-            Configure(p.InitializationOptions);
+            Configure(parameters.InitializationOptions);
             var version = typeof(MarkupServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
             return Task.FromResult(new InitializeResult(
                 new ServerCapabilities
@@ -53,42 +55,70 @@ internal sealed class MarkupServer
                 },
                 new ServerInfo("codalus-markuphost", version)));
         });
-        _connection.OnNotification(Methods.Initialized, json.EmptyObject, _ => { });
-        _connection.OnRequest(Methods.Shutdown, (_, _) => Task.FromResult<JsonElement?>(null));
-        _connection.OnNotification(Methods.Exit, json.EmptyObject, _ => _exit.TrySetResult());
-        _connection.OnNotification(Methods.DidChangeConfiguration, json.DidChangeConfigurationParams, p => Configure(p.Settings));
-        _connection.OnNotification(Methods.DidOpen, json.DidOpenTextDocumentParams, p => Schedule(_documents.Open(p.TextDocument), TimeSpan.Zero));
-        _connection.OnNotification(Methods.DidChange, json.DidChangeTextDocumentParams, p =>
+
+    public void Initialized(EmptyObject parameters)
+    {
+    }
+
+    public Task<JsonElement?> ShutdownAsync(CancellationToken cancellationToken) =>
+        _connection.HandleRequestAsync(() => Task.FromResult<JsonElement?>(null));
+
+    public void ExitNotification() =>
+        Receive(() => _exit.TrySetResult());
+
+    public void DidChangeConfiguration(DidChangeConfigurationParams parameters) =>
+        Receive(() => Configure(parameters.Settings));
+
+    public void DidOpen(DidOpenTextDocumentParams parameters) =>
+        Receive(() => Schedule(_documents.Open(parameters.TextDocument), TimeSpan.Zero));
+
+    public void DidChange(DidChangeTextDocumentParams parameters) =>
+        Receive(() =>
         {
-            if (_documents.Change(p.TextDocument.Uri, p.TextDocument.Version, p.ContentChanges) is { } document)
+            if (_documents.Change(parameters.TextDocument.Uri, parameters.TextDocument.Version, parameters.ContentChanges) is { } document)
             {
                 Schedule(document, s_debounce);
             }
         });
-        _connection.OnNotification(Methods.DidClose, json.DidCloseTextDocumentParams, p =>
+
+    public void DidClose(DidCloseTextDocumentParams parameters) =>
+        Receive(() =>
         {
-            _documents.Close(p.TextDocument.Uri);
-            _ = Publish(p.TextDocument.Uri, null, []);
+            _documents.Close(parameters.TextDocument.Uri);
+            _ = Publish(parameters.TextDocument.Uri, null, []);
         });
-        _connection.OnNotification(Methods.DidSave, json.DidSaveTextDocumentParams, _ => { });
-        _connection.OnRequest(Methods.Completion, json.CompletionParams, json.CompletionList, async (p, ct) =>
+
+    public void DidSave(DidSaveTextDocumentParams parameters)
+    {
+    }
+
+    public Task<CompletionList> CompletionAsync(CompletionParams parameters, CancellationToken cancellationToken) =>
+        _connection.HandleRequestAsync(async () =>
         {
-            if (_documents.Get(p.TextDocument.Uri) is not { } document)
+            if (_documents.Get(parameters.TextDocument.Uri) is not { } document)
             {
                 return new CompletionList(false, []);
             }
 
-            var offset = document.OffsetAt(p.Position);
+            var offset = document.OffsetAt(parameters.Position);
             return document.LanguageId switch
             {
-                _ when JsonLanguage.Handles(document.LanguageId) => await _json.CompletionAsync(document, offset, ct).ConfigureAwait(false),
+                _ when JsonLanguage.Handles(document.LanguageId) => await _json.CompletionAsync(document, offset, cancellationToken).ConfigureAwait(false),
                 _ when XmlLanguage.Handles(document.LanguageId) => _xml.Completion(document, offset),
                 "editorconfig" => EditorConfigLanguage.Completion(document, offset),
                 _ => new CompletionList(false, []),
             };
         });
-        _connection.OnRequest(Methods.Hover, (raw, ct) => HoverAsync(raw, ct));
-    }
+
+    public Task<Hover?> HoverAsync(TextDocumentPositionParams parameters, CancellationToken cancellationToken) =>
+        _connection.HandleRequestAsync(() => HoverCoreAsync(parameters, cancellationToken));
+
+    private void Receive(Action action) =>
+        _connection.ReceiveNotification(() =>
+        {
+            action();
+            return Task.CompletedTask;
+        });
 
     /// <summary>
     /// Options: <c>{ "schemaDownload": bool, "schemaCache": path, "xmlSchemas": [{ "pattern": glob, "schema": path }] }</c>
@@ -130,15 +160,14 @@ internal sealed class MarkupServer
         }
     }
 
-    private async Task<JsonElement?> HoverAsync(JsonElement raw, CancellationToken cancellationToken)
+    private async Task<Hover?> HoverCoreAsync(TextDocumentPositionParams parameters, CancellationToken cancellationToken)
     {
-        var p = raw.Deserialize(ProtocolJsonContext.Default.TextDocumentPositionParams);
-        if (p is null || _documents.Get(p.TextDocument.Uri) is not { } document)
+        if (_documents.Get(parameters.TextDocument.Uri) is not { } document)
         {
             return null;
         }
 
-        var offset = document.OffsetAt(p.Position);
+        var offset = document.OffsetAt(parameters.Position);
         var hover = document.LanguageId switch
         {
             _ when JsonLanguage.Handles(document.LanguageId) => await _json.HoverAsync(document, offset, cancellationToken).ConfigureAwait(false),
@@ -147,7 +176,7 @@ internal sealed class MarkupServer
             "editorconfig" => EditorConfigLanguage.Hover(document, offset),
             _ => null,
         };
-        return hover is null ? null : JsonSerializer.SerializeToElement(hover, ProtocolJsonContext.Default.Hover);
+        return hover;
     }
 
     private void Schedule(TextDocument document, TimeSpan delay)
@@ -193,18 +222,15 @@ internal sealed class MarkupServer
     }
 
     private Task Publish(string uri, int? version, Diagnostic[] diagnostics) =>
-        _connection.NotifyAsync(Methods.PublishDiagnostics, new PublishDiagnosticsParams(uri, version, diagnostics), ProtocolJsonContext.Default.PublishDiagnosticsParams, CancellationToken.None);
+        _connection.SendAsync(() => _client.PublishDiagnostics(new PublishDiagnosticsParams(uri, version, diagnostics)));
 
     private async Task<EvaluatedProperty?> EvaluateAsync(string project, string property, CancellationToken cancellationToken)
     {
         try
         {
-            using var request = JsonDocument.Parse(JsonSerializer.Serialize(new Dictionary<string, string> { ["project"] = project, ["name"] = property }, MarkupJsonContext.Default.DictionaryStringString));
-            var result = await _connection.InvokeRawAsync(EvaluatePropertyMethod, request.RootElement, cancellationToken).ConfigureAwait(false);
-            return result.ValueKind == JsonValueKind.Object
-                ? new EvaluatedProperty(
-                    result.TryGetProperty("value", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null,
-                    result.TryGetProperty("origin", out var origin) && origin.ValueKind == JsonValueKind.String ? origin.GetString() : null)
+            var result = await _connection.SendAsync(() => _client.EvaluatePropertyAsync(new EvaluatePropertyParams(project, property), cancellationToken), cancellationToken).ConfigureAwait(false);
+            return result is not null
+                ? new EvaluatedProperty(result.Value, result.Origin)
                 : null;
         }
         catch (Exception e) when (e is JsonRpcRemoteException or JsonRpcConnectionLostException or OperationCanceledException)
@@ -214,8 +240,5 @@ internal sealed class MarkupServer
     }
 
     private void Log(string message) =>
-        _ = _connection.NotifyAsync(Methods.LogMessage, new LogMessageParams(MessageType.Log, message), ProtocolJsonContext.Default.LogMessageParams, CancellationToken.None);
+        _ = _connection.SendAsync(() => _client.LogMessage(new LogMessageParams(MessageType.Log, message)));
 }
-
-[System.Text.Json.Serialization.JsonSerializable(typeof(Dictionary<string, string>))]
-internal sealed partial class MarkupJsonContext : System.Text.Json.Serialization.JsonSerializerContext;

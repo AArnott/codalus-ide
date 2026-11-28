@@ -105,6 +105,17 @@ public sealed class BuildHostIntegrationTests : IAsyncLifetime
 
     // ------------------------------------------------------------------ opening
 
+    [Fact]
+    public async Task An_incompatible_wire_version_is_rejected_before_initialization()
+    {
+        await using var host = new SupervisedProcess("build host wire test", ProcessLaunchInfo.Host(HostAssemblyPath));
+        await host.StartAsync(Timeout());
+        var connection = host.Connection;
+        var exception = await Assert.ThrowsAsync<JsonRpcRemoteException>(() =>
+            connection.SendAsync(() => connection.Attach<IProjectsRpc>().InitializeAsync(new InitializeParams(Environment.ProcessId, "test", "unsupported"), Timeout()), Timeout()));
+        Assert.Equal(JsonRpcConnection.InvalidParams, exception.Code);
+    }
+
     [Theory]
     [InlineData("ProjectSystem.slnx")]
     [InlineData("ProjectSystem.sln")]

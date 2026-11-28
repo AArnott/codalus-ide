@@ -9,8 +9,18 @@ using Codalus.Rpc;
 using Codalus.Workbench.Debugging.Remote;
 using Codalus.Workbench.FileSystem;
 using Codalus.Workbench.Remote;
+using Nerdbank.JsonRpc;
+using PolyType;
 
 namespace Codalus.Workbench.Tests;
+
+[JsonRpcContract]
+[GenerateShape(IncludeMethods = MethodShapeFlags.PublicInstance)]
+internal partial interface IRemoteDocumentRpc
+{
+    [MethodShape(Name = LanguageServices.Protocol.Methods.DidOpen)]
+    void DidOpen(LanguageServices.Protocol.DidOpenTextDocumentParams parameters);
+}
 
 /// <summary>
 /// The remote development server (M21, ADR 0050 and 0051) through local stand-ins only: the server started here as a
@@ -55,15 +65,16 @@ public sealed class RemoteServerTests
         Assert.Equal(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), hello.Home);
 
         // Another protocol is refused.
-        var error = await Assert.ThrowsAsync<JsonRpcRemoteException>(() => connection.Control.InvokeAsync(
-            RemoteMethods.Hello, new HelloParams("x", RemoteMethods.ProtocolVersion + 1), RemoteJsonContext.Default.HelloParams, RemoteJsonContext.Default.HelloResult, Timeout()));
+        var cancellationToken = Timeout();
+        var error = await Assert.ThrowsAsync<JsonRpcRemoteException>(() => connection.Control.SendAsync(
+            () => connection.Control.Attach<IRemoteServer>().HelloAsync(new HelloParams("x", RemoteMethods.ProtocolVersion + 1), cancellationToken), cancellationToken));
         Assert.Contains("protocol", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task The_preamble_is_found_after_what_a_login_shell_printed()
     {
-        var output = new MemoryStream(Encoding.ASCII.GetBytes("Welcome to the machine!\nLast login: today\n\nCODALUS-SERVER 1.2.3 1\n\u0001\u0002frames"));
+        var output = new MemoryStream(Encoding.ASCII.GetBytes("Welcome to the machine!\nLast login: today\n\nCODALUS-SERVER 1.2.3 2\n\u0001\u0002frames"));
         var frames = await RemoteConnection.SkipToFramesAsync(output, Timeout());
         var rest = new MemoryStream();
         await frames.CopyToAsync(rest, Timeout());
@@ -414,42 +425,59 @@ public sealed class RemoteServerTests
     }
 
     /// <summary>
-    /// A remote window's host connection rewrites the paths of every message it writes (<see cref="MappedJsonStream"/>):
+    /// A remote window's host connection rewrites the paths of every message it writes (<see cref="MappedRpcStream"/>):
     /// with the writer loop (M57) that happens there, so the didOpen of a large file doesn't hold its caller (the UI
     /// thread) for the encoding, the rewrite or a link that's slow to take it.
     /// </summary>
-    [Fact]
-    public async Task A_large_did_open_through_the_path_rewrite_does_not_hold_its_caller()
+    [Theory]
+    [InlineData(JsonRpcFraming.ContentLength)]
+    [InlineData(JsonRpcFraming.MessagePack)]
+    public async Task A_large_did_open_through_the_path_rewrite_does_not_hold_its_caller(JsonRpcFraming framing)
     {
         var root = OperatingSystem.IsWindows() ? @"\\wsl.localhost\Ubuntu" : "/codalus-remote/ssh-pi";
         var local = OperatingSystem.IsWindows() ? @"\\wsl.localhost\Ubuntu\home\pi\App\Big.xml" : "/codalus-remote/ssh-pi/home/pi/App/Big.xml";
         var toRemote = new System.IO.Pipelines.Pipe();
         var fromRemote = new System.IO.Pipelines.Pipe();
         using var link = new ManualResetEventSlim();
-        var mapped = new MappedJsonStream(new BlockingWriteStream(toRemote.Writer.AsStream(), link), RemotePathMap.Under(root));
-        await using var connection = new JsonRpcConnection(fromRemote.Reader.AsStream(), mapped);
+        using var mapped = new MappedRpcStream(new BlockingWriteStream(toRemote.Writer.AsStream(), link), RemotePathMap.Under(root), framing);
+        await using var connection = new JsonRpcConnection(fromRemote.Reader.AsStream(), mapped, framing);
+        await using var remote = new JsonRpcConnection(toRemote.Reader.AsStream(), fromRemote.Writer.AsStream(), framing);
+        var received = new TaskCompletionSource<LanguageServices.Protocol.DidOpenTextDocumentParams>(TaskCreationOptions.RunContinuationsAsynchronously);
+        remote.AddRpcTarget<IRemoteDocumentRpc>(new RemoteDocumentTarget(received));
+        var proxy = connection.Attach<IRemoteDocumentRpc>();
         connection.Start();
+        remote.Start();
 
         var text = string.Concat(Enumerable.Repeat("<item path=\"" + local + "\">&lt;v&gt;</item>\n", 60_000)); // ~4 MB
         var uri = new Uri(local).AbsoluteUri;
-        var queueing = Task.Factory.StartNew(() => connection.NotifyAsync(
-            LanguageServices.Protocol.Methods.DidOpen,
-            new LanguageServices.Protocol.DidOpenTextDocumentParams(new LanguageServices.Protocol.TextDocumentItem(uri, "xml", 1, text)),
-            LanguageServices.Protocol.ProtocolJsonContext.Default.DidOpenTextDocumentParams,
-            CancellationToken.None), TestContext.Current.CancellationToken, TaskCreationOptions.None, TaskScheduler.Default);
+        var queueing = Task.Factory.StartNew(() => connection.SendAsync(() => proxy.DidOpen(
+            new LanguageServices.Protocol.DidOpenTextDocumentParams(new LanguageServices.Protocol.TextDocumentItem(uri, "xml", 1, text))), TestContext.Current.CancellationToken),
+            TestContext.Current.CancellationToken, TaskCreationOptions.None, TaskScheduler.Default);
 
         // The call returns while the link takes nothing (it blocked on its first byte before: encoded, rewritten, written).
         var sent = await queueing.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         Assert.False(sent.IsCompleted);
 
         link.Set();
-        var reader = new FramedMessageReader(toRemote.Reader.AsStream());
-        var message = await reader.ReadMessageAsync(Timeout());
         await sent.WaitAsync(Timeout());
-        using var document = System.Text.Json.JsonDocument.Parse(message);
-        var item = document.RootElement.GetProperty("params").GetProperty("textDocument");
-        Assert.Equal("file:///home/pi/App/Big.xml", item.GetProperty("uri").GetString());
-        Assert.Equal(text, item.GetProperty("text").GetString()); // the text's own paths stay
+        var item = (await received.Task.WaitAsync(Timeout())).TextDocument;
+        Assert.Equal("file:///home/pi/App/Big.xml", item.Uri);
+        Assert.Equal(text, item.Text); // the text's own paths stay
+    }
+
+    private sealed class RemoteDocumentTarget(TaskCompletionSource<LanguageServices.Protocol.DidOpenTextDocumentParams> received) : IRemoteDocumentRpc
+    {
+        public void DidOpen(LanguageServices.Protocol.DidOpenTextDocumentParams parameters) => received.TrySetResult(parameters);
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0, 0, 0, 1, 0xc1 })]
+    [InlineData(new byte[] { 0, 0, 0, 2, 0xc0 })]
+    public async Task Malformed_binary_frames_fault_the_mapped_reader_instead_of_hanging(byte[] frame)
+    {
+        using var stream = new MappedRpcStream(new MemoryStream(frame), RemotePathMap.Identity, JsonRpcFraming.MessagePack);
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => stream.ReadAsync(new byte[8], Timeout()).AsTask());
+        Assert.False(error is OperationCanceledException or TimeoutException, error.ToString());
     }
 
     /// <summary>A stream whose writes block their caller's thread until <paramref name="link"/> is set: a link that takes nothing.</summary>
@@ -634,9 +662,12 @@ public sealed class RemoteServerTests
             resumable.DropLink();
             await reconnected.Task.WaitAsync(Timeout(60));
             await resumable.PingAsync(Timeout());
-            var hello = await resumable.Control.InvokeAsync(RemoteMethods.Hello, new HelloParams(ServerVersion, RemoteMethods.ProtocolVersion), RemoteJsonContext.Default.HelloParams, RemoteJsonContext.Default.HelloResult, Timeout());
+            var cancellationToken = Timeout();
+            var hello = await resumable.Control.SendAsync(
+                () => resumable.Control.Attach<IRemoteServer>().HelloAsync(new HelloParams(ServerVersion, RemoteMethods.ProtocolVersion), cancellationToken), cancellationToken);
             Assert.Equal(daemon, hello.ProcessId);
         }
+
         finally
         {
             Environment.SetEnvironmentVariable(RemoteServerBundle.ServerVariable, null);

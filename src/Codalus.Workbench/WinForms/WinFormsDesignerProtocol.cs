@@ -1,15 +1,16 @@
-using System.Text.Json.Serialization;
 using Codalus.LanguageServices.Protocol;
 
 namespace Codalus.Workbench.WinForms;
 
-// The Windows Forms designer host's protocol (M41a, ADR 0073; docs/winforms-designer-protocol.md): JSON-RPC over the
+// The Windows Forms designer host's protocol (M41a, ADR 0073; docs/winforms-designer-protocol.md): MessagePack RPC over the
 // host's stdio, the IDE asking and the host answering. The designer host (net8.0-windows) links this file and
-// WinFormsDesign.cs, so it has no other dependency.
+// WinFormsDesign.cs, alongside the Nerdbank.JsonRpc runtime.
 
 /// <summary>The designer host's methods.</summary>
 public static class WinFormsDesignerMethods
 {
+    public const string ProtocolVersion = "1";
+
     /// <summary>Creates the form from a model on a fresh design surface: <see cref="DesignerLoadParams"/> → <see cref="DesignerRenderResult"/>.</summary>
     public const string Load = "designer/load";
 
@@ -75,6 +76,9 @@ public static class WinFormsDesignerMethods
 /// <summary>The host's state in words (<see cref="WinFormsDesignerMethods.Ready"/>, <see cref="WinFormsDesignerMethods.Status"/>): its uptime, its window's message loop, the UI thread's work and what waits for it.</summary>
 public sealed record DesignerStatus(string State)
 {
+    /// <summary>The host's internal wire version, returned by the readiness handshake.</summary>
+    public string? ProtocolVersion { get; init; }
+
     /// <summary>
     /// A dialog is open on the host's UI thread (#461: a control library's designer showed one, the Grid Designer say):
     /// the request that opened it, and every one after it, wait until the user closes it, however long that takes.
@@ -686,25 +690,3 @@ public sealed record DesignerEventInfo(string Name, string Category, string Dele
 }
 
 public sealed record DesignerEventsResult(DesignerEventInfo[] Events, string? DefaultEvent);
-
-/// <summary>Source-generated serialization (the shell is Native AOT; the designer host links this file too).</summary>
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(DesignerLoadParams))]
-[JsonSerializable(typeof(DesignerRenderResult))]
-[JsonSerializable(typeof(DesignerCreateParams))]
-[JsonSerializable(typeof(DesignerChangeResult))]
-[JsonSerializable(typeof(DesignerSetPropertiesParams))]
-[JsonSerializable(typeof(DesignerSetParentParams))]
-[JsonSerializable(typeof(DesignerComponentsParams))]
-[JsonSerializable(typeof(DesignerPropertiesResult))]
-[JsonSerializable(typeof(DesignerEventsResult))]
-[JsonSerializable(typeof(DesignerChildIndexParams))]
-[JsonSerializable(typeof(DesignerCollectionParams))]
-[JsonSerializable(typeof(DesignerCollectionResult))]
-[JsonSerializable(typeof(DesignerSetCollectionParams))]
-[JsonSerializable(typeof(DesignerActionsResult))]
-[JsonSerializable(typeof(DesignerInvokeActionParams))]
-[JsonSerializable(typeof(DesignerClickParams))]
-[JsonSerializable(typeof(DesignerStatus))]
-[JsonSerializable(typeof(System.Text.Json.JsonElement))]
-public sealed partial class WinFormsDesignerJsonContext : JsonSerializerContext;

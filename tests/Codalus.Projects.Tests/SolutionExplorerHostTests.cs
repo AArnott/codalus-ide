@@ -105,9 +105,9 @@ public sealed class SolutionExplorerHostTests : IDisposable
 
         Assert.Equal([P("ws", "App", "App.csproj")], ExplorerFiles.DiscoverProjects(P("ws"), [".csproj"]));
 
-        // On the wire, the mark is left out when false.
-        Assert.Equal("""{"entries":[{"path":"/a","isDirectory":true},{"path":"/b","isDirectory":true,"skipped":true}],"truncated":false}""",
-            System.Text.Json.JsonSerializer.Serialize(new ListTreeResult([new("/a", true), new("/b", true) { Skipped = true }], false), ItemJsonContext.Default.ListTreeResult));
+        var wire = Codalus.Tests.RpcPayloads.RoundTrip<ListTreeResult, IProjectsRpc>(new ListTreeResult([new("/a", true), new("/b", true) { Skipped = true }], false));
+        Assert.False(wire.Entries[0].Skipped);
+        Assert.True(wire.Entries[1].Skipped);
     }
 
     [Fact]
@@ -137,11 +137,7 @@ public sealed class SolutionExplorerHostTests : IDisposable
     [Fact]
     public void A_rescan_is_in_the_message_only_when_the_watcher_dropped_events()
     {
-        // Show All Files lists every project again after an overflow (M56); a host from before reads as no rescan.
-        var json = ItemJsonContext.Default.FilesChangedParams;
-        Assert.Equal("""{"directories":["/a"]}""", System.Text.Json.JsonSerializer.Serialize(new FilesChangedParams(["/a"]), json));
-        Assert.Equal("""{"directories":["/a"],"rescan":true}""", System.Text.Json.JsonSerializer.Serialize(new FilesChangedParams(["/a"]) { Rescan = true }, json));
-        Assert.False(System.Text.Json.JsonSerializer.Deserialize("""{"directories":["/a"]}""", json)!.Rescan);
-        Assert.True(System.Text.Json.JsonSerializer.Deserialize("""{"directories":["/a"],"rescan":true}""", json)!.Rescan);
+        Assert.False(Codalus.Tests.RpcPayloads.RoundTrip<FilesChangedParams, IProjectsCallbacks>(new FilesChangedParams(["/a"])).Rescan);
+        Assert.True(Codalus.Tests.RpcPayloads.RoundTrip<FilesChangedParams, IProjectsCallbacks>(new FilesChangedParams(["/a"]) { Rescan = true }).Rescan);
     }
 }

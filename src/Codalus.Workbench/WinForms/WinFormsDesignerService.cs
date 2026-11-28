@@ -459,8 +459,6 @@ public sealed class WinFormsDesignerProcess : IWinFormsDesignerHost
 {
     private const int ErrorLines = 20;
     private const int EarlyLogLines = 50;
-    private static readonly WinFormsDesignerJsonContext s_json = WinFormsDesignerJsonContext.Default;
-    private static readonly System.Text.Json.JsonElement s_noParams = EmptyObject();
     private readonly SupervisedProcess _process;
     private readonly WinFormsDesignerTimeouts _timeouts;
     private readonly Queue<string> _errors = new();
@@ -575,6 +573,7 @@ public sealed class WinFormsDesignerProcess : IWinFormsDesignerHost
         {
             return new ProcessLaunchInfo(dotnet, ["exec", "--runtimeconfig", Path.ChangeExtension(app, ".runtimeconfig.json"), "--depsfile", Path.ChangeExtension(app, ".deps.json"), target.DesignerHost])
             {
+                RpcFraming = JsonRpcFraming.MessagePack,
                 WorkingDirectory = Path.GetDirectoryName(app),
                 ToolTelemetryOptOut = true, // the tools' telemetry opt-outs (M59)
             };
@@ -582,6 +581,7 @@ public sealed class WinFormsDesignerProcess : IWinFormsDesignerHost
 
         return new ProcessLaunchInfo(dotnet, [target.DesignerHost])
         {
+            RpcFraming = JsonRpcFraming.MessagePack,
             WorkingDirectory = Path.GetDirectoryName(target.ProjectAssembly),
             Environment = new Dictionary<string, string> { ["DOTNET_ROLL_FORWARD"] = "Major" },
             ToolTelemetryOptOut = true,
@@ -665,7 +665,12 @@ public sealed class WinFormsDesignerProcess : IWinFormsDesignerHost
         var asked = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
-            var ready = await connection.InvokeAsync(WinFormsDesignerMethods.Ready, s_noParams, s_json.JsonElement, s_json.DesignerStatus, timeout.Token).ConfigureAwait(false);
+            var ready = await connection.SendAsync(() => connection.Attach<IWinFormsDesignerRpc>().ReadyAsync(timeout.Token), timeout.Token).ConfigureAwait(false);
+            if (ready.ProtocolVersion != WinFormsDesignerMethods.ProtocolVersion)
+            {
+                throw new PreviewerException($"Unsupported designer protocol {ready.ProtocolVersion ?? "(missing)"}; expected {WinFormsDesignerMethods.ProtocolVersion}.");
+            }
+
             WriteLog($"The designer host is ready after {_started.Elapsed.TotalSeconds:0.0} s: {ready?.State}");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -683,7 +688,14 @@ public sealed class WinFormsDesignerProcess : IWinFormsDesignerHost
         }
     }
 
-    private async Task<TResult> InvokeAsync<TParams, TResult>(string method, TParams parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TParams> paramsInfo, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> resultInfo, CancellationToken cancellationToken, TimeSpan? limit = null)
+    private Task<bool> InvokeAsync(string method, Func<JsonRpcConnection, CancellationToken, Task> operation, CancellationToken cancellationToken, TimeSpan? limit = null) =>
+        InvokeAsync(method, async (rpc, ct) =>
+        {
+            await operation(rpc, ct).ConfigureAwait(false);
+            return true;
+        }, cancellationToken, limit);
+
+    private async Task<TResult> InvokeAsync<TResult>(string method, Func<JsonRpcConnection, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken, TimeSpan? limit = null)
     {
         var allowed = limit ?? _timeouts.Request;
         using var call = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -692,7 +704,7 @@ public sealed class WinFormsDesignerProcess : IWinFormsDesignerHost
         try
         {
             connection = _process.Connection;
-            var answer = connection.InvokeAsync(method, parameters, paramsInfo, resultInfo, call.Token);
+            var answer = connection.SendAsync(() => operation(connection, call.Token), call.Token);
             while (true)
             {
                 if (await Task.WhenAny(answer, Task.Delay(allowed, cancellationToken)).ConfigureAwait(false) == answer || cancellationToken.IsCancellationRequested)
@@ -735,7 +747,7 @@ public sealed class WinFormsDesignerProcess : IWinFormsDesignerHost
         using var timeout = new CancellationTokenSource(_timeouts.Status);
         try
         {
-            var status = await connection.InvokeAsync(WinFormsDesignerMethods.Status, s_noParams, s_json.JsonElement, s_json.DesignerStatus, timeout.Token).ConfigureAwait(false);
+            var status = await connection.SendAsync(() => connection.Attach<IWinFormsDesignerRpc>().StatusAsync(timeout.Token), timeout.Token).ConfigureAwait(false);
             return status is { DialogOpen: true } || status?.SinceDialog < allowed.TotalSeconds;
         }
         catch (Exception ex) when (ex is OperationCanceledException or JsonRpcConnectionLostException or JsonRpcRemoteException or IOException or ObjectDisposedException)
@@ -797,7 +809,7 @@ public sealed class WinFormsDesignerProcess : IWinFormsDesignerHost
             using var timeout = new CancellationTokenSource(_timeouts.Status);
             try
             {
-                var status = await connection.InvokeAsync(WinFormsDesignerMethods.Status, s_noParams, s_json.JsonElement, s_json.DesignerStatus, timeout.Token).ConfigureAwait(false);
+                var status = await connection.SendAsync(() => connection.Attach<IWinFormsDesignerRpc>().StatusAsync(timeout.Token), timeout.Token).ConfigureAwait(false);
                 state = $"the host (process {_process.ProcessId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "?"}, started {_started.Elapsed.TotalSeconds:0} s ago) says: {status?.State}";
             }
             catch (OperationCanceledException)
@@ -828,59 +840,58 @@ public sealed class WinFormsDesignerProcess : IWinFormsDesignerHost
 
     /// <summary>Loads a form; the project's assembly and the search folders are the copy's (the document knows only the real paths).</summary>
     public Task<DesignerRenderResult> LoadAsync(DesignerLoadParams parameters, CancellationToken cancellationToken) =>
-        InvokeAsync(WinFormsDesignerMethods.Load, _copy is { } copy ? parameters with { ProjectAssembly = copy.Map(parameters.ProjectAssembly), SearchFolders = [.. parameters.SearchFolders.Select(copy.Map)] } : parameters,
-            s_json.DesignerLoadParams, s_json.DesignerRenderResult, cancellationToken, _timeouts.Load);
+        InvokeAsync(WinFormsDesignerMethods.Load, (rpc, rpcCancellationToken) => rpc.Attach<IWinFormsDesignerRpc>().LoadAsync(_copy is { } copy ? parameters with { ProjectAssembly = copy.Map(parameters.ProjectAssembly), SearchFolders = [.. parameters.SearchFolders.Select(copy.Map)] } : parameters, rpcCancellationToken), cancellationToken, _timeouts.Load);
 
     public Task<DesignerRenderResult> RenderAsync(CancellationToken cancellationToken) =>
-        InvokeAsync(WinFormsDesignerMethods.Render, new DesignerComponentsParams([]), s_json.DesignerComponentsParams, s_json.DesignerRenderResult, cancellationToken);
+        InvokeAsync(WinFormsDesignerMethods.Render, (rpc, rpcCancellationToken) => rpc.Attach<IWinFormsDesignerRpc>().RenderAsync(rpcCancellationToken), cancellationToken);
 
     public Task<DesignerChangeResult> CreateAsync(DesignerCreateParams parameters, CancellationToken cancellationToken)
     {
         AllowHostForeground();
-        return InvokeAsync(WinFormsDesignerMethods.Create, parameters, s_json.DesignerCreateParams, s_json.DesignerChangeResult, cancellationToken);
+        return InvokeAsync(WinFormsDesignerMethods.Create, (rpc, rpcCancellationToken) => rpc.Attach<IWinFormsDesignerRpc>().CreateAsync(parameters, rpcCancellationToken), cancellationToken);
     }
 
     public Task<DesignerChangeResult> SetPropertiesAsync(DesignerSetPropertiesParams parameters, CancellationToken cancellationToken) =>
-        InvokeAsync(WinFormsDesignerMethods.SetProperties, parameters, s_json.DesignerSetPropertiesParams, s_json.DesignerChangeResult, cancellationToken);
+        InvokeAsync(WinFormsDesignerMethods.SetProperties, (rpc, rpcCancellationToken) => rpc.Attach<IWinFormsDesignerRpc>().SetPropertiesAsync(parameters, rpcCancellationToken), cancellationToken);
 
     public Task<DesignerChangeResult> SetParentAsync(DesignerSetParentParams parameters, CancellationToken cancellationToken) =>
-        InvokeAsync(WinFormsDesignerMethods.SetParent, parameters, s_json.DesignerSetParentParams, s_json.DesignerChangeResult, cancellationToken);
+        InvokeAsync(WinFormsDesignerMethods.SetParent, (rpc, rpcCancellationToken) => rpc.Attach<IWinFormsDesignerRpc>().SetParentAsync(parameters, rpcCancellationToken), cancellationToken);
 
     public Task<DesignerChangeResult> DeleteAsync(DesignerComponentsParams parameters, CancellationToken cancellationToken) =>
-        InvokeAsync(WinFormsDesignerMethods.Delete, parameters, s_json.DesignerComponentsParams, s_json.DesignerChangeResult, cancellationToken);
+        InvokeAsync(WinFormsDesignerMethods.Delete, (rpc, rpcCancellationToken) => rpc.Attach<IWinFormsDesignerRpc>().DeleteAsync(parameters, rpcCancellationToken), cancellationToken);
 
     public Task<DesignerPropertiesResult> PropertiesAsync(DesignerComponentsParams parameters, CancellationToken cancellationToken) =>
-        InvokeAsync(WinFormsDesignerMethods.Properties, parameters, s_json.DesignerComponentsParams, s_json.DesignerPropertiesResult, cancellationToken);
+        InvokeAsync(WinFormsDesignerMethods.Properties, (rpc, rpcCancellationToken) => rpc.Attach<IWinFormsDesignerRpc>().PropertiesAsync(parameters, rpcCancellationToken), cancellationToken);
 
     public Task<DesignerEventsResult> EventsAsync(DesignerComponentsParams parameters, CancellationToken cancellationToken) =>
-        InvokeAsync(WinFormsDesignerMethods.Events, parameters, s_json.DesignerComponentsParams, s_json.DesignerEventsResult, cancellationToken);
+        InvokeAsync(WinFormsDesignerMethods.Events, (rpc, rpcCancellationToken) => rpc.Attach<IWinFormsDesignerRpc>().EventsAsync(parameters, rpcCancellationToken), cancellationToken);
 
     public async Task SelectAsync(DesignerComponentsParams parameters, CancellationToken cancellationToken) =>
-        await InvokeAsync(WinFormsDesignerMethods.Select, parameters, s_json.DesignerComponentsParams, s_json.JsonElement, cancellationToken).ConfigureAwait(false);
+        await InvokeAsync(WinFormsDesignerMethods.Select, (rpc, rpcCancellationToken) => rpc.Attach<IWinFormsDesignerRpc>().SelectAsync(parameters, rpcCancellationToken), cancellationToken).ConfigureAwait(false);
 
     public Task<DesignerChangeResult> SetChildIndexAsync(DesignerChildIndexParams parameters, CancellationToken cancellationToken) =>
-        InvokeAsync(WinFormsDesignerMethods.SetChildIndex, parameters, s_json.DesignerChildIndexParams, s_json.DesignerChangeResult, cancellationToken);
+        InvokeAsync(WinFormsDesignerMethods.SetChildIndex, (rpc, rpcCancellationToken) => rpc.Attach<IWinFormsDesignerRpc>().SetChildIndexAsync(parameters, rpcCancellationToken), cancellationToken);
 
     public Task<DesignerCollectionResult> CollectionAsync(DesignerCollectionParams parameters, CancellationToken cancellationToken) =>
-        InvokeAsync(WinFormsDesignerMethods.Collection, parameters, s_json.DesignerCollectionParams, s_json.DesignerCollectionResult, cancellationToken);
+        InvokeAsync(WinFormsDesignerMethods.Collection, (rpc, rpcCancellationToken) => rpc.Attach<IWinFormsDesignerRpc>().CollectionAsync(parameters, rpcCancellationToken), cancellationToken);
 
     public Task<DesignerChangeResult> SetCollectionAsync(DesignerSetCollectionParams parameters, CancellationToken cancellationToken) =>
-        InvokeAsync(WinFormsDesignerMethods.SetCollection, parameters, s_json.DesignerSetCollectionParams, s_json.DesignerChangeResult, cancellationToken);
+        InvokeAsync(WinFormsDesignerMethods.SetCollection, (rpc, rpcCancellationToken) => rpc.Attach<IWinFormsDesignerRpc>().SetCollectionAsync(parameters, rpcCancellationToken), cancellationToken);
 
     public Task<DesignerActionsResult> ActionsAsync(DesignerComponentsParams parameters, CancellationToken cancellationToken) =>
-        InvokeAsync(WinFormsDesignerMethods.Actions, parameters, s_json.DesignerComponentsParams, s_json.DesignerActionsResult, cancellationToken);
+        InvokeAsync(WinFormsDesignerMethods.Actions, (rpc, rpcCancellationToken) => rpc.Attach<IWinFormsDesignerRpc>().ActionsAsync(parameters, rpcCancellationToken), cancellationToken);
 
     public Task<DesignerChangeResult> InvokeActionAsync(DesignerInvokeActionParams parameters, CancellationToken cancellationToken)
     {
         AllowHostForeground();
-        return InvokeAsync(WinFormsDesignerMethods.InvokeAction, parameters, s_json.DesignerInvokeActionParams, s_json.DesignerChangeResult, cancellationToken);
+        return InvokeAsync(WinFormsDesignerMethods.InvokeAction, (rpc, rpcCancellationToken) => rpc.Attach<IWinFormsDesignerRpc>().InvokeActionAsync(parameters, rpcCancellationToken), cancellationToken);
     }
 
     public Task<DesignerChangeResult> ClickAsync(DesignerClickParams parameters, CancellationToken cancellationToken)
     {
         // A design-time button may open the library's dialog (DevExpress's Run Designer).
         AllowHostForeground();
-        return InvokeAsync(WinFormsDesignerMethods.Click, parameters, s_json.DesignerClickParams, s_json.DesignerChangeResult, cancellationToken);
+        return InvokeAsync(WinFormsDesignerMethods.Click, (rpc, rpcCancellationToken) => rpc.Attach<IWinFormsDesignerRpc>().ClickAsync(parameters, rpcCancellationToken), cancellationToken);
     }
 
     public Task<bool> IsOutdatedAsync(CancellationToken cancellationToken) =>
@@ -896,9 +907,4 @@ public sealed class WinFormsDesignerProcess : IWinFormsDesignerHost
         }
     }
 
-    private static System.Text.Json.JsonElement EmptyObject()
-    {
-        using var document = System.Text.Json.JsonDocument.Parse("{}");
-        return document.RootElement.Clone();
-    }
 }

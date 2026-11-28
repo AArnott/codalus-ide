@@ -1,6 +1,6 @@
 # The remote server protocol
 
-`codalus-server` (`src/Codalus.Remote.Server`, M21) runs on the remote machine of a remote window. The architecture is [ADR 0050](adr/0050-remote-development-architecture.md); the transport and its framing are [ADR 0051](adr/0051-transport-and-multiplexing.md). The contracts are in `src/Codalus.Remote.Protocol` (`RemoteMethods`, `RemoteJsonContext`).
+`codalus-server` (`src/Codalus.Remote.Server`, M21) runs on the remote machine of a remote window. The architecture is [ADR 0050](adr/0050-remote-development-architecture.md); the transport and its framing are [ADR 0051](adr/0051-transport-and-multiplexing.md). The contracts are in `src/Codalus.Remote.Protocol` (`IRemoteServer`, `IRemoteClient`, `RemoteMethods`). Clients use generated proxies and the server implements those interfaces.
 
 ## Starting
 
@@ -20,7 +20,7 @@ The client starts it through `ssh … sh -c '<script>'` or `wsl.exe -d <distribu
 2. adds `~/.dotnet` to the PATH;
 3. runs `~/.codalus-server/<version>/server/codalus-server.dll` with `dotnet`, or the self-contained `codalus-server`.
 
-It prints `\nCODALUS-SERVER <version> <protocol>\n` and then speaks frames. Its console output goes to stderr, which the client shows in the **Remote** output channel.
+It prints `\nCODALUS-SERVER <version> <protocol>\n` and then speaks frames. The current protocol is **2**. The client rejects an incompatible protocol in this text preamble, before starting the binary transport; it does not negotiate the former JSON protocol. Its console output goes to stderr, which the client shows in the **Remote** output channel.
 
 ### Resumable servers
 
@@ -35,7 +35,7 @@ Remote windows start the server with `--relay <session> --grace <seconds>` ([ADR
 
 ## Channels
 
-Channel 0 carries JSON-RPC 2.0 (LSP framing). Every other channel is opened by the client: it picks the id, opens it, and names it in the request that gives it a meaning. An error answer means the channel was never opened on the server; the client closes its side.
+Channel 0 carries Nerdbank.JsonRpc's MessagePack messages, each preceded by a four-byte big-endian payload length. JSON DOM values retain MessagePack maps, arrays, strings and integer scalars. JSON numbers that cannot be represented losslessly as an integer (including negative zero) use extension type 42 containing their original UTF-8 numeric text; this avoids conversion to a double and keeps nested paths visible to the mapper. Every other channel is opened by the client: it picks the id, opens it, and names it in the request that gives it a meaning. An error answer means the channel was never opened on the server; the client closes its side.
 
 | Request | The channel carries |
 |---|---|
@@ -53,8 +53,8 @@ Channel 0 carries JSON-RPC 2.0 (LSP framing). Every other channel is opened by t
 | `pty/open` | `{ channel, fileName?, arguments[], workingDirectory?, environment?, columns, rows }` | `{ processId }`. No `fileName`: the user's login shell with `-l`. The environment is added to the server's own, with `TERM=xterm-256color`. A missing folder is the home folder. |
 | `pty/resize` | `{ channel, columns, rows }` | `{}` |
 | `fs/stat` | `{ path }` | `{ exists, isDirectory, size, modified }` (Unix ms) |
-| `fs/readFile` | `{ path }` | `{ content }` (base64) |
-| `fs/writeFile` | `{ path, content }` | `{}`: through a temporary file in the same folder, then a replace; folders are created |
+| `fs/readFile` | `{ path }` | `{ content }` (MessagePack binary bytes, not base64) |
+| `fs/writeFile` | `{ path, content }` (binary bytes) | `{}`: through a temporary file in the same folder, then a replace; folders are created |
 | `fs/readDirectory` | `{ path }` | `{ entries: [{ name, isDirectory, size, modified }] }` sorted by name |
 | `fs/createDirectory` | `{ path }` | `{}` |
 | `fs/delete` | `{ path, recursive }` | `{}` |
@@ -80,4 +80,4 @@ A missing path is error `-32010` (`RemoteMethods.FileNotFound`), which `RemoteFi
 
 ## Paths
 
-The server sees only its own machine's paths. The client maps them as ADR 0050 describes: in the arguments of `process/spawn` and `pty/open`, in file-system requests, and in the JSON of the host channels it reads and writes (`RemotePathMap`, `MappedJsonStream`).
+The server sees only its own machine's paths. The client maps them as ADR 0050 describes: in the arguments of `process/spawn` and `pty/open`, in file-system requests, and in the host channels it reads and writes (`RemotePathMap`, `MappedRpcStream`). Codalus-owned host channels use MessagePack; external language servers retain their JSON framing. Mapping rewrites string values, never map keys or large document strings; binary file contents are left untouched.

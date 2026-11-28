@@ -5,6 +5,7 @@
     <IsTrimmable>true</IsTrimmable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Nerdbank.JsonRpc" />
     <ProjectReference Include="..\Codalus.Platform\Codalus.Platform.csproj" />
     <ProjectReference Include="..\Codalus.Terminal\Codalus.Terminal.csproj" />
     <ProjectReference Include="..\Codalus.Interactive.Protocol\Codalus.Interactive.Protocol.csproj" />

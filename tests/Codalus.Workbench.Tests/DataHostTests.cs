@@ -35,7 +35,7 @@ public sealed class DataHostTests : IAsyncLifetime
         Assert.True(File.Exists(HostPath), $"Data host not built: {HostPath}");
         Directory.CreateDirectory(_root);
         File.Copy(Path.Combine(Metadata("CodalusRepoRoot"), "samples", "Data", "Inventory", "inventory.db"), Inventory);
-        _data = new DataService(() => ProcessLaunchInfo.FromPath(HostPath), _root, new SecretStorage(_credentials, "Codalus IDE (tests)"));
+        _data = new DataService(() => ProcessLaunchInfo.Host(HostPath), _root, new SecretStorage(_credentials, "Codalus IDE (tests)"));
         await _data.SaveAsync(Connection, null, Timeout());
     }
 

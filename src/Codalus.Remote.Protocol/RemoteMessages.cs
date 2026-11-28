@@ -1,5 +1,3 @@
-using System.Text.Json.Serialization;
-
 namespace Codalus.Remote.Protocol;
 
 /// <summary>
@@ -10,7 +8,7 @@ namespace Codalus.Remote.Protocol;
 public static class RemoteMethods
 {
     /// <summary>Bumped on every incompatible change; the client and the server must agree exactly.</summary>
-    public const int ProtocolVersion = 1;
+    public const int ProtocolVersion = 2;
 
     /// <summary>
     /// The line the server prints on stdout before the first frame: <c>CODALUS-SERVER &lt;version&gt; &lt;protocol&gt;</c>.
@@ -125,29 +123,3 @@ public sealed record WatchPortsParams(bool Enabled, int IntervalMilliseconds = 1
 public sealed record TunnelParams(uint Channel, string Host, int Port);
 
 public sealed record EmptyResult;
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(HelloParams))]
-[JsonSerializable(typeof(HelloResult))]
-[JsonSerializable(typeof(SpawnParams))]
-[JsonSerializable(typeof(SpawnResult))]
-[JsonSerializable(typeof(ChannelParams))]
-[JsonSerializable(typeof(StderrParams))]
-[JsonSerializable(typeof(ExitedParams))]
-[JsonSerializable(typeof(PtyOpenParams))]
-[JsonSerializable(typeof(PtyResizeParams))]
-[JsonSerializable(typeof(PathParams))]
-[JsonSerializable(typeof(FileStat))]
-[JsonSerializable(typeof(ReadFileResult))]
-[JsonSerializable(typeof(WriteFileParams))]
-[JsonSerializable(typeof(ReadDirectoryResult))]
-[JsonSerializable(typeof(DeleteParams))]
-[JsonSerializable(typeof(RenameParams))]
-[JsonSerializable(typeof(WatchParams))]
-[JsonSerializable(typeof(UnwatchParams))]
-[JsonSerializable(typeof(FileChangesParams))]
-[JsonSerializable(typeof(PortsResult))]
-[JsonSerializable(typeof(WatchPortsParams))]
-[JsonSerializable(typeof(TunnelParams))]
-[JsonSerializable(typeof(EmptyResult))]
-public sealed partial class RemoteJsonContext : JsonSerializerContext;

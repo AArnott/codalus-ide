@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization;
 
 namespace Codalus.Projects.Protocol;
 
@@ -150,22 +149,3 @@ public sealed record DotnetWorkload(string Id, string Version, string Source);
 
 /// <summary>Writes <c>global.json</c> next to the solution (null <see cref="Version"/>: removes the SDK pin).</summary>
 public sealed record SetGlobalJsonParams(string? Version, string? RollForward);
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(EmptyParams))]
-[JsonSerializable(typeof(EmptyResult))]
-[JsonSerializable(typeof(ProjectPathParams))]
-[JsonSerializable(typeof(GetPropertiesParams))]
-[JsonSerializable(typeof(ProjectPropertiesResult))]
-[JsonSerializable(typeof(SetPropertyParams))]
-[JsonSerializable(typeof(SetPropertyResult))]
-[JsonSerializable(typeof(ReferenceEditParams))]
-[JsonSerializable(typeof(SolutionConfigurationsResult))]
-[JsonSerializable(typeof(SetProjectConfigurationParams))]
-[JsonSerializable(typeof(SolutionConfigurationEditParams))]
-[JsonSerializable(typeof(SolutionDependenciesResult))]
-[JsonSerializable(typeof(SetDependenciesParams))]
-[JsonSerializable(typeof(SaveFilterParams))]
-[JsonSerializable(typeof(SdkInfoResult))]
-[JsonSerializable(typeof(SetGlobalJsonParams))]
-public sealed partial class ProjectManagementJsonContext : JsonSerializerContext;

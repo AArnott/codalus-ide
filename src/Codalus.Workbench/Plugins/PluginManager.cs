@@ -552,7 +552,8 @@ public sealed class PluginManager : IAsyncDisposable
             var arguments = (server.Args ?? []).Select(Resolve).ToArray();
             ProcessLaunchInfo Launch() => (File.Exists(local)
                 ? ProcessLaunchInfo.FromPath(local, arguments)
-                : new ProcessLaunchInfo(command, arguments)) with { ToolTelemetryOptOut = true }; // a tool the IDE starts (M59)
+                : new ProcessLaunchInfo(command, arguments)) with
+            { ToolTelemetryOptOut = true }; // a tool the IDE starts (M59)
             _workbench.LanguageServers.Register(new Languages.LanguageServiceDescriptor(server.Id, server.Name ?? plugin.DisplayName, [], null, Launch)
             {
                 Languages = server.Languages,
@@ -659,10 +660,7 @@ public sealed class PluginManager : IAsyncDisposable
             ActivatePluginResult result;
             try
             {
-                result = await host.Connection.InvokeAsync(
-                    PluginMethods.ActivatePlugin, new ActivatePluginParams(plugin.Id, reason),
-                    PluginJsonContext.Default.ActivatePluginParams, PluginJsonContext.Default.ActivatePluginResult,
-                    timeout.Token).ConfigureAwait(false);
+                result = await host.Connection.SendAsync(() => host.Connection.Attach<IPluginRpc>().ActivatePluginAsync(new ActivatePluginParams(plugin.Id, reason), timeout.Token), timeout.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -783,10 +781,7 @@ public sealed class PluginManager : IAsyncDisposable
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
-            var result = await host.Connection.InvokeAsync(
-                PluginMethods.ExecuteCommand, new ExecuteCommandParams(commandId, [.. args]),
-                PluginJsonContext.Default.ExecuteCommandParams, PluginJsonContext.Default.ExecuteCommandResult,
-                cancellationToken).ConfigureAwait(false);
+            var result = await host.Connection.SendAsync(() => host.Connection.Attach<IPluginRpc>().ExecuteCommandAsync(new ExecuteCommandParams(commandId, [.. args]), cancellationToken), cancellationToken).ConfigureAwait(false);
             return result.Result;
         }
         finally
@@ -827,10 +822,7 @@ public sealed class PluginManager : IAsyncDisposable
         timeout.CancelAfter(TreeTimeout);
         try
         {
-            var result = await host.Connection.InvokeAsync(
-                PluginMethods.GetTreeChildren, new GetTreeChildrenParams(viewId, handle),
-                PluginJsonContext.Default.GetTreeChildrenParams, PluginJsonContext.Default.GetTreeChildrenResult,
-                timeout.Token).ConfigureAwait(false);
+            var result = await host.Connection.SendAsync(() => host.Connection.Attach<IPluginRpc>().GetTreeChildrenAsync(new GetTreeChildrenParams(viewId, handle), timeout.Token), timeout.Token).ConfigureAwait(false);
             return result.Items;
         }
         catch (JsonRpcRemoteException ex) when (ex.Code == PluginErrorCodes.ViewNotFound)
@@ -898,14 +890,14 @@ public sealed class PluginManager : IAsyncDisposable
     public async Task AcceptSourceControlAsync(string providerId, string message, CancellationToken cancellationToken)
     {
         var connection = SourceControlConnection(providerId) ?? throw new InvalidOperationException($"The source control provider '{providerId}' isn't running.");
-        await connection.InvokeAsync(PluginMethods.ScmAccept, new ScmRequestParams(providerId) { Message = message }, PluginJsonContext.Default.ScmRequestParams, PluginJsonContext.Default.EmptyResult, cancellationToken).ConfigureAwait(false);
+        await connection.SendAsync(() => connection.Attach<IPluginRpc>().ScmAcceptAsync(new ScmRequestParams(providerId) { Message = message }, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>A file as the provider's repository has it; null for a new one.</summary>
     public async Task<string?> GetSourceControlOriginalAsync(string providerId, string path, CancellationToken cancellationToken)
     {
         var connection = SourceControlConnection(providerId) ?? throw new InvalidOperationException($"The source control provider '{providerId}' isn't running.");
-        return (await connection.InvokeAsync(PluginMethods.ScmOriginal, new ScmRequestParams(providerId) { Path = path }, PluginJsonContext.Default.ScmRequestParams, PluginJsonContext.Default.ScmOriginalResult, cancellationToken).ConfigureAwait(false)).Text;
+        return (await connection.SendAsync(() => connection.Attach<IPluginRpc>().ScmOriginalAsync(new ScmRequestParams(providerId) { Path = path }, cancellationToken), cancellationToken).ConfigureAwait(false)).Text;
     }
 
     // ------------------------------------------------------------------ authentication providers (API 1.0)
@@ -941,7 +933,7 @@ public sealed class PluginManager : IAsyncDisposable
     /// <summary>The provider's sessions (the Accounts page).</summary>
     public async Task<IReadOnlyList<AuthSessionDto>> GetAuthenticationSessionsAsync(string providerId, CancellationToken cancellationToken) =>
         await AuthenticationHostAsync(providerId, cancellationToken).ConfigureAwait(false) is { } host
-            ? (await host.Connection.InvokeAsync(PluginMethods.AuthGetSessions, new AuthRequestParams(providerId), PluginJsonContext.Default.AuthRequestParams, PluginJsonContext.Default.AuthSessionsResult, cancellationToken).ConfigureAwait(false)).Sessions
+            ? (await host.Connection.SendAsync(() => host.Connection.Attach<IPluginRpc>().AuthGetSessionsAsync(new AuthRequestParams(providerId), cancellationToken), cancellationToken).ConfigureAwait(false)).Sessions
             : [];
 
     /// <summary>Signs a session out.</summary>
@@ -949,7 +941,7 @@ public sealed class PluginManager : IAsyncDisposable
     {
         if (await AuthenticationHostAsync(providerId, cancellationToken).ConfigureAwait(false) is { } host)
         {
-            await host.Connection.InvokeAsync(PluginMethods.AuthRemoveSession, new AuthRequestParams(providerId) { SessionId = sessionId }, PluginJsonContext.Default.AuthRequestParams, PluginJsonContext.Default.EmptyResult, cancellationToken).ConfigureAwait(false);
+            await host.Connection.SendAsync(() => host.Connection.Attach<IPluginRpc>().AuthRemoveSessionAsync(new AuthRequestParams(providerId) { SessionId = sessionId }, cancellationToken), cancellationToken).ConfigureAwait(false);
             AuthenticationChanged?.Invoke(this, providerId);
         }
     }
@@ -984,8 +976,7 @@ public sealed class PluginManager : IAsyncDisposable
             return true;
         }
 
-        var sessions = (await host.Connection.InvokeAsync(PluginMethods.AuthGetSessions, new AuthRequestParams(request.ProviderId) { Scopes = request.Scopes },
-            PluginJsonContext.Default.AuthRequestParams, PluginJsonContext.Default.AuthSessionsResult, cancellationToken).ConfigureAwait(false)).Sessions;
+        var sessions = (await host.Connection.SendAsync(() => host.Connection.Attach<IPluginRpc>().AuthGetSessionsAsync(new AuthRequestParams(request.ProviderId) { Scopes = request.Scopes }, cancellationToken), cancellationToken).ConfigureAwait(false)).Sessions;
         if (sessions.FirstOrDefault(s => request.Scopes.All(scope => s.Scopes.Contains(scope, StringComparer.Ordinal))) is { } existing)
         {
             return await ConsentAsync($"'{consumer}' wants to use your {label} account ({existing.Account}).").ConfigureAwait(false) ? existing : null;
@@ -996,8 +987,7 @@ public sealed class PluginManager : IAsyncDisposable
             return null;
         }
 
-        var created = (await host.Connection.InvokeAsync(PluginMethods.AuthCreateSession, new AuthRequestParams(request.ProviderId) { Scopes = request.Scopes },
-            PluginJsonContext.Default.AuthRequestParams, PluginJsonContext.Default.AuthSessionResult, cancellationToken).ConfigureAwait(false)).Session;
+        var created = (await host.Connection.SendAsync(() => host.Connection.Attach<IPluginRpc>().AuthCreateSessionAsync(new AuthRequestParams(request.ProviderId) { Scopes = request.Scopes }, cancellationToken), cancellationToken).ConfigureAwait(false)).Session;
         AuthenticationChanged?.Invoke(this, request.ProviderId);
         return created;
     }
@@ -1021,7 +1011,7 @@ public sealed class PluginManager : IAsyncDisposable
 
         try
         {
-            await host.Connection.InvokeAsync(PluginMethods.ViewEvent, viewEvent, PluginJsonContext.Default.ViewEventParams, PluginJsonContext.Default.EmptyResult, cancellationToken).ConfigureAwait(false);
+            await host.Connection.SendAsync(() => host.Connection.Attach<IPluginRpc>().ViewEventAsync(viewEvent, cancellationToken), cancellationToken).ConfigureAwait(false);
             return true;
         }
         catch (Exception ex) when (ex is JsonRpcRemoteException or JsonRpcConnectionLostException or IOException)
@@ -1057,8 +1047,7 @@ public sealed class PluginManager : IAsyncDisposable
         _customEditorOwners[viewId] = plugin.Id;
         try
         {
-            await host.Connection.InvokeAsync(PluginMethods.CustomEditorOpen, new CustomEditorOpenParams(editor.ViewType, viewId, path, text),
-                PluginJsonContext.Default.CustomEditorOpenParams, PluginJsonContext.Default.EmptyResult, cancellationToken).ConfigureAwait(false);
+            await host.Connection.SendAsync(() => host.Connection.Attach<IPluginRpc>().CustomEditorOpenAsync(new CustomEditorOpenParams(editor.ViewType, viewId, path, text), cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         catch (JsonRpcRemoteException ex)
         {
@@ -1075,7 +1064,7 @@ public sealed class PluginManager : IAsyncDisposable
         _views.TryRemove(viewId, out _);
         if (_customEditorOwners.TryRemove(viewId, out var pluginId) && Find(pluginId) is { } plugin && GetHost(plugin.HostGroup) is { IsRunning: true } host)
         {
-            _ = host.NotifySafeAsync(PluginMethods.CustomEditorClose, new ViewIdParams(viewId), PluginJsonContext.Default.ViewIdParams);
+            _ = host.NotifySafeAsync(rpc => rpc.CustomEditorClose(new ViewIdParams(viewId)));
         }
     }
 
@@ -1086,7 +1075,7 @@ public sealed class PluginManager : IAsyncDisposable
         var changes = e.Keys.ToDictionary(k => k, k => _workbench.Settings.GetValue(k), StringComparer.Ordinal);
         foreach (var host in _hosts.Values.Where(h => h.IsRunning))
         {
-            _ = host.NotifySafeAsync(PluginMethods.SettingsDidChange, new SettingsDidChangeParams(changes), PluginJsonContext.Default.SettingsDidChangeParams);
+            _ = host.NotifySafeAsync(rpc => rpc.SettingsDidChange(new SettingsDidChangeParams(changes)));
         }
 
         foreach (var key in e.Keys.Except(e.Registered))
@@ -1108,14 +1097,13 @@ public sealed class PluginManager : IAsyncDisposable
 
     private void OnProposedNotification(object? sender, ProposedNotification notification)
     {
-        var json = PluginJsonContext.Default;
         foreach (var host in _hosts.Values.Where(h => h.IsRunning))
         {
             _ = notification switch
             {
-                ProposedNotification.SolutionChanged => host.NotifySafeAsync(ProposedMethods.WorkspaceSolutionChanged, new EmptyParams(), json.EmptyParams),
-                ProposedNotification.DocumentsChanged d => host.NotifySafeAsync(ProposedMethods.WorkspaceDocumentsChanged, new DocumentUrisParams(d.Uris), json.DocumentUrisParams),
-                ProposedNotification.BuildFinished b => host.NotifySafeAsync(ProposedMethods.BuildFinished, b.Build, json.BuildFinishedParams),
+                ProposedNotification.SolutionChanged => host.NotifySafeAsync<IPluginProposedRpc>(rpc => rpc.ProposedWorkspaceSolutionChanged(new EmptyParams())),
+                ProposedNotification.DocumentsChanged d => host.NotifySafeAsync<IPluginProposedRpc>(rpc => rpc.ProposedWorkspaceDocumentsChanged(new DocumentUrisParams(d.Uris))),
+                ProposedNotification.BuildFinished b => host.NotifySafeAsync<IPluginProposedRpc>(rpc => rpc.ProposedBuildFinished(b.Build)),
                 _ => Task.CompletedTask,
             };
         }
@@ -1240,7 +1228,7 @@ public sealed class PluginManager : IAsyncDisposable
         : null;
 
     /// <summary>One plugin host process (a host group) and the shell-side handlers for its requests.</summary>
-    private sealed class HostConnection : IAsyncDisposable
+    private sealed class HostConnection : IAsyncDisposable, IPluginCallbacks
     {
         private readonly PluginManager _manager;
         private readonly string _group;
@@ -1300,11 +1288,15 @@ public sealed class PluginManager : IAsyncDisposable
 
         public Task EnsureStartedAsync(CancellationToken cancellationToken) => _process.StartAsync(cancellationToken);
 
-        public async Task NotifySafeAsync<T>(string method, T parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info)
+        public Task NotifySafeAsync(Action<IPluginRpc> notification) => NotifySafeAsync<IPluginRpc>(notification);
+
+        public async Task NotifySafeAsync<TContract>(Action<TContract> notification)
+            where TContract : PolyType.IShapeable<TContract>
         {
             try
             {
-                await _process.Connection.NotifyAsync(method, parameters, info, CancellationToken.None).ConfigureAwait(false);
+                var connection = _process.Connection;
+                await connection.SendAsync(() => notification(connection.Attach<TContract>())).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is JsonRpcConnectionLostException or IOException or ObjectDisposedException)
             {
@@ -1313,21 +1305,15 @@ public sealed class PluginManager : IAsyncDisposable
 
         private async Task InitializeAsync(JsonRpcConnection connection, bool isRestart, CancellationToken cancellationToken)
         {
-            var json = PluginJsonContext.Default;
             var settings = new Dictionary<string, JsonElement>(_manager._workbench.Settings.Snapshot(), StringComparer.Ordinal);
-            var init = await connection.InvokeAsync(
-                PluginMethods.Initialize, new HostInitializeParams(PluginMethods.ProtocolVersion, _manager._shellVersion, _group, settings),
-                json.HostInitializeParams, json.HostInitializeResult, cancellationToken).ConfigureAwait(false);
+            var init = await connection.SendAsync(() => connection.Attach<IPluginRpc>().InitializeAsync(new HostInitializeParams(PluginMethods.ProtocolVersion, _manager._shellVersion, _group, settings), cancellationToken), cancellationToken).ConfigureAwait(false);
             if (init.ProtocolVersion.Split('.')[0] != PluginMethods.ProtocolVersion.Split('.')[0])
             {
                 throw new InvalidOperationException($"Plugin host speaks protocol {init.ProtocolVersion}; the shell needs {PluginMethods.ProtocolVersion}.");
             }
 
             var members = Members.Where(p => p.IsUsable).ToList();
-            var load = await connection.InvokeAsync(
-                PluginMethods.LoadPlugins,
-                new LoadPluginsParams([.. members.Select(p => new PluginLoadEntry(p.Id, p.Manifest!.Version, PluginPath is { } map ? map(p.InstallPath) : p.InstallPath, p.Manifest.Entry!.Assembly, p.Manifest.Entry.Type, p.Manifest.EnableProposedApi))]),
-                json.LoadPluginsParams, json.LoadPluginsResult, cancellationToken).ConfigureAwait(false);
+            var load = await connection.SendAsync(() => connection.Attach<IPluginRpc>().LoadPluginsAsync(new LoadPluginsParams([.. members.Select(p => new PluginLoadEntry(p.Id, p.Manifest!.Version, PluginPath is { } map ? map(p.InstallPath) : p.InstallPath, p.Manifest.Entry!.Assembly, p.Manifest.Entry.Type, p.Manifest.EnableProposedApi))]), cancellationToken), cancellationToken).ConfigureAwait(false);
             foreach (var result in load.Results.Where(r => !r.Loaded))
             {
                 if (_manager.Find(result.Id) is { } plugin)
@@ -1348,9 +1334,7 @@ public sealed class PluginManager : IAsyncDisposable
             {
                 if (_manager.Find(id) is { State: PluginState.Ready } plugin)
                 {
-                    var result = await connection.InvokeAsync(
-                        PluginMethods.ActivatePlugin, new ActivatePluginParams(id, "restart"),
-                        json.ActivatePluginParams, json.ActivatePluginResult, cancellationToken).ConfigureAwait(false);
+                    var result = await connection.SendAsync(() => connection.Attach<IPluginRpc>().ActivatePluginAsync(new ActivatePluginParams(id, "restart"), cancellationToken), cancellationToken).ConfigureAwait(false);
                     if (result.Activated)
                     {
                         plugin.State = PluginState.Active;
@@ -1465,271 +1449,11 @@ public sealed class PluginManager : IAsyncDisposable
 
         private void Configure(JsonRpcConnection connection)
         {
-            var json = PluginJsonContext.Default;
-            var workbench = _manager._workbench;
+            connection.AddRpcTarget<IPluginCallbacks>(this);
             connection.HandlerFailed += (_, ex) => _manager.PluginLog.AppendLine($"[{_group}] a message from the plugin host failed in the shell: {ex}");
-
-            connection.OnNotification(PluginMethods.RegisterCommand, json.CommandRegistrationParams, p =>
-            {
-                if (workbench.Commands.Find(p.Command) is null && _manager.Find(p.PluginId) is { } plugin)
-                {
-                    // An undeclared, runtime-registered command: hidden, but executable by id.
-                    workbench.Commands.Register(
-                        new CommandDescriptor(p.Command, p.Command, plugin.Source) { ShowInPalette = false },
-                        (args, ct) => _manager.ExecutePluginCommandAsync(plugin, p.Command, args, ct));
-                }
-            });
-            connection.OnNotification(PluginMethods.UnregisterCommand, json.CommandRegistrationParams, _ => { });
-            connection.OnRequest(PluginMethods.ExecuteCommandInShell, json.ExecuteCommandParams, json.ExecuteCommandResult, async (p, ct) =>
-            {
-                try
-                {
-                    return new ExecuteCommandResult(await workbench.Commands.ExecuteAsync(p.Command, p.Args, ct).ConfigureAwait(false));
-                }
-                catch (CommandNotFoundException ex)
-                {
-                    throw new JsonRpcHandlerException(PluginErrorCodes.CommandFailed, ex.Message);
-                }
-                catch (CommandNotEnabledException ex)
-                {
-                    throw new JsonRpcHandlerException(PluginErrorCodes.CommandFailed, ex.Message);
-                }
-            });
-            connection.OnRequest(PluginMethods.ShowNotification, json.ShowNotificationParams, json.ShowNotificationResult, async (p, ct) =>
-            {
-                var severity = p.Severity switch { "error" => NotificationSeverity.Error, "warning" => NotificationSeverity.Warning, _ => NotificationSeverity.Info };
-                var source = _manager.Find(p.PluginId)?.DisplayName ?? p.PluginId;
-                var notification = workbench.Notifications.Show(severity, p.Message, p.Actions, source);
-                using var registration = ct.Register(() => workbench.Notifications.Dismiss(notification));
-                return new ShowNotificationResult(await notification.Result.ConfigureAwait(false));
-            });
-            connection.OnRequest(PluginMethods.ShowQuickPick, json.ShowQuickPickParams, json.ShowQuickPickResult, async (p, ct) =>
-                new ShowQuickPickResult(_manager.Prompts is { } prompts
-                    ? await prompts.PickAsync(p.Items, p.Placeholder, _manager.Find(p.PluginId)?.DisplayName ?? p.PluginId, ct).ConfigureAwait(false)
-                    : null));
-            connection.OnRequest(PluginMethods.ShowInputBox, json.ShowInputBoxParams, json.ShowInputBoxResult, async (p, ct) =>
-                new ShowInputBoxResult(_manager.Prompts is { } prompts
-                    ? await prompts.InputAsync(p.Title, p.Prompt, p.Value, p.Browse, _manager.Find(p.PluginId)?.DisplayName ?? p.PluginId, ct).ConfigureAwait(false)
-                    : null));
-            connection.OnNotification(PluginMethods.ProgressStart, json.ProgressStartParams, p =>
-            {
-                var source = _manager.Find(p.PluginId)?.DisplayName ?? p.PluginId;
-                Action? cancel = p.Cancellable
-                    ? () => _ = NotifySafeAsync(PluginMethods.ProgressCancel, new ProgressIdParams(p.PluginId, p.Id), json.ProgressIdParams)
-                    : null;
-                _progress[p.Id] = workbench.Progress.Begin(p.Title, source, cancel);
-            });
-            connection.OnNotification(PluginMethods.ProgressReport, json.ProgressReportParams, p =>
-            {
-                if (_progress.TryGetValue(p.Id, out var task))
-                {
-                    task.Report(p.Message, p.Percent);
-                }
-            });
-            connection.OnNotification(PluginMethods.ProgressEnd, json.ProgressIdParams, p =>
-            {
-                if (_progress.TryRemove(p.Id, out var task))
-                {
-                    task.End();
-                }
-            });
-            connection.OnNotification(PluginMethods.OutputAppend, json.OutputParams, p => Channel(p).Append(p.Text ?? string.Empty));
-            connection.OnNotification(PluginMethods.OutputClear, json.OutputParams, p => Channel(p).Clear());
-            connection.OnNotification(PluginMethods.OutputShow, json.OutputParams, p => workbench.Output.Show(Channel(p)));
-            connection.OnNotification(PluginMethods.StatusBarUpdate, json.StatusBarUpdateParams, p =>
-                workbench.StatusBar.Set(new StatusBarItem(
-                    $"{p.PluginId}/{p.ItemId}", p.Text, p.Alignment == "right" ? StatusBarAlignment.Right : StatusBarAlignment.Left, p.Priority, p.PluginId)
-                {
-                    Tooltip = p.Tooltip,
-                    Command = p.Command,
-                    Visible = p.Visible,
-                }));
-            connection.OnNotification(PluginMethods.StatusBarRemove, json.StatusBarRemoveParams, p => workbench.StatusBar.Remove($"{p.PluginId}/{p.ItemId}"));
-            connection.OnNotification(PluginMethods.TreeViewRefresh, json.TreeViewRefreshParams, p =>
-                _manager.TreeViewRefreshed?.Invoke(_manager, new TreeViewRefreshEventArgs(p.ViewId, p.Handle)));
-            connection.OnNotification(PluginMethods.MarkdownViewSet, json.MarkdownViewSetParams, p =>
-            {
-                _manager._markdown[p.ViewId] = p.Markdown;
-                _manager.MarkdownChanged?.Invoke(_manager, p.ViewId);
-            });
-            connection.OnNotification(PluginMethods.ScmRegister, json.ScmProviderParams, p =>
-            {
-                _manager._sourceControls[p.ProviderId] = new SourceControlInfo(p.ProviderId, p.Label, p.Root, p.PluginId);
-                _manager.SourceControlsChanged?.Invoke(_manager, EventArgs.Empty);
-            });
-            connection.OnNotification(PluginMethods.ScmUpdate, json.ScmUpdateParams, p =>
-            {
-                if (_manager._sourceControls.TryGetValue(p.ProviderId, out var info))
-                {
-                    _manager._sourceControls[p.ProviderId] = info with { Groups = p.Groups, InputPlaceholder = p.InputPlaceholder, AcceptLabel = p.AcceptLabel, Status = p.Status };
-                    _manager.SourceControlsChanged?.Invoke(_manager, EventArgs.Empty);
-                }
-            });
-            connection.OnNotification(PluginMethods.ScmUnregister, json.ScmProviderParams, p =>
-            {
-                if (_manager._sourceControls.TryRemove(p.ProviderId, out _))
-                {
-                    _manager.SourceControlsChanged?.Invoke(_manager, EventArgs.Empty);
-                }
-            });
-            connection.OnNotification(PluginMethods.AuthRegister, json.AuthProviderParams, p =>
-            {
-                _manager._authProviders[p.ProviderId] = (p.PluginId, p.Label);
-                _manager.AuthenticationChanged?.Invoke(_manager, p.ProviderId);
-            });
-            connection.OnNotification(PluginMethods.AuthUnregister, json.AuthProviderParams, p =>
-            {
-                if (_manager._authProviders.TryRemove(p.ProviderId, out _))
-                {
-                    _manager.AuthenticationChanged?.Invoke(_manager, p.ProviderId);
-                }
-            });
-            connection.OnNotification(PluginMethods.AuthSessionsChanged, json.AuthProviderParams, p => _manager.AuthenticationChanged?.Invoke(_manager, p.ProviderId));
-            connection.OnRequest(PluginMethods.AuthGetSession, json.AuthGetSessionParams, json.AuthSessionResult, async (p, ct) =>
-                new AuthSessionResult(await _manager.GetSessionForAsync(p, ct).ConfigureAwait(false)));
-            connection.OnNotification(PluginMethods.FsRegister, json.FsSchemeParams, p => _manager.RegisterFileSystem(p.PluginId, p.Scheme));
-            connection.OnNotification(PluginMethods.FsUnregister, json.FsSchemeParams, p => _manager.UnregisterFileSystems((scheme, plugin) => scheme == p.Scheme && plugin == p.PluginId));
-            connection.OnNotification(PluginMethods.FsChanged, json.FsChangedParams, p =>
-            {
-                if (_manager._fileSystems.TryGetValue(p.Scheme, out var entry))
-                {
-                    entry.FileSystem.OnChanged(p.Paths, p.Kind);
-                }
-            });
-            connection.OnNotification(PluginMethods.ViewSet, json.ViewSetParams, p =>
-            {
-                _manager._views[p.ViewId] = (p.PluginId, p.Root);
-                _manager.ViewChanged?.Invoke(_manager, p.ViewId);
-            });
-            connection.OnNotification(PluginMethods.CustomEditorSetText, json.CustomEditorTextParams, p =>
-                _manager.CustomEditorTextChanged?.Invoke(_manager, (p.ViewId, p.Text)));
-            connection.OnNotification(PluginMethods.Log, json.LogParams, p =>
-                _manager.PluginLog.AppendLine($"[{p.PluginId ?? _group}] {p.Level}: {p.Message}"));
-            ConfigureProposed(connection);
         }
 
         private IProposedApiHost Proposed => _manager.ProposedApi ?? throw new JsonRpcHandlerException(PluginErrorCodes.ProposedApiUnavailable, "This shell doesn't offer the proposed workspace APIs.");
-
-        private void ConfigureProposed(JsonRpcConnection connection)
-        {
-            var json = PluginJsonContext.Default;
-            connection.OnRequest(ProposedMethods.WorkspaceGetSolution, json.EmptyParams, json.GetSolutionResult, async (_, ct) =>
-                new GetSolutionResult(await Proposed.GetSolutionAsync(ct).ConfigureAwait(false)));
-            connection.OnRequest(ProposedMethods.WorkspaceProjectOutput, json.ProjectOutputParams, json.ProjectOutputDto, (p, ct) =>
-                Proposed.GetProjectOutputAsync(p.Path, p.TargetFramework, ct));
-            connection.OnRequest(ProposedMethods.WorkspacePackages, json.WorkspacePackagesParams, json.WorkspacePackagesResult, (p, ct) =>
-                Proposed.GetPackagesAsync(p.Path, ct));
-            connection.OnRequest(ProposedMethods.WorkspaceProperties, json.WorkspacePropertiesParams, json.WorkspacePropertiesResult, (p, ct) =>
-                Proposed.GetPropertiesAsync(p.Path, p.Names, ct));
-            connection.OnRequest(ProposedMethods.WorkspaceTestCandidates, json.DocumentUrisParams, json.TestCandidatesResultDto, (p, ct) =>
-                Proposed.FindTestCandidatesAsync(p.Uris, ct));
-            connection.OnRequest(ProposedMethods.WorkspaceTypeOutline, json.TypeOutlineParamsDto, json.TypeOutlineResult, async (p, ct) =>
-                new TypeOutlineResult(await Proposed.GetTypeOutlineAsync(p.Uri, p.Line, p.Character, ct).ConfigureAwait(false)));
-            connection.OnRequest(ProposedMethods.BuildStart, json.BuildStartParams, json.BuildResultDto, (p, ct) =>
-                Proposed.BuildAsync(p.Projects, ct));
-            connection.OnRequest(ProposedMethods.DebugLaunch, json.DebugLaunchParams, json.DebugSessionDto, (p, ct) =>
-                Proposed.DebugLaunchAsync(p, DebugEnded, ct));
-            connection.OnRequest(ProposedMethods.DebugAttach, json.DebugAttachParams, json.DebugSessionDto, (p, ct) =>
-                Proposed.DebugAttachAsync(p.ProcessId, DebugEnded, ct));
-            connection.OnRequest(ProposedMethods.DebugEvaluate, json.DebugEvaluateParams, json.DebugValueDto, (p, ct) =>
-                Proposed.DebugEvaluateAsync(p.Expression, ct));
-            connection.OnNotification(ProposedMethods.DebugRegisterVisualizer, json.DebugVisualizerDto, p =>
-            {
-                _visualizers[p.VisualizerId] = 0;
-                _manager.DebugVisualizers.Register(new Debugging.PluginDebugVisualizer(p.VisualizerId, p.PluginId, p.Title, p.Types, async (request, ct) =>
-                    await Connection.InvokeAsync(ProposedMethods.DebugVisualize, request, PluginJsonContext.Default.DebugVisualizeParams, PluginJsonContext.Default.DebugVisualizerViewDto, ct).ConfigureAwait(false)
-                    ?? throw new InvalidOperationException("The visualizer returned nothing.")));
-            });
-            connection.OnNotification(ProposedMethods.DebugUnregisterVisualizer, json.DebugVisualizerIdParams, p =>
-            {
-                _visualizers.TryRemove(p.VisualizerId, out _);
-                _manager.DebugVisualizers.Unregister(p.VisualizerId);
-            });
-            connection.OnRequest(ProposedMethods.DebugStop, json.DebugSessionParams, json.EmptyResult, async (p, ct) =>
-            {
-                await Proposed.DebugStopAsync(p.SessionId, ct).ConfigureAwait(false);
-                return new EmptyResult();
-            });
-            connection.OnRequest(ProposedMethods.TerminalCreate, json.TerminalCreateParams, json.TerminalDto, (p, ct) =>
-                Proposed.TerminalCreateAsync(p, TerminalOutput, TerminalExited, ct));
-            connection.OnRequest(ProposedMethods.TerminalSendText, json.TerminalTextParams, json.EmptyResult, async (p, ct) =>
-            {
-                await Proposed.TerminalSendTextAsync(p.TerminalId, p.Text, ct).ConfigureAwait(false);
-                return new EmptyResult();
-            });
-            connection.OnRequest(ProposedMethods.TerminalKill, json.TerminalIdParams, json.EmptyResult, async (p, ct) =>
-            {
-                await Proposed.TerminalKillAsync(p.TerminalId, ct).ConfigureAwait(false);
-                return new EmptyResult();
-            });
-
-            connection.OnNotification(ProposedMethods.TestsCreateController, json.TestControllerParams, p =>
-            {
-                _controllers[p.ControllerId] = 0;
-                _manager.TestSink?.ControllerCreated(p, new ControllerConnection(this, p.ControllerId));
-            });
-            connection.OnNotification(ProposedMethods.TestsDisposeController, json.TestControllerIdParams, p =>
-            {
-                _controllers.TryRemove(p.ControllerId, out _);
-                _manager.TestSink?.ControllerDisposed(p.ControllerId);
-            });
-            connection.OnNotification(ProposedMethods.TestsUpdateItems, json.TestItemsUpdateParams, p => _manager.TestSink?.ItemsUpdated(p));
-            connection.OnNotification(ProposedMethods.TestsUpdateProfiles, json.TestProfilesParams, p => _manager.TestSink?.ProfilesUpdated(p));
-            connection.OnNotification(ProposedMethods.TestsRunStarted, json.TestRunStartedParams, p => _manager.TestSink?.RunStarted(p));
-            connection.OnNotification(ProposedMethods.TestsRunUpdate, json.TestRunUpdateParams, p => _manager.TestSink?.RunUpdated(p));
-            connection.OnNotification(ProposedMethods.TestsRunCoverage, json.TestRunCoverageParams, p => _manager.TestSink?.RunCoverage(p));
-            connection.OnNotification(ProposedMethods.TestsRunEnded, json.TestRunIdParams, p => _manager.TestSink?.RunEnded(p.RunId));
-
-            // Hosting providers and secrets (API 0.2.6, ADR 0031).
-            connection.OnNotification(HostingMethods.RegisterProvider, json.HostingProviderParams, p =>
-            {
-                _providers[p.ProviderId] = 0;
-                _manager.HostingSink?.ProviderRegistered(p.PluginId, p.ProviderId, new HostingConnection(this));
-            });
-            connection.OnNotification(HostingMethods.UnregisterProvider, json.HostingProviderParams, p =>
-            {
-                _providers.TryRemove(p.ProviderId, out _);
-                _manager.HostingSink?.ProviderUnregistered(p.ProviderId);
-            });
-            connection.OnNotification(HostingMethods.DeviceCode, json.HostingDeviceCodeParams, p => _manager.HostingSink?.DeviceCodeReceived(p));
-
-            // Language model providers (proposed, ADR 0062).
-            connection.OnNotification(LanguageModelMethods.RegisterProvider, json.LanguageModelProviderParams, p =>
-            {
-                _modelProviders[p.ProviderId] = 0;
-                _manager.LanguageModelSink?.ProviderRegistered(p.PluginId, p.ProviderId, new HostingConnection(this));
-            });
-            connection.OnNotification(LanguageModelMethods.UnregisterProvider, json.LanguageModelProviderParams, p =>
-            {
-                _modelProviders.TryRemove(p.ProviderId, out _);
-                _manager.LanguageModelSink?.ProviderUnregistered(p.ProviderId);
-            });
-            connection.OnNotification(LanguageModelMethods.ChatPart, json.ChatPartParams, p => _manager.LanguageModelSink?.ChatPart(p));
-
-            // Tools for AI agents (proposed, ADR 0092).
-            connection.OnNotification(AiToolMethods.RegisterTool, json.AiToolParams, p =>
-            {
-                _aiTools[p.Name] = 0;
-                _manager.AiToolSink?.ToolRegistered(p.PluginId, p.Name, new HostingConnection(this));
-            });
-            connection.OnNotification(AiToolMethods.UnregisterTool, json.AiToolParams, p =>
-            {
-                _aiTools.TryRemove(p.Name, out _);
-                _manager.AiToolSink?.ToolUnregistered(p.Name);
-            });
-            connection.OnRequest(HostingMethods.SecretsGet, json.SecretParams, json.SecretResult, async (p, ct) =>
-                new SecretResult(await Secrets.GetAsync(SecretOwner(p.PluginId), p.Key, ct).ConfigureAwait(false)));
-            connection.OnRequest(HostingMethods.SecretsStore, json.SecretParams, json.EmptyResult, async (p, ct) =>
-            {
-                await Secrets.StoreAsync(SecretOwner(p.PluginId), p.Key, p.Value ?? throw new JsonRpcHandlerException(PluginErrorCodes.CommandFailed, "secrets/store needs a value."), ct).ConfigureAwait(false);
-                return new EmptyResult();
-            });
-            connection.OnRequest(HostingMethods.SecretsDelete, json.SecretParams, json.EmptyResult, async (p, ct) =>
-            {
-                await Secrets.DeleteAsync(SecretOwner(p.PluginId), p.Key, ct).ConfigureAwait(false);
-                return new EmptyResult();
-            });
-        }
 
         /// <summary>
         /// The plugin id a <c>secrets/*</c> request may use (ADR 0083): one of this host's own plugins, never the shell's
@@ -1745,26 +1469,26 @@ public sealed class PluginManager : IAsyncDisposable
 
         private sealed class HostingConnection(HostConnection host) : IHostingConnection
         {
-            public Task<TResult> InvokeAsync<TParams, TResult>(string method, TParams parameters, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TParams> paramsInfo, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> resultInfo, CancellationToken cancellationToken) =>
-                host.Connection.InvokeAsync(method, parameters, paramsInfo, resultInfo, cancellationToken);
+            public Task<TResult> InvokeAsync<TResult>(Func<JsonRpcConnection, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken) =>
+                host.Connection.SendAsync(() => operation(host.Connection, cancellationToken), cancellationToken);
         }
 
         private void DebugEnded(DebugEndedParams ended) =>
-            _ = NotifySafeAsync(ProposedMethods.DebugEnded, ended, PluginJsonContext.Default.DebugEndedParams);
+            _ = NotifySafeAsync<IPluginProposedRpc>(rpc => rpc.ProposedDebugEnded(ended));
 
         private void TerminalOutput(TerminalOutputParams output) =>
-            _ = NotifySafeAsync(ProposedMethods.TerminalOutput, output, PluginJsonContext.Default.TerminalOutputParams);
+            _ = NotifySafeAsync<IPluginProposedRpc>(rpc => rpc.ProposedTerminalOutput(output));
 
         private void TerminalExited(TerminalExitedParams exited) =>
-            _ = NotifySafeAsync(ProposedMethods.TerminalExited, exited, PluginJsonContext.Default.TerminalExitedParams);
+            _ = NotifySafeAsync<IPluginProposedRpc>(rpc => rpc.ProposedTerminalExited(exited));
 
         private sealed class ControllerConnection(HostConnection host, string controllerId) : ITestControllerConnection
         {
             public async Task<IReadOnlyList<string>> RunAsync(TestRunParams request, CancellationToken cancellationToken) =>
-                (await host.Connection.InvokeAsync(ProposedMethods.TestsRun, request, PluginJsonContext.Default.TestRunParams, PluginJsonContext.Default.TestRunResultDto, cancellationToken).ConfigureAwait(false))?.RunIds ?? [];
+                (await host.Connection.SendAsync(() => host.Connection.Attach<IPluginProposedRpc>().ProposedTestsRunAsync(request, cancellationToken), cancellationToken).ConfigureAwait(false))?.RunIds ?? [];
 
             public Task RefreshAsync(CancellationToken cancellationToken) =>
-                host.Connection.InvokeAsync(ProposedMethods.TestsRefresh, new TestControllerIdParams(controllerId), PluginJsonContext.Default.TestControllerIdParams, PluginJsonContext.Default.EmptyResult, cancellationToken);
+                host.Connection.SendAsync(() => host.Connection.Attach<IPluginProposedRpc>().ProposedTestsRefreshAsync(new TestControllerIdParams(controllerId), cancellationToken), cancellationToken);
         }
 
         private Output.OutputChannel Channel(OutputParams p)
@@ -1774,5 +1498,299 @@ public sealed class PluginManager : IAsyncDisposable
         }
 
         public ValueTask DisposeAsync() => _process.DisposeAsync();
+
+        void IPluginCallbacks.RegisterCommand(CommandRegistrationParams p)
+        {
+            if (_manager._workbench.Commands.Find(p.Command) is null && _manager.Find(p.PluginId) is { } plugin)
+            {
+                // An undeclared, runtime-registered command: hidden, but executable by id.
+                _manager._workbench.Commands.Register(
+                    new CommandDescriptor(p.Command, p.Command, plugin.Source) { ShowInPalette = false },
+                    (args, ct) => _manager.ExecutePluginCommandAsync(plugin, p.Command, args, ct));
+            }
+        }
+
+        void IPluginCallbacks.UnregisterCommand(CommandRegistrationParams p)
+        { }
+
+        async Task<ExecuteCommandResult> IPluginCallbacks.ExecuteCommandInShellAsync(ExecuteCommandParams p, CancellationToken cancellationToken)
+        {
+            try
+            {
+                return new ExecuteCommandResult(await _manager._workbench.Commands.ExecuteAsync(p.Command, p.Args, cancellationToken).ConfigureAwait(false));
+            }
+            catch (CommandNotFoundException ex)
+            {
+                throw new JsonRpcHandlerException(PluginErrorCodes.CommandFailed, ex.Message);
+            }
+            catch (CommandNotEnabledException ex)
+            {
+                throw new JsonRpcHandlerException(PluginErrorCodes.CommandFailed, ex.Message);
+            }
+        }
+
+        async Task<ShowNotificationResult> IPluginCallbacks.ShowNotificationAsync(ShowNotificationParams p, CancellationToken cancellationToken)
+        {
+            var severity = p.Severity switch { "error" => NotificationSeverity.Error, "warning" => NotificationSeverity.Warning, _ => NotificationSeverity.Info };
+            var source = _manager.Find(p.PluginId)?.DisplayName ?? p.PluginId;
+            var notification = _manager._workbench.Notifications.Show(severity, p.Message, p.Actions, source);
+            using var registration = cancellationToken.Register(() => _manager._workbench.Notifications.Dismiss(notification));
+            return new ShowNotificationResult(await notification.Result.ConfigureAwait(false));
+        }
+
+        async Task<ShowQuickPickResult> IPluginCallbacks.ShowQuickPickAsync(ShowQuickPickParams p, CancellationToken cancellationToken) => new ShowQuickPickResult(_manager.Prompts is { } prompts
+                        ? await prompts.PickAsync(p.Items, p.Placeholder, _manager.Find(p.PluginId)?.DisplayName ?? p.PluginId, cancellationToken).ConfigureAwait(false)
+                        : null);
+
+        async Task<ShowInputBoxResult> IPluginCallbacks.ShowInputBoxAsync(ShowInputBoxParams p, CancellationToken cancellationToken) => new ShowInputBoxResult(_manager.Prompts is { } prompts
+                        ? await prompts.InputAsync(p.Title, p.Prompt, p.Value, p.Browse, _manager.Find(p.PluginId)?.DisplayName ?? p.PluginId, cancellationToken).ConfigureAwait(false)
+                        : null);
+
+        void IPluginCallbacks.ProgressStart(ProgressStartParams p)
+        {
+            var source = _manager.Find(p.PluginId)?.DisplayName ?? p.PluginId;
+            Action? cancel = p.Cancellable
+                ? () => _ = NotifySafeAsync(rpc => rpc.ProgressCancel(new ProgressIdParams(p.PluginId, p.Id)))
+                : null;
+            _progress[p.Id] = _manager._workbench.Progress.Begin(p.Title, source, cancel);
+        }
+
+        void IPluginCallbacks.ProgressReport(ProgressReportParams p)
+        {
+            if (_progress.TryGetValue(p.Id, out var task))
+            {
+                task.Report(p.Message, p.Percent);
+            }
+        }
+
+        void IPluginCallbacks.ProgressEnd(ProgressIdParams p)
+        {
+            if (_progress.TryRemove(p.Id, out var task))
+            {
+                task.End();
+            }
+        }
+
+        void IPluginCallbacks.OutputAppend(OutputParams p) => Channel(p).Append(p.Text ?? string.Empty);
+
+        void IPluginCallbacks.OutputClear(OutputParams p) => Channel(p).Clear();
+
+        void IPluginCallbacks.OutputShow(OutputParams p) => _manager._workbench.Output.Show(Channel(p));
+
+        void IPluginCallbacks.StatusBarUpdate(StatusBarUpdateParams p) => _manager._workbench.StatusBar.Set(new StatusBarItem(
+                        $"{p.PluginId}/{p.ItemId}", p.Text, p.Alignment == "right" ? StatusBarAlignment.Right : StatusBarAlignment.Left, p.Priority, p.PluginId)
+        {
+            Tooltip = p.Tooltip,
+            Command = p.Command,
+            Visible = p.Visible,
+        });
+
+        void IPluginCallbacks.StatusBarRemove(StatusBarRemoveParams p) => _manager._workbench.StatusBar.Remove($"{p.PluginId}/{p.ItemId}");
+
+        void IPluginCallbacks.TreeViewRefresh(TreeViewRefreshParams p) => _manager.TreeViewRefreshed?.Invoke(_manager, new TreeViewRefreshEventArgs(p.ViewId, p.Handle));
+
+        void IPluginCallbacks.MarkdownViewSet(MarkdownViewSetParams p)
+        {
+            _manager._markdown[p.ViewId] = p.Markdown;
+            _manager.MarkdownChanged?.Invoke(_manager, p.ViewId);
+        }
+
+        void IPluginCallbacks.ScmRegister(ScmProviderParams p)
+        {
+            _manager._sourceControls[p.ProviderId] = new SourceControlInfo(p.ProviderId, p.Label, p.Root, p.PluginId);
+            _manager.SourceControlsChanged?.Invoke(_manager, EventArgs.Empty);
+        }
+
+        void IPluginCallbacks.ScmUpdate(ScmUpdateParams p)
+        {
+            if (_manager._sourceControls.TryGetValue(p.ProviderId, out var info))
+            {
+                _manager._sourceControls[p.ProviderId] = info with { Groups = p.Groups, InputPlaceholder = p.InputPlaceholder, AcceptLabel = p.AcceptLabel, Status = p.Status };
+                _manager.SourceControlsChanged?.Invoke(_manager, EventArgs.Empty);
+            }
+        }
+
+        void IPluginCallbacks.ScmUnregister(ScmProviderParams p)
+        {
+            if (_manager._sourceControls.TryRemove(p.ProviderId, out _))
+            {
+                _manager.SourceControlsChanged?.Invoke(_manager, EventArgs.Empty);
+            }
+        }
+
+        void IPluginCallbacks.AuthRegister(AuthProviderParams p)
+        {
+            _manager._authProviders[p.ProviderId] = (p.PluginId, p.Label);
+            _manager.AuthenticationChanged?.Invoke(_manager, p.ProviderId);
+        }
+
+        void IPluginCallbacks.AuthUnregister(AuthProviderParams p)
+        {
+            if (_manager._authProviders.TryRemove(p.ProviderId, out _))
+            {
+                _manager.AuthenticationChanged?.Invoke(_manager, p.ProviderId);
+            }
+        }
+
+        void IPluginCallbacks.AuthSessionsChanged(AuthProviderParams p) => _manager.AuthenticationChanged?.Invoke(_manager, p.ProviderId);
+
+        async Task<AuthSessionResult> IPluginCallbacks.AuthGetSessionAsync(AuthGetSessionParams p, CancellationToken cancellationToken) => new AuthSessionResult(await _manager.GetSessionForAsync(p, cancellationToken).ConfigureAwait(false));
+
+        void IPluginCallbacks.FsRegister(FsSchemeParams p) => _manager.RegisterFileSystem(p.PluginId, p.Scheme);
+
+        void IPluginCallbacks.FsUnregister(FsSchemeParams p) => _manager.UnregisterFileSystems((scheme, plugin) => scheme == p.Scheme && plugin == p.PluginId);
+
+        void IPluginCallbacks.FsChanged(FsChangedParams p)
+        {
+            if (_manager._fileSystems.TryGetValue(p.Scheme, out var entry))
+            {
+                entry.FileSystem.OnChanged(p.Paths, p.Kind);
+            }
+        }
+
+        void IPluginCallbacks.ViewSet(ViewSetParams p)
+        {
+            _manager._views[p.ViewId] = (p.PluginId, p.Root);
+            _manager.ViewChanged?.Invoke(_manager, p.ViewId);
+        }
+
+        void IPluginCallbacks.CustomEditorSetText(CustomEditorTextParams p) => _manager.CustomEditorTextChanged?.Invoke(_manager, (p.ViewId, p.Text));
+
+        void IPluginCallbacks.Log(LogParams p) => _manager.PluginLog.AppendLine($"[{p.PluginId ?? _group}] {p.Level}: {p.Message}");
+
+        async Task<GetSolutionResult> IPluginCallbacks.ProposedWorkspaceGetSolutionAsync(EmptyParams p, CancellationToken cancellationToken) => new GetSolutionResult(await Proposed.GetSolutionAsync(cancellationToken).ConfigureAwait(false));
+
+        Task<ProjectOutputDto> IPluginCallbacks.ProposedWorkspaceProjectOutputAsync(ProjectOutputParams p, CancellationToken cancellationToken) => Proposed.GetProjectOutputAsync(p.Path, p.TargetFramework, cancellationToken);
+
+        Task<WorkspacePackagesResult> IPluginCallbacks.ProposedWorkspacePackagesAsync(WorkspacePackagesParams p, CancellationToken cancellationToken) => Proposed.GetPackagesAsync(p.Path, cancellationToken);
+
+        Task<WorkspacePropertiesResult> IPluginCallbacks.ProposedWorkspacePropertiesAsync(WorkspacePropertiesParams p, CancellationToken cancellationToken) => Proposed.GetPropertiesAsync(p.Path, p.Names, cancellationToken);
+
+        Task<TestCandidatesResultDto> IPluginCallbacks.ProposedWorkspaceTestCandidatesAsync(DocumentUrisParams p, CancellationToken cancellationToken) => Proposed.FindTestCandidatesAsync(p.Uris, cancellationToken);
+
+        async Task<TypeOutlineResult> IPluginCallbacks.ProposedWorkspaceTypeOutlineAsync(TypeOutlineParamsDto p, CancellationToken cancellationToken) => new TypeOutlineResult(await Proposed.GetTypeOutlineAsync(p.Uri, p.Line, p.Character, cancellationToken).ConfigureAwait(false));
+
+        Task<BuildResultDto> IPluginCallbacks.ProposedBuildStartAsync(BuildStartParams p, CancellationToken cancellationToken) => Proposed.BuildAsync(p.Projects, cancellationToken);
+
+        Task<DebugSessionDto> IPluginCallbacks.ProposedDebugLaunchAsync(DebugLaunchParams p, CancellationToken cancellationToken) => Proposed.DebugLaunchAsync(p, DebugEnded, cancellationToken);
+
+        Task<DebugSessionDto> IPluginCallbacks.ProposedDebugAttachAsync(DebugAttachParams p, CancellationToken cancellationToken) => Proposed.DebugAttachAsync(p.ProcessId, DebugEnded, cancellationToken);
+
+        Task<DebugValueDto> IPluginCallbacks.ProposedDebugEvaluateAsync(DebugEvaluateParams p, CancellationToken cancellationToken) => Proposed.DebugEvaluateAsync(p.Expression, cancellationToken);
+
+        void IPluginCallbacks.ProposedDebugRegisterVisualizer(DebugVisualizerDto p)
+        {
+            _visualizers[p.VisualizerId] = 0;
+            _manager.DebugVisualizers.Register(new Debugging.PluginDebugVisualizer(p.VisualizerId, p.PluginId, p.Title, p.Types, async (request, ct) =>
+            {
+                var connection = Connection;
+                return await connection.SendAsync(() => connection.Attach<IPluginProposedRpc>().ProposedDebugVisualizeAsync(request, ct), ct).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException("The visualizer returned nothing.");
+            }));
+        }
+
+        void IPluginCallbacks.ProposedDebugUnregisterVisualizer(DebugVisualizerIdParams p)
+        {
+            _visualizers.TryRemove(p.VisualizerId, out _);
+            _manager.DebugVisualizers.Unregister(p.VisualizerId);
+        }
+
+        async Task<EmptyResult> IPluginCallbacks.ProposedDebugStopAsync(DebugSessionParams p, CancellationToken cancellationToken)
+        {
+            await Proposed.DebugStopAsync(p.SessionId, cancellationToken).ConfigureAwait(false);
+            return new EmptyResult();
+        }
+
+        Task<TerminalDto> IPluginCallbacks.ProposedTerminalCreateAsync(TerminalCreateParams p, CancellationToken cancellationToken) => Proposed.TerminalCreateAsync(p, TerminalOutput, TerminalExited, cancellationToken);
+
+        async Task<EmptyResult> IPluginCallbacks.ProposedTerminalSendTextAsync(TerminalTextParams p, CancellationToken cancellationToken)
+        {
+            await Proposed.TerminalSendTextAsync(p.TerminalId, p.Text, cancellationToken).ConfigureAwait(false);
+            return new EmptyResult();
+        }
+
+        async Task<EmptyResult> IPluginCallbacks.ProposedTerminalKillAsync(TerminalIdParams p, CancellationToken cancellationToken)
+        {
+            await Proposed.TerminalKillAsync(p.TerminalId, cancellationToken).ConfigureAwait(false);
+            return new EmptyResult();
+        }
+
+        void IPluginCallbacks.ProposedTestsCreateController(TestControllerParams p)
+        {
+            _controllers[p.ControllerId] = 0;
+            _manager.TestSink?.ControllerCreated(p, new ControllerConnection(this, p.ControllerId));
+        }
+
+        void IPluginCallbacks.ProposedTestsDisposeController(TestControllerIdParams p)
+        {
+            _controllers.TryRemove(p.ControllerId, out _);
+            _manager.TestSink?.ControllerDisposed(p.ControllerId);
+        }
+
+        void IPluginCallbacks.ProposedTestsUpdateItems(TestItemsUpdateParams p) => _manager.TestSink?.ItemsUpdated(p);
+
+        void IPluginCallbacks.ProposedTestsUpdateProfiles(TestProfilesParams p) => _manager.TestSink?.ProfilesUpdated(p);
+
+        void IPluginCallbacks.ProposedTestsRunStarted(TestRunStartedParams p) => _manager.TestSink?.RunStarted(p);
+
+        void IPluginCallbacks.ProposedTestsRunUpdate(TestRunUpdateParams p) => _manager.TestSink?.RunUpdated(p);
+
+        void IPluginCallbacks.ProposedTestsRunCoverage(TestRunCoverageParams p) => _manager.TestSink?.RunCoverage(p);
+
+        void IPluginCallbacks.ProposedTestsRunEnded(TestRunIdParams p) => _manager.TestSink?.RunEnded(p.RunId);
+
+        void IPluginCallbacks.HostingRegisterProvider(HostingProviderParams p)
+        {
+            _providers[p.ProviderId] = 0;
+            _manager.HostingSink?.ProviderRegistered(p.PluginId, p.ProviderId, new HostingConnection(this));
+        }
+
+        void IPluginCallbacks.HostingUnregisterProvider(HostingProviderParams p)
+        {
+            _providers.TryRemove(p.ProviderId, out _);
+            _manager.HostingSink?.ProviderUnregistered(p.ProviderId);
+        }
+
+        void IPluginCallbacks.HostingDeviceCode(HostingDeviceCodeParams p) => _manager.HostingSink?.DeviceCodeReceived(p);
+
+        void IPluginCallbacks.LanguageModelRegisterProvider(LanguageModelProviderParams p)
+        {
+            _modelProviders[p.ProviderId] = 0;
+            _manager.LanguageModelSink?.ProviderRegistered(p.PluginId, p.ProviderId, new HostingConnection(this));
+        }
+
+        void IPluginCallbacks.LanguageModelUnregisterProvider(LanguageModelProviderParams p)
+        {
+            _modelProviders.TryRemove(p.ProviderId, out _);
+            _manager.LanguageModelSink?.ProviderUnregistered(p.ProviderId);
+        }
+
+        void IPluginCallbacks.LanguageModelChatPart(ChatPartParams p) => _manager.LanguageModelSink?.ChatPart(p);
+
+        void IPluginCallbacks.AiToolRegisterTool(AiToolParams p)
+        {
+            _aiTools[p.Name] = 0;
+            _manager.AiToolSink?.ToolRegistered(p.PluginId, p.Name, new HostingConnection(this));
+        }
+
+        void IPluginCallbacks.AiToolUnregisterTool(AiToolParams p)
+        {
+            _aiTools.TryRemove(p.Name, out _);
+            _manager.AiToolSink?.ToolUnregistered(p.Name);
+        }
+
+        async Task<SecretResult> IPluginCallbacks.HostingSecretsGetAsync(SecretParams p, CancellationToken cancellationToken) => new SecretResult(await Secrets.GetAsync(SecretOwner(p.PluginId), p.Key, cancellationToken).ConfigureAwait(false));
+
+        async Task<EmptyResult> IPluginCallbacks.HostingSecretsStoreAsync(SecretParams p, CancellationToken cancellationToken)
+        {
+            await Secrets.StoreAsync(SecretOwner(p.PluginId), p.Key, p.Value ?? throw new JsonRpcHandlerException(PluginErrorCodes.CommandFailed, "secrets/store needs a value."), cancellationToken).ConfigureAwait(false);
+            return new EmptyResult();
+        }
+
+        async Task<EmptyResult> IPluginCallbacks.HostingSecretsDeleteAsync(SecretParams p, CancellationToken cancellationToken)
+        {
+            await Secrets.DeleteAsync(SecretOwner(p.PluginId), p.Key, cancellationToken).ConfigureAwait(false);
+            return new EmptyResult();
+        }
     }
 }

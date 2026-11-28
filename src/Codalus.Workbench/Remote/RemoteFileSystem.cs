@@ -11,36 +11,36 @@ namespace Codalus.Workbench.Remote;
 /// </summary>
 public sealed class RemoteFileSystem(RemoteConnection connection, RemotePathMap map) : IFileSystemProvider
 {
-    private static readonly RemoteJsonContext Json = RemoteJsonContext.Default;
+
 
     public bool IsRemote => true;
 
     public async Task<FileEntryInfo> StatAsync(string path, CancellationToken cancellationToken)
     {
-        var stat = await Call(path, () => connection.Control.InvokeAsync(RemoteMethods.Stat, new PathParams(map.ToRemote(path)), Json.PathParams, Json.FileStat, cancellationToken)).ConfigureAwait(false);
+        var stat = await Call(path, () => connection.Control.SendAsync(() => connection.Control.Attach<IRemoteServer>().StatAsync(new PathParams(map.ToRemote(path)), cancellationToken), cancellationToken)).ConfigureAwait(false);
         return stat.Exists ? new FileEntryInfo(true, stat.IsDirectory, stat.Size, DateTimeOffset.FromUnixTimeMilliseconds(stat.Modified).UtcDateTime) : FileEntryInfo.Missing;
     }
 
     public async Task<byte[]> ReadAllBytesAsync(string path, CancellationToken cancellationToken) =>
-        (await Call(path, () => connection.Control.InvokeAsync(RemoteMethods.ReadFile, new PathParams(map.ToRemote(path)), Json.PathParams, Json.ReadFileResult, cancellationToken)).ConfigureAwait(false)).Content;
+        (await Call(path, () => connection.Control.SendAsync(() => connection.Control.Attach<IRemoteServer>().ReadFileAsync(new PathParams(map.ToRemote(path)), cancellationToken), cancellationToken)).ConfigureAwait(false)).Content;
 
     public Task WriteAllBytesAsync(string path, byte[] content, CancellationToken cancellationToken) =>
-        Call(path, () => connection.Control.InvokeAsync(RemoteMethods.WriteFile, new WriteFileParams(map.ToRemote(path), content), Json.WriteFileParams, Json.EmptyResult, cancellationToken));
+        Call(path, () => connection.Control.SendAsync(() => connection.Control.Attach<IRemoteServer>().WriteFileAsync(new WriteFileParams(map.ToRemote(path), content), cancellationToken), cancellationToken));
 
     public async Task<IReadOnlyList<FileSystemEntry>> ReadDirectoryAsync(string path, CancellationToken cancellationToken)
     {
-        var result = await Call(path, () => connection.Control.InvokeAsync(RemoteMethods.ReadDirectory, new PathParams(map.ToRemote(path)), Json.PathParams, Json.ReadDirectoryResult, cancellationToken)).ConfigureAwait(false);
+        var result = await Call(path, () => connection.Control.SendAsync(() => connection.Control.Attach<IRemoteServer>().ReadDirectoryAsync(new PathParams(map.ToRemote(path)), cancellationToken), cancellationToken)).ConfigureAwait(false);
         return [.. result.Entries.Select(e => new FileSystemEntry(e.Name, e.IsDirectory, e.Size, DateTimeOffset.FromUnixTimeMilliseconds(e.Modified).UtcDateTime))];
     }
 
     public Task CreateDirectoryAsync(string path, CancellationToken cancellationToken) =>
-        Call(path, () => connection.Control.InvokeAsync(RemoteMethods.CreateDirectory, new PathParams(map.ToRemote(path)), Json.PathParams, Json.EmptyResult, cancellationToken));
+        Call(path, () => connection.Control.SendAsync(() => connection.Control.Attach<IRemoteServer>().CreateDirectoryAsync(new PathParams(map.ToRemote(path)), cancellationToken), cancellationToken));
 
     public Task DeleteAsync(string path, bool recursive, CancellationToken cancellationToken) =>
-        Call(path, () => connection.Control.InvokeAsync(RemoteMethods.Delete, new DeleteParams(map.ToRemote(path), recursive), Json.DeleteParams, Json.EmptyResult, cancellationToken));
+        Call(path, () => connection.Control.SendAsync(() => connection.Control.Attach<IRemoteServer>().DeleteAsync(new DeleteParams(map.ToRemote(path), recursive), cancellationToken), cancellationToken));
 
     public Task RenameAsync(string source, string target, bool overwrite, CancellationToken cancellationToken) =>
-        Call(source, () => connection.Control.InvokeAsync(RemoteMethods.Rename, new RenameParams(map.ToRemote(source), map.ToRemote(target), overwrite), Json.RenameParams, Json.EmptyResult, cancellationToken));
+        Call(source, () => connection.Control.SendAsync(() => connection.Control.Attach<IRemoteServer>().RenameAsync(new RenameParams(map.ToRemote(source), map.ToRemote(target), overwrite), cancellationToken), cancellationToken));
 
     public IDisposable Watch(string path, bool recursive, Action<IReadOnlyList<FileChangeEvent>> changed)
     {

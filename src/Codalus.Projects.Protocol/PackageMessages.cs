@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization;
 
 namespace Codalus.Projects.Protocol;
 
@@ -251,29 +250,3 @@ public static class ToolActions
 public sealed record ToolCommandParams(string Action, string? Id = null, string? Version = null, bool Global = false);
 
 public sealed record ToolCommandResult(bool Succeeded, string Output);
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(EmptyParams))]
-[JsonSerializable(typeof(PackageSearchParams))]
-[JsonSerializable(typeof(PackageSearchResult))]
-[JsonSerializable(typeof(PackageDetailsParams))]
-[JsonSerializable(typeof(PackageDetails))]
-[JsonSerializable(typeof(InstalledPackagesParams))]
-[JsonSerializable(typeof(InstalledPackagesResult))]
-[JsonSerializable(typeof(PackageWhyParams))]
-[JsonSerializable(typeof(PackageWhyResult))]
-[JsonSerializable(typeof(PackageStatusParams))]
-[JsonSerializable(typeof(PackageStatusResult))]
-[JsonSerializable(typeof(PackageInstallParams))]
-[JsonSerializable(typeof(PackageUninstallParams))]
-[JsonSerializable(typeof(PackageEditResult))]
-[JsonSerializable(typeof(PackageSourcesResult))]
-[JsonSerializable(typeof(SetPackageSourcesParams))]
-[JsonSerializable(typeof(EmptyResult))]
-[JsonSerializable(typeof(ToolsResult))]
-[JsonSerializable(typeof(ToolCommandParams))]
-[JsonSerializable(typeof(ToolCommandResult))]
-[JsonSerializable(typeof(PackageSignInParams))]
-[JsonSerializable(typeof(PackageSignInResult))]
-[JsonSerializable(typeof(PackageSignInMessage))]
-public sealed partial class PackageJsonContext : JsonSerializerContext;

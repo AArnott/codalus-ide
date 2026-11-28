@@ -220,6 +220,7 @@
   <Target Name="CodalusWinFormsDesignerFiles">
     <ItemGroup>
       <_CodalusWinFormsDesignerFiles Include="$(MSBuildThisFileDirectory)..\Codalus.WinForms.Designer\bin\$(Configuration)\net8.0-windows\codalus-winformsdesigner.*" />
+      <_CodalusWinFormsDesignerFiles Include="$(MSBuildThisFileDirectory)..\Codalus.WinForms.Designer\bin\$(Configuration)\net8.0-windows\*.dll" Exclude="@(_CodalusWinFormsDesignerFiles)" />
       <!-- #461, ADR 0106: the replacements control libraries' designers load against, in the host's designtools/. -->
       <_CodalusWinFormsDesignTools Include="$(MSBuildThisFileDirectory)..\Codalus.WinForms.Designer\bin\$(Configuration)\net8.0-windows\designtools\*.dll" />
     </ItemGroup>

@@ -78,7 +78,7 @@ public sealed class NetFrameworkTestingTests : IAsyncLifetime
         var policy = new SupervisionPolicy { InitialBackoff = TimeSpan.FromMilliseconds(50) };
         _solutions = new SolutionService(() => Bin("Codalus.Projects.Host", "codalus-buildhost.dll"), policy);
         var registry = new LanguageServiceRegistry();
-        registry.Register(new LanguageServiceDescriptor("csharp", "C#", [".cs"], "C#", () => ProcessLaunchInfo.FromPath(Bin("Codalus.LanguageServices.Host", "codalus-lshost.dll"))));
+        registry.Register(new LanguageServiceDescriptor("csharp", "C#", [".cs"], "C#", () => ProcessLaunchInfo.Host(Bin("Codalus.LanguageServices.Host", "codalus-lshost.dll"))));
         _languages = new LanguageService(registry, _solutions, policy);
         var builds = new BuildService(_solutions, _workbench.Output);
         var debughost = Bin("Codalus.Debugging.Host", "codalus-debughost.dll");
@@ -89,7 +89,7 @@ public sealed class NetFrameworkTestingTests : IAsyncLifetime
         _debug.Output += (_, output) => Record("[debug] " + output.Text.TrimEnd());
         _tests = new TestService();
         _proposed = new WorkbenchProposedApi(_solutions, builds, _debug, _languages);
-        _plugins = new PluginManager(_workbench, _ => ProcessLaunchInfo.FromPath(Bin("Codalus.Plugins.Host", "codalus-pluginhost.dll")), "test", policy)
+        _plugins = new PluginManager(_workbench, _ => ProcessLaunchInfo.Host(Bin("Codalus.Plugins.Host", "codalus-pluginhost.dll")), "test", policy)
         {
             ProposedApi = _proposed,
             TestSink = _tests,

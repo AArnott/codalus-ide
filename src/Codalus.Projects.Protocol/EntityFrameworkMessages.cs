@@ -175,25 +175,10 @@ public sealed record EfIndexInfo(string[] Properties, bool IsUnique, string? Nam
 /// <summary><see cref="Level"/>: <c>info</c>, <c>warn</c>, <c>error</c> or <c>verbose</c>; the command line comes as <c>info</c> with a <c>&gt;</c>.</summary>
 public sealed record EfOutputParams(string Level, string Line);
 
+/// <summary>JSON metadata for the user's dotnet-ef output and model-agent output.</summary>
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(EfTarget))]
-[JsonSerializable(typeof(EfStatusParams))]
-[JsonSerializable(typeof(EfStatusResult))]
-[JsonSerializable(typeof(EfContextsResult))]
 [JsonSerializable(typeof(EfContextItem[]))]
 [JsonSerializable(typeof(EfContextInfoResult))]
-[JsonSerializable(typeof(EfMigrationsResult))]
 [JsonSerializable(typeof(EfMigrationItem[]))]
-[JsonSerializable(typeof(EfAddMigrationParams))]
-[JsonSerializable(typeof(EfFilesResult))]
-[JsonSerializable(typeof(EfRemoveMigrationParams))]
-[JsonSerializable(typeof(EfScriptParams))]
-[JsonSerializable(typeof(EfScriptResult))]
-[JsonSerializable(typeof(EfUpdateDatabaseParams))]
-[JsonSerializable(typeof(EfBundleParams))]
-[JsonSerializable(typeof(EfScaffoldParams))]
-[JsonSerializable(typeof(EfOptimizeParams))]
 [JsonSerializable(typeof(EfModelResult))]
-[JsonSerializable(typeof(EfOutputParams))]
-[JsonSerializable(typeof(EmptyResult))]
 public sealed partial class EntityFrameworkJsonContext : JsonSerializerContext;

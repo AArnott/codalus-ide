@@ -156,7 +156,7 @@ public sealed class ContainerEngineTests : IAsyncLifetime
     public ValueTask InitializeAsync()
     {
         Directory.CreateDirectory(_root);
-        _data = new DataService(() => ProcessLaunchInfo.FromPath(DataHostTests.HostPath), _root, new SecretStorage(new InMemoryCredentialStore(), "Codalus IDE (tests)"));
+        _data = new DataService(() => ProcessLaunchInfo.Host(DataHostTests.HostPath), _root, new SecretStorage(new InMemoryCredentialStore(), "Codalus IDE (tests)"));
         return ValueTask.CompletedTask;
     }
 

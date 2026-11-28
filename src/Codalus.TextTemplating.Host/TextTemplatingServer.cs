@@ -8,7 +8,7 @@ namespace Codalus.TextTemplating.Host;
 /// The T4 host (ADR 0035): runs text templates with Mono.TextTemplating and its in-process Roslyn compiler. Template code
 /// runs here, never in the shell or the build host; the shell starts this process only for trusted folders.
 /// </summary>
-internal sealed class TextTemplatingServer(JsonRpcConnection connection)
+internal sealed class TextTemplatingServer(JsonRpcConnection connection) : ITextTemplatingRpc
 {
     private readonly TaskCompletionSource _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -16,12 +16,7 @@ internal sealed class TextTemplatingServer(JsonRpcConnection connection)
 
     public void Register()
     {
-        var json = TextTemplatingJsonContext.Default;
-        connection.OnRequest(TextTemplatingMethods.Initialize, json.T4InitializeParams, json.T4InitializeResult, (_, _) =>
-            Task.FromResult(new T4InitializeResult("codalus-t4host", typeof(TextTemplatingServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0", TextTemplatingMethods.ProtocolVersion)));
-        connection.OnRequest(TextTemplatingMethods.Transform, json.T4TransformParams, json.T4TransformResult, (p, ct) => TransformAsync(p, ct));
-        connection.OnRequest(TextTemplatingMethods.Shutdown, json.T4Empty, json.T4Empty, (_, _) => Task.FromResult(new T4Empty()));
-        connection.OnNotification(TextTemplatingMethods.Exit, json.T4Empty, _ => _exit.TrySetResult());
+        connection.AddRpcTarget<ITextTemplatingRpc>(this);
     }
 
     internal static async Task<T4TransformResult> TransformAsync(T4TransformParams parameters, CancellationToken cancellationToken)
@@ -81,4 +76,20 @@ internal sealed class TextTemplatingServer(JsonRpcConnection connection)
             var shift = compiled && !string.IsNullOrEmpty(e.FileName) ? 1 : 0;
             return new T4Diagnostic(e.IsWarning, e.ErrorText, string.IsNullOrEmpty(e.FileName) ? template : e.FileName, e.Line + shift, e.Column + shift);
         })];
+
+    Task<T4InitializeResult> ITextTemplatingRpc.InitializeAsync(T4InitializeParams p, CancellationToken cancellationToken)
+    {
+        if (p.ProtocolVersion != TextTemplatingMethods.ProtocolVersion)
+        {
+            throw new JsonRpcHandlerException(JsonRpcConnection.InvalidParams, $"Unsupported text templating protocol {p.ProtocolVersion}; expected {TextTemplatingMethods.ProtocolVersion}.");
+        }
+
+        return Task.FromResult(new T4InitializeResult("codalus-t4host", typeof(TextTemplatingServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0", TextTemplatingMethods.ProtocolVersion));
+    }
+
+    Task<T4TransformResult> ITextTemplatingRpc.TransformAsync(T4TransformParams p, CancellationToken cancellationToken) => TransformAsync(p, cancellationToken);
+
+    Task ITextTemplatingRpc.ShutdownAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    void ITextTemplatingRpc.ExitNotification() => _exit.TrySetResult();
 }

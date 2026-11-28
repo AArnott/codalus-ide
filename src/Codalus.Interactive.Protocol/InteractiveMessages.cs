@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Codalus.LanguageServices.Protocol;
 
 namespace Codalus.Interactive.Protocol;
@@ -10,6 +9,8 @@ namespace Codalus.Interactive.Protocol;
 /// </summary>
 public static class InteractiveMethods
 {
+    public const string ProtocolVersion = "1";
+
     /// <summary>Starts a new script state (references, usings, <c>#load</c> files). Also the first request after a (re)start.</summary>
     public const string Reset = "repl/reset";
 
@@ -38,7 +39,7 @@ public static class InteractiveMethods
 /// <see cref="References"/> are assembly paths (or <c>nuget:Id, Version</c>); <see cref="Usings"/> are namespaces;
 /// <see cref="LoadFiles"/> are <c>.csx</c> files run first, as <c>#load</c> would.
 /// </summary>
-public sealed record ResetParams(string WorkingDirectory, string[] References, string[] Usings, string[] LoadFiles);
+public sealed record ResetParams(string WorkingDirectory, string[] References, string[] Usings, string[] LoadFiles, string ProtocolVersion = InteractiveMethods.ProtocolVersion);
 
 /// <summary><see cref="Errors"/> lists references and load files that failed; the state is usable regardless.</summary>
 public sealed record ResetResult(string Runtime, string[] Errors);
@@ -67,22 +68,3 @@ public sealed record CodePositionParams(string Code, int Position);
 public sealed record ReplCompletionResult(int Start, CompletionItem[] Items);
 
 public sealed record TokensResult(int[] Data);
-
-/// <summary>Source-generated serialization metadata (Native AOT in the shell).</summary>
-[JsonSourceGenerationOptions(
-    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
-    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(ResetParams))]
-[JsonSerializable(typeof(ResetResult))]
-[JsonSerializable(typeof(ExecuteParams))]
-[JsonSerializable(typeof(ExecuteResult))]
-[JsonSerializable(typeof(OutputParams))]
-[JsonSerializable(typeof(CodeParams))]
-[JsonSerializable(typeof(IsCompleteResult))]
-[JsonSerializable(typeof(CodePositionParams))]
-[JsonSerializable(typeof(ReplCompletionResult))]
-[JsonSerializable(typeof(SignatureHelp))]
-[JsonSerializable(typeof(TokensResult))]
-[JsonSerializable(typeof(EmptyObject))]
-[JsonSerializable(typeof(JsonElement))]
-public sealed partial class InteractiveJsonContext : JsonSerializerContext;

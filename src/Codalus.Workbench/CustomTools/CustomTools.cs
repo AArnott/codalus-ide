@@ -54,10 +54,9 @@ public sealed class TextTemplatingService(Func<ProcessLaunchInfo?> launch) : IAs
             var connection = await ConnectionAsync(lost, cancellationToken).ConfigureAwait(false);
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             limit.CancelAfter(TimeSpan.FromMinutes(2));
-            var json = TextTemplatingJsonContext.Default;
             try
             {
-                return await connection.InvokeAsync(TextTemplatingMethods.Transform, parameters, json.T4TransformParams, json.T4TransformResult, limit.Token).ConfigureAwait(false);
+                return await connection.SendAsync(() => connection.Attach<ITextTemplatingRpc>().TransformAsync(parameters, limit.Token), limit.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -103,8 +102,7 @@ public sealed class TextTemplatingService(Func<ProcessLaunchInfo?> launch) : IAs
                 {
                     Initialize = async (connection, _, ct) =>
                     {
-                        var json = TextTemplatingJsonContext.Default;
-                        await connection.InvokeAsync(TextTemplatingMethods.Initialize, new T4InitializeParams(Environment.ProcessId, TextTemplatingMethods.ProtocolVersion), json.T4InitializeParams, json.T4InitializeResult, ct).ConfigureAwait(false);
+                        await connection.SendAsync(() => connection.Attach<ITextTemplatingRpc>().InitializeAsync(new T4InitializeParams(Environment.ProcessId, TextTemplatingMethods.ProtocolVersion), ct), ct).ConfigureAwait(false);
                     },
                 };
                 process.Log += (_, line) => Log?.Invoke(this, line);

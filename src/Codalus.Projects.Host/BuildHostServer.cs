@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization.Metadata;
 using System.Threading.Channels;
 using Codalus.Projects.Protocol;
 using Codalus.Rpc;
@@ -9,7 +8,7 @@ namespace Codalus.Projects.Host;
 /// The build host's side of the protocol (docs/project-protocol.md). One solution session at a time; the shell
 /// starts one host per solution. Notifications to the shell go through one ordered queue.
 /// </summary>
-internal sealed class BuildHostServer : IAsyncDisposable, IHostEvents
+internal sealed class BuildHostServer : IAsyncDisposable, IHostEvents, IProjectsRpc
 {
     private readonly JsonRpcConnection _connection;
     private readonly string _msbuildPath;
@@ -45,201 +44,7 @@ internal sealed class BuildHostServer : IAsyncDisposable, IHostEvents
 
     public void RegisterHandlers()
     {
-        var json = ProjectJsonContext.Default;
-        OnRequest(ProjectMethods.Initialize, json.InitializeParams, json.InitializeResult, (_, _) =>
-        {
-            var version = typeof(BuildHostServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-            var msbuild = typeof(Microsoft.Build.Evaluation.Project).Assembly.GetName().Version?.ToString() ?? "?";
-            return Task.FromResult(new InitializeResult("codalus-buildhost", version, ProjectMethods.ProtocolVersion, msbuild, _msbuildPath, SdkWarning));
-        });
-        OnRequest(ProjectMethods.OpenSolution, json.OpenSolutionParams, json.SolutionInfo, async (p, ct) =>
-        {
-            if (_session is { } previous)
-            {
-                await previous.DisposeAsync().ConfigureAwait(false);
-            }
-
-            _session = new SolutionSession(this, DotnetExecutable) { SdkPath = _msbuildPath, SdkWarning = SdkWarning };
-            return await Guard(() => _session.OpenAsync(p, ct)).ConfigureAwait(false);
-        });
-        OnRequest(ProjectMethods.CloseSolution, json.EmptyParams, json.EmptyResult, async (_, _) =>
-        {
-            if (_session is { } session)
-            {
-                _session = null;
-                await session.DisposeAsync().ConfigureAwait(false);
-            }
-
-            return new EmptyResult();
-        });
-        OnRequest(ProjectMethods.Trust, json.TrustParams, json.EmptyResult, (p, _) => Sync(() => Session.Trust(p.Restore)));
-        OnRequest(ProjectMethods.SetConfiguration, json.SetConfigurationParams, json.EmptyResult, (p, _) => Sync(() => Session.SetConfiguration(p)));
-        OnRequest(ProjectMethods.Reevaluate, json.ProjectPathParams, json.EmptyResult, async (p, _) =>
-        {
-            await Session.ReevaluateAsync([Path.GetFullPath(p.Path)]).ConfigureAwait(false);
-            return new EmptyResult();
-        });
-        OnRequest(ProjectMethods.Restore, json.RestoreParams, json.EmptyResult, (p, _) => Sync(() => Session.StartRestore(p.Path)));
-        OnRequest(ProjectMethods.ListDirectory, json.ListDirectoryParams, json.ListDirectoryResult, (p, _) => Guard(() => Task.FromResult(Session.ListDirectory(p))));
-        OnRequest(ProjectMethods.CreateFile, json.CreateFileParams, json.FileOperationResult, (p, _) => Guard(() => Task.FromResult(Session.CreateFile(p))));
-        OnRequest(ProjectMethods.CreateFolder, json.CreateFolderParams, json.FileOperationResult, (p, _) => Guard(() => Task.FromResult(Session.CreateFolder(p))));
-        OnRequest(ProjectMethods.Rename, json.RenameParams, json.FileOperationResult, (p, ct) => Guard(() => Session.RenameAsync(p, ct)));
-        OnRequest(ProjectMethods.Move, json.MoveParams, json.FileOperationResult, (p, ct) => Guard(() => Session.MoveAsync(p, ct)));
-        OnRequest(ProjectMethods.Delete, json.DeleteParams, json.FileOperationResult, (p, ct) => Guard(() => Session.DeleteAsync(p, ct)));
-        OnRequest(ProjectMethods.AddProject, json.AddProjectParams, json.EmptyResult, (p, ct) => GuardEmpty(() => Session.AddProjectAsync(p, ct)));
-        OnRequest(ProjectMethods.RemoveProject, json.ProjectPathParams, json.EmptyResult, (p, ct) => GuardEmpty(() => Session.RemoveProjectAsync(p, ct)));
-        OnRequest(ProjectMethods.AddSolutionFolder, json.SolutionFolderParams, json.EmptyResult, (p, ct) => GuardEmpty(() => Session.AddFolderAsync(p, ct)));
-        OnRequest(ProjectMethods.RenameSolutionFolder, json.RenameSolutionFolderParams, json.EmptyResult, (p, ct) => GuardEmpty(() => Session.RenameFolderAsync(p, ct)));
-        OnRequest(ProjectMethods.RemoveSolutionFolder, json.RemoveSolutionFolderParams, json.EmptyResult, (p, ct) => GuardEmpty(() => Session.RemoveFolderAsync(p, ct)));
-        OnRequest(ProjectMethods.MoveInSolution, json.MoveInSolutionParams, json.EmptyResult, (p, ct) => GuardEmpty(() => Session.MoveInSolutionAsync(p, ct)));
-        OnRequest(ProjectMethods.AddProjectReference, json.ProjectReferenceParams, json.EmptyResult, (p, _) => Sync(() => Session.AddProjectReference(p)));
-        OnRequest(ProjectMethods.RemoveProjectReference, json.ProjectReferenceParams, json.EmptyResult, (p, _) => Sync(() => Session.RemoveProjectReference(p)));
-        OnRequest(ProjectMethods.SetActiveFramework, json.SetActiveFrameworkParams, json.EmptyResult, (p, _) => Sync(() => Session.SetActiveFramework(p)));
-        OnRequest(ProjectMethods.DesignTimeBuild, json.DesignTimeBuildParams, json.EmptyResult, (p, _) => Sync(() => Session.RequestDesignTimeBuild(p.Path)));
-        OnRequest(ProjectMethods.Build, json.BuildParams, json.BuildResultInfo, async (p, ct) =>
-        {
-            return await Guard(() => Session.BuildAsync(p, this, ct)).ConfigureAwait(false);
-        });
-        OnRequest(ProjectMethods.CancelBuild, json.EmptyParams, json.EmptyResult, (_, _) => Sync(() => _session?.CancelBuild()));
-        OnRequest(ProjectMethods.RunInfo, json.RunInfoParams, json.RunInfo, (p, ct) => Guard(() => Task.Run(() => Session.GetRunInfo(p.Path, p.TargetFramework, ct), ct)));
-        RegisterPackageHandlers();
-        RegisterProjectManagementHandlers();
-        RegisterItemHandlers();
-        RegisterBuildDepthHandlers();
-        RegisterEntityFrameworkHandlers();
-        RegisterWebToolHandlers();
-        OnRequest(ProjectMethods.Shutdown, json.EmptyParams, json.EmptyResult, async (_, _) =>
-        {
-            if (_session is { } session)
-            {
-                _session = null;
-                await session.DisposeAsync().ConfigureAwait(false);
-            }
-
-            return new EmptyResult();
-        });
-        _connection.OnNotification(ProjectMethods.Exit, json.EmptyParams, _ => _exit.TrySetResult());
-    }
-
-    /// <summary>Project properties, references and solution management (ADR 0013).</summary>
-    private void RegisterProjectManagementHandlers()
-    {
-        var json = ProjectManagementJsonContext.Default;
-        OnRequest(ProjectManagementMethods.GetProperties, json.GetPropertiesParams, json.ProjectPropertiesResult, (p, _) => Guard(() => Task.Run(() => Session.GetProperties(p))));
-        OnRequest(ProjectManagementMethods.SetProperty, json.SetPropertyParams, json.SetPropertyResult, (p, _) => Guard(() => Session.SetPropertyAsync(p)));
-        OnRequest(ProjectManagementMethods.AddReference, json.ReferenceEditParams, json.EmptyResult, (p, _) => Sync(() => Session.AddReference(p)));
-        OnRequest(ProjectManagementMethods.RemoveReference, json.ReferenceEditParams, json.EmptyResult, (p, _) => Sync(() => Session.RemoveReference(p)));
-        OnRequest(ProjectManagementMethods.Configurations, json.EmptyParams, json.SolutionConfigurationsResult, (_, _) => Guard(() => Task.Run(Session.GetConfigurations)));
-        OnRequest(ProjectManagementMethods.SetProjectConfiguration, json.SetProjectConfigurationParams, json.EmptyResult, (p, ct) => GuardEmpty(() => Session.SetProjectConfigurationAsync(p, ct)));
-        OnRequest(ProjectManagementMethods.AddConfiguration, json.SolutionConfigurationEditParams, json.EmptyResult, (p, ct) => GuardEmpty(() => Session.AddConfigurationAsync(p, ct)));
-        OnRequest(ProjectManagementMethods.RemoveConfiguration, json.SolutionConfigurationEditParams, json.EmptyResult, (p, ct) => GuardEmpty(() => Session.RemoveConfigurationAsync(p, ct)));
-        OnRequest(ProjectManagementMethods.Dependencies, json.EmptyParams, json.SolutionDependenciesResult, (_, _) => Guard(() => Task.FromResult(Session.GetDependencies())));
-        OnRequest(ProjectManagementMethods.SetDependencies, json.SetDependenciesParams, json.EmptyResult, (p, ct) => GuardEmpty(() => Session.SetDependenciesAsync(p, ct)));
-        OnRequest(ProjectManagementMethods.Unload, json.ProjectPathParams, json.EmptyResult, (p, _) => GuardEmpty(() => Session.UnloadAsync(p.Path)));
-        OnRequest(ProjectManagementMethods.Reload, json.ProjectPathParams, json.EmptyResult, (p, _) => GuardEmpty(() => Session.ReloadAsync(p.Path)));
-        OnRequest(ProjectManagementMethods.SaveFilter, json.SaveFilterParams, json.EmptyResult, (p, _) => Sync(() => Session.SaveFilter(p)));
-        OnRequest(ProjectManagementMethods.SdkInfo, json.EmptyParams, json.SdkInfoResult, (_, ct) => Guard(() => Session.GetSdkInfoAsync(ct)));
-        OnRequest(ProjectManagementMethods.SetGlobalJson, json.SetGlobalJsonParams, json.EmptyResult, (p, _) => Sync(() => Session.SetGlobalJson(p)));
-    }
-
-    /// <summary>Project items, Show All Files, folder mode and item templates (ADR 0033).</summary>
-    private void RegisterBuildDepthHandlers()
-    {
-        var json = BuildDepthJsonContext.Default;
-        OnRequest(BuildDepthMethods.Batch, json.BatchBuildParams, json.BatchBuildResult, async (p, ct) =>
-        {
-            return await Guard(() => Session.BatchBuildAsync(p, this, ct)).ConfigureAwait(false);
-        });
-        OnRequest(BuildDepthMethods.UpToDate, json.UpToDateParams, json.UpToDateResult, (p, ct) => Guard(() => Session.CheckUpToDateAsync(p, ct)));
-        OnRequest(BuildDepthMethods.Timings, json.EmptyParams, json.BuildTimingsResult, (_, _) => Guard(() => Task.FromResult(Session.GetTimings())));
-        OnRequest(BuildDepthMethods.GetBuildEvents, json.BuildEventsParams, json.BuildEventsResult, (p, _) => Guard(() => Task.Run(() => Session.GetBuildEvents(p))));
-        OnRequest(BuildDepthMethods.SetBuildEvents, json.SetBuildEventsParams, json.BuildEventsResult, (p, _) => Guard(() => Session.SetBuildEventsAsync(p)));
-        OnRequest(BuildDepthMethods.OpenBinaryLog, json.OpenBinaryLogParams, json.BinaryLogInfo, (p, ct) => Guard(() => Session.OpenBinaryLogAsync(p, ct)));
-        OnRequest(BuildDepthMethods.BinaryLogChildren, json.BinaryLogChildrenParams, json.BinaryLogChildrenResult, (p, _) => Guard(() => Task.FromResult(Session.BinaryLogChildren(p))));
-        OnRequest(BuildDepthMethods.SearchBinaryLog, json.SearchBinaryLogParams, json.SearchBinaryLogResult, (p, ct) => Guard(() => Session.SearchBinaryLogAsync(p, ct)));
-        OnRequest(BuildDepthMethods.CloseBinaryLog, json.CloseBinaryLogParams, json.EmptyResult, (p, _) => Sync(() => Session.CloseBinaryLog(p)));
-    }
-
-    private void RegisterItemHandlers()
-    {
-        var json = ItemJsonContext.Default;
-        OnRequest(ItemMethods.Get, json.ItemParams, json.ItemInfoResult, (p, _) => Guard(() => Task.Run(() => Session.GetItem(p))));
-        OnRequest(ItemMethods.Set, json.ItemSetParams, json.ItemEditResult, (p, _) => Guard(() => Session.SetItemAsync(p)));
-        OnRequest(ItemMethods.Exclude, json.ItemPathsParams, json.ItemEditResult, (p, _) => Guard(() => Session.ExcludeAsync(p)));
-        OnRequest(ItemMethods.Include, json.ItemPathsParams, json.ItemEditResult, (p, _) => Guard(() => Session.IncludeAsync(p)));
-        OnRequest(ItemMethods.Move, json.MoveItemParams, json.ItemEditResult, (p, _) => Guard(() => Session.MoveItemAsync(p)));
-        OnRequest(ItemMethods.AddExisting, json.AddExistingItemsParams, json.FileOperationResult, (p, _) => Guard(() => Session.AddExistingAsync(p)));
-        OnRequest(ItemMethods.ListTree, json.ListTreeParams, json.ListTreeResult, (p, _) => Guard(() => Task.Run(() => Session.ListTree(p))));
-        OnRequest(ItemMethods.Discover, json.EmptyParams, json.DiscoverProjectsResult, (_, _) => Guard(() => Task.Run(Session.DiscoverProjects)));
-        OnRequest(ItemMethods.SetFolderProjects, json.SetFolderProjectsParams, json.EmptyResult, (p, ct) => GuardEmpty(() => Session.SetFolderProjectsAsync(p, ct)));
-        OnRequest(ItemMethods.Instantiate, json.InstantiateTemplateParams, json.InstantiateTemplateResult, (p, ct) => Guard(() => Session.InstantiateTemplateAsync(p, ct)));
-    }
-
-    /// <summary>EF Core through the user's dotnet-ef and the model agent (ADR 0036).</summary>
-    private void RegisterEntityFrameworkHandlers()
-    {
-        var json = EntityFrameworkJsonContext.Default;
-        OnRequest(EfMethods.Status, json.EfStatusParams, json.EfStatusResult, (p, ct) => Guard(() => Session.EfStatusAsync(p, ct)));
-        OnRequest(EfMethods.Contexts, json.EfTarget, json.EfContextsResult, (p, ct) => Guard(() => Session.EfContextsAsync(p, ct)));
-        OnRequest(EfMethods.ContextInfo, json.EfTarget, json.EfContextInfoResult, (p, ct) => Guard(() => Session.EfContextInfoAsync(p, ct)));
-        OnRequest(EfMethods.Migrations, json.EfTarget, json.EfMigrationsResult, (p, ct) => Guard(() => Session.EfMigrationsAsync(p, ct)));
-        OnRequest(EfMethods.AddMigration, json.EfAddMigrationParams, json.EfFilesResult, (p, ct) => Guard(() => Session.EfAddMigrationAsync(p, ct)));
-        OnRequest(EfMethods.RemoveMigration, json.EfRemoveMigrationParams, json.EfFilesResult, (p, ct) => Guard(() => Session.EfRemoveMigrationAsync(p, ct)));
-        OnRequest(EfMethods.Script, json.EfScriptParams, json.EfScriptResult, (p, ct) => Guard(() => Session.EfScriptAsync(p, ct)));
-        OnRequest(EfMethods.UpdateDatabase, json.EfUpdateDatabaseParams, json.EmptyResult, (p, ct) => Guard(() => Session.EfUpdateDatabaseAsync(p, ct)));
-        OnRequest(EfMethods.Bundle, json.EfBundleParams, json.EfFilesResult, (p, ct) => Guard(() => Session.EfBundleAsync(p, ct)));
-        OnRequest(EfMethods.Scaffold, json.EfScaffoldParams, json.EfFilesResult, (p, ct) => Guard(() => Session.EfScaffoldAsync(p, ct)));
-        OnRequest(EfMethods.Optimize, json.EfOptimizeParams, json.EfFilesResult, (p, ct) => Guard(() => Session.EfOptimizeAsync(p, ct)));
-        OnRequest(EfMethods.Model, json.EfTarget, json.EfModelResult, (p, ct) => Guard(() => Session.EfModelAsync(p, ct)));
-    }
-
-    /// <summary>Scaffolding through the user's dotnet-aspnet-codegenerator, and service references (ADR 0041).</summary>
-    private void RegisterWebToolHandlers()
-    {
-        var json = WebToolsJsonContext.Default;
-        OnRequest(ScaffoldMethods.Status, json.ScaffoldStatusParams, json.ScaffoldStatusResult, (p, ct) => Guard(() => Session.ScaffoldStatusAsync(p, ct)));
-        OnRequest(ScaffoldMethods.Install, json.ScaffoldInstallParams, json.ScaffoldStatusResult, (p, ct) => Guard(() => Session.ScaffoldInstallAsync(p, ct)));
-        OnRequest(ScaffoldMethods.Run, json.ScaffoldRunParams, json.ScaffoldRunResult, (p, ct) => Guard(() => Session.ScaffoldRunAsync(p, ct)));
-        OnRequest(ServiceReferenceMethods.List, json.ServiceReferencesParams, json.ServiceReferencesResult, (p, _) => Guard(() => Task.Run(() => Session.ServiceReferencesOf(p))));
-        OnRequest(ServiceReferenceMethods.Add, json.ServiceReferenceParams, json.ServiceReferenceEditResult, (p, ct) => Guard(() => Session.AddServiceReferenceAsync(p, ct)));
-        OnRequest(ServiceReferenceMethods.Update, json.ServiceReferenceParams, json.ServiceReferenceEditResult, (p, _) => Guard(() => Session.UpdateServiceReferenceAsync(p)));
-        OnRequest(ServiceReferenceMethods.Remove, json.ServiceReferenceRemoveParams, json.ServiceReferenceEditResult, (p, _) => Guard(() => Session.RemoveServiceReferenceAsync(p)));
-
-        // WCF references through the user's dotnet-svcutil (ADR 0069).
-        var wcf = WcfJsonContext.Default;
-        OnRequest(WcfReferenceMethods.Status, wcf.WcfToolStatusParams, wcf.WcfToolStatusResult, (p, ct) => Guard(() => Session.WcfStatusAsync(p, ct)));
-        OnRequest(WcfReferenceMethods.Install, wcf.WcfToolInstallParams, wcf.WcfToolStatusResult, (p, ct) => Guard(() => Session.WcfInstallAsync(p, ct)));
-        OnRequest(WcfReferenceMethods.List, wcf.WcfReferencesParams, wcf.WcfReferencesResult, (p, _) => Guard(() => Task.Run(() => Session.WcfReferencesOf(p))));
-        OnRequest(WcfReferenceMethods.Add, wcf.WcfReferenceParams, wcf.WcfReferenceRunResult, (p, ct) => Guard(() => Session.AddWcfReferenceAsync(p, ct)));
-        OnRequest(WcfReferenceMethods.Update, wcf.WcfReferenceParams, wcf.WcfReferenceRunResult, (p, ct) => Guard(() => Session.UpdateWcfReferenceAsync(p, ct)));
-        OnRequest(WcfReferenceMethods.Remove, wcf.WcfReferenceRemoveParams, wcf.WcfReferencesResult, (p, _) => Guard(() => Session.RemoveWcfReferenceAsync(p)));
-    }
-
-    /// <summary>NuGet packages and .NET tools (ADR 0012).</summary>
-    private void RegisterPackageHandlers()
-    {
-        var json = PackageJsonContext.Default;
-        OnRequest(PackageMethods.Search, json.PackageSearchParams, json.PackageSearchResult, (p, ct) => GuardNuGet(() => Session.NuGet.SearchAsync(p, ct)));
-        OnRequest(PackageMethods.Details, json.PackageDetailsParams, json.PackageDetails, (p, ct) => GuardNuGet(() => Session.NuGet.DetailsAsync(p, ct)));
-        OnRequest(PackageMethods.Status, json.PackageStatusParams, json.PackageStatusResult, (p, ct) => GuardNuGet(() => Session.NuGet.StatusAsync(p, ct)));
-        OnRequest(PackageMethods.Installed, json.InstalledPackagesParams, json.InstalledPackagesResult, (p, ct) => Guard(() => Session.InstalledPackagesAsync(p, ct)));
-        OnRequest(PackageMethods.Why, json.PackageWhyParams, json.PackageWhyResult, (p, _) => Guard(() => Task.Run(() => Session.WhyPackage(p))));
-        OnRequest(PackageMethods.Install, json.PackageInstallParams, json.PackageEditResult, (p, ct) => Guard(() => Session.InstallPackageAsync(p, ct)));
-        OnRequest(PackageMethods.Uninstall, json.PackageUninstallParams, json.PackageEditResult, (p, ct) => Guard(() => Session.UninstallPackageAsync(p, ct)));
-        OnRequest(PackageMethods.Sources, json.EmptyParams, json.PackageSourcesResult, (_, _) => GuardNuGet(() => Task.FromResult(Session.NuGet.GetSources())));
-        OnRequest(PackageMethods.SetSources, json.SetPackageSourcesParams, json.EmptyResult, (p, _) => GuardNuGet(() =>
-        {
-            Session.NuGet.SetSources(p);
-            return Task.FromResult(new EmptyResult());
-        }));
-        OnRequest(PackageMethods.SignIn, json.PackageSignInParams, json.PackageSignInResult, (p, ct) => GuardNuGet(() =>
-            Session.NuGet.SignInAsync(p, message => Post(PackageMethods.SignInMessage, new PackageSignInMessage(p.Source, message), json.PackageSignInMessage), ct)));
-        OnRequest(PackageMethods.Tools, json.EmptyParams, json.ToolsResult, (_, ct) => Guard(() => Session.Tools.ListAsync(ct)));
-        OnRequest(PackageMethods.ToolCommand, json.ToolCommandParams, json.ToolCommandResult, async (p, ct) =>
-        {
-            var (succeeded, output) = await Guard(() => Session.Tools.RunActionAsync(p, ct)).ConfigureAwait(false);
-            return new ToolCommandResult(succeeded, output);
-        });
+        _connection.AddRpcTarget<IProjectsRpc>(this);
     }
 
     /// <summary>
@@ -304,31 +109,31 @@ internal sealed class BuildHostServer : IAsyncDisposable, IHostEvents
 
     // ------------------------------------------------------------------ events to the shell
 
-    public Task SolutionChangedAsync(SolutionInfo solution) => Post(ProjectMethods.SolutionChanged, solution, ProjectJsonContext.Default.SolutionInfo);
+    public Task SolutionChangedAsync(SolutionInfo solution) => Post(rpc => rpc.SolutionChanged(solution));
 
-    public Task ProjectEvaluatedAsync(ProjectInfo project) => Post(ProjectMethods.ProjectEvaluated, project, ProjectJsonContext.Default.ProjectInfo);
+    public Task ProjectEvaluatedAsync(ProjectInfo project) => Post(rpc => rpc.ProjectEvaluated(project));
 
-    public Task ProgressAsync(EvaluationProgressParams progress) => Post(ProjectMethods.EvaluationProgress, progress, ProjectJsonContext.Default.EvaluationProgressParams);
+    public Task ProgressAsync(EvaluationProgressParams progress) => Post(rpc => rpc.EvaluationProgress(progress));
 
-    public Task RestoreOutputAsync(string line) => Post(ProjectMethods.RestoreOutput, new RestoreOutputParams(line), ProjectJsonContext.Default.RestoreOutputParams);
+    public Task RestoreOutputAsync(string line) => Post(rpc => rpc.RestoreOutput(new RestoreOutputParams(line)));
 
-    public Task RestoreStateAsync(string state, string? message) => Post(ProjectMethods.RestoreState, new RestoreStateParams(state, message), ProjectJsonContext.Default.RestoreStateParams);
+    public Task RestoreStateAsync(string state, string? message) => Post(rpc => rpc.RestoreState(new RestoreStateParams(state, message)));
 
-    public Task CompilerInputsAsync(CompilerInputsInfo inputs) => Post(ProjectMethods.CompilerInputs, inputs, ProjectJsonContext.Default.CompilerInputsInfo);
+    public Task CompilerInputsAsync(CompilerInputsInfo inputs) => Post(rpc => rpc.CompilerInputs(inputs));
 
-    public Task DesignTimeProgressAsync(DesignTimeProgressParams progress) => Post(ProjectMethods.DesignTimeProgress, progress, ProjectJsonContext.Default.DesignTimeProgressParams);
+    public Task DesignTimeProgressAsync(DesignTimeProgressParams progress) => Post(rpc => rpc.DesignTimeProgress(progress));
 
-    public Task FilesChangedAsync(FilesChangedParams changes) => Post(ItemMethods.FilesChanged, changes, ItemJsonContext.Default.FilesChangedParams);
+    public Task FilesChangedAsync(FilesChangedParams changes) => Post(rpc => rpc.ItemFilesChanged(changes));
 
-    public Task BuildOutputAsync(string line) => Post(ProjectMethods.BuildOutput, new BuildOutputParams(line), ProjectJsonContext.Default.BuildOutputParams);
+    public Task BuildOutputAsync(string line) => Post(rpc => rpc.BuildOutput(new BuildOutputParams(line)));
 
-    public Task BuildDiagnosticAsync(BuildDiagnosticInfo diagnostic) => Post(ProjectMethods.BuildDiagnostic, diagnostic, ProjectJsonContext.Default.BuildDiagnosticInfo);
+    public Task BuildDiagnosticAsync(BuildDiagnosticInfo diagnostic) => Post(rpc => rpc.BuildDiagnostic(diagnostic));
 
-    public Task EfOutputAsync(EfOutputParams output) => Post(EfMethods.Output, output, EntityFrameworkJsonContext.Default.EfOutputParams);
+    public Task EfOutputAsync(EfOutputParams output) => Post(rpc => rpc.EfOutput(output));
 
-    public Task ScaffoldOutputAsync(ScaffoldOutputParams output) => Post(ScaffoldMethods.Output, output, WebToolsJsonContext.Default.ScaffoldOutputParams);
+    public Task ScaffoldOutputAsync(ScaffoldOutputParams output) => Post(rpc => rpc.ScaffoldOutput(output));
 
-    public Task WcfOutputAsync(ScaffoldOutputParams output) => Post(WcfReferenceMethods.Output, output, WcfJsonContext.Default.ScaffoldOutputParams);
+    public Task WcfOutputAsync(ScaffoldOutputParams output) => Post(rpc => rpc.WcfReferenceOutput(output));
 
     /// <summary>
     /// Registers a request whose response is sent after the notifications queued before it, error or not. Notifications
@@ -336,18 +141,29 @@ internal sealed class BuildHostServer : IAsyncDisposable, IHostEvents
     /// the project it had evaluated, and Solution Explorer showed the old items until then (macOS CI, PR #75). Builds
     /// flushed their output this way; every request does now, as the shell's <c>SolutionService.RequestAsync</c> expects.
     /// </summary>
-    private void OnRequest<TParams, TResult>(string method, JsonTypeInfo<TParams> paramsInfo, JsonTypeInfo<TResult> resultInfo, Func<TParams, CancellationToken, Task<TResult>> handler) =>
-        _connection.OnRequest(method, paramsInfo, resultInfo, async (parameters, cancellationToken) =>
+    private async Task<TResult> CompleteRequestAsync<TResult>(Func<Task<TResult>> handler)
+    {
+        try
         {
-            try
-            {
-                return await handler(parameters, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                await FlushAsync().ConfigureAwait(false);
-            }
-        });
+            return await _connection.HandleRequestAsync(handler).ConfigureAwait(false);
+        }
+        finally
+        {
+            await FlushAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task CompleteRequestAsync(Func<Task> handler)
+    {
+        try
+        {
+            await handler().ConfigureAwait(false);
+        }
+        finally
+        {
+            await FlushAsync().ConfigureAwait(false);
+        }
+    }
 
     /// <summary>
     /// Completes once every notification queued so far has been sent (a response must not overtake them), or once the
@@ -368,11 +184,11 @@ internal sealed class BuildHostServer : IAsyncDisposable, IHostEvents
         await Task.WhenAny(sent.Task, _outgoingLoop).ConfigureAwait(false);
     }
 
-    public Task LogAsync(string level, string message) => Post(ProjectMethods.Log, new LogParams(level, message), ProjectJsonContext.Default.LogParams);
+    public Task LogAsync(string level, string message) => Post(rpc => rpc.Log(new LogParams(level, message)));
 
-    private Task Post<T>(string method, T parameters, JsonTypeInfo<T> info)
+    private Task Post(Action<IProjectsCallbacks> notification)
     {
-        _outgoing.Writer.TryWrite(() => _connection.NotifyAsync(method, parameters, info, CancellationToken.None));
+        _outgoing.Writer.TryWrite(() => _connection.SendAsync(() => notification(_connection.Attach<IProjectsCallbacks>())));
         return Task.CompletedTask;
     }
 
@@ -401,4 +217,257 @@ internal sealed class BuildHostServer : IAsyncDisposable, IHostEvents
         _outgoing.Writer.TryComplete();
         await _outgoingLoop.ConfigureAwait(false);
     }
+
+    Task<InitializeResult> IProjectsRpc.InitializeAsync(InitializeParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() =>
+    {
+        if (p.ProtocolVersion != ProjectMethods.ProtocolVersion)
+        {
+            throw new JsonRpcHandlerException(JsonRpcConnection.InvalidParams, $"Unsupported project protocol {p.ProtocolVersion}; expected {ProjectMethods.ProtocolVersion}.");
+        }
+        var version = typeof(BuildHostServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+        var msbuild = typeof(Microsoft.Build.Evaluation.Project).Assembly.GetName().Version?.ToString() ?? "?";
+        return Task.FromResult(new InitializeResult("codalus-buildhost", version, ProjectMethods.ProtocolVersion, msbuild, _msbuildPath, SdkWarning));
+    });
+
+    Task<SolutionInfo> IProjectsRpc.OpenSolutionAsync(OpenSolutionParams p, CancellationToken cancellationToken) => CompleteRequestAsync(async () =>
+    {
+        if (_session is { } previous)
+        {
+            await previous.DisposeAsync().ConfigureAwait(false);
+        }
+
+        _session = new SolutionSession(this, DotnetExecutable) { SdkPath = _msbuildPath, SdkWarning = SdkWarning };
+        return await Guard(() => _session.OpenAsync(p, cancellationToken)).ConfigureAwait(false);
+    });
+
+    Task<EmptyResult> IProjectsRpc.CloseSolutionAsync(EmptyParams p, CancellationToken cancellationToken) => CompleteRequestAsync(async () =>
+    {
+        if (_session is { } session)
+        {
+            _session = null;
+            await session.DisposeAsync().ConfigureAwait(false);
+        }
+
+        return new EmptyResult();
+    });
+
+    Task<EmptyResult> IProjectsRpc.TrustAsync(TrustParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Sync(() => Session.Trust(p.Restore)));
+
+    Task<EmptyResult> IProjectsRpc.SetConfigurationAsync(SetConfigurationParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Sync(() => Session.SetConfiguration(p)));
+
+    Task<EmptyResult> IProjectsRpc.ReevaluateAsync(ProjectPathParams p, CancellationToken cancellationToken) => CompleteRequestAsync(async () =>
+    {
+        await Session.ReevaluateAsync([Path.GetFullPath(p.Path)]).ConfigureAwait(false);
+        return new EmptyResult();
+    });
+
+    Task<EmptyResult> IProjectsRpc.RestoreAsync(RestoreParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Sync(() => Session.StartRestore(p.Path)));
+
+    Task<ListDirectoryResult> IProjectsRpc.ListDirectoryAsync(ListDirectoryParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.FromResult(Session.ListDirectory(p))));
+
+    Task<FileOperationResult> IProjectsRpc.CreateFileAsync(CreateFileParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.FromResult(Session.CreateFile(p))));
+
+    Task<FileOperationResult> IProjectsRpc.CreateFolderAsync(CreateFolderParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.FromResult(Session.CreateFolder(p))));
+
+    Task<FileOperationResult> IProjectsRpc.RenameAsync(RenameParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.RenameAsync(p, cancellationToken)));
+
+    Task<FileOperationResult> IProjectsRpc.MoveAsync(MoveParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.MoveAsync(p, cancellationToken)));
+
+    Task<FileOperationResult> IProjectsRpc.DeleteAsync(DeleteParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.DeleteAsync(p, cancellationToken)));
+
+    Task<EmptyResult> IProjectsRpc.AddProjectAsync(AddProjectParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardEmpty(() => Session.AddProjectAsync(p, cancellationToken)));
+
+    Task<EmptyResult> IProjectsRpc.RemoveProjectAsync(ProjectPathParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardEmpty(() => Session.RemoveProjectAsync(p, cancellationToken)));
+
+    Task<EmptyResult> IProjectsRpc.AddSolutionFolderAsync(SolutionFolderParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardEmpty(() => Session.AddFolderAsync(p, cancellationToken)));
+
+    Task<EmptyResult> IProjectsRpc.RenameSolutionFolderAsync(RenameSolutionFolderParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardEmpty(() => Session.RenameFolderAsync(p, cancellationToken)));
+
+    Task<EmptyResult> IProjectsRpc.RemoveSolutionFolderAsync(RemoveSolutionFolderParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardEmpty(() => Session.RemoveFolderAsync(p, cancellationToken)));
+
+    Task<EmptyResult> IProjectsRpc.MoveInSolutionAsync(MoveInSolutionParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardEmpty(() => Session.MoveInSolutionAsync(p, cancellationToken)));
+
+    Task<EmptyResult> IProjectsRpc.AddProjectReferenceAsync(ProjectReferenceParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Sync(() => Session.AddProjectReference(p)));
+
+    Task<EmptyResult> IProjectsRpc.RemoveProjectReferenceAsync(ProjectReferenceParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Sync(() => Session.RemoveProjectReference(p)));
+
+    Task<EmptyResult> IProjectsRpc.SetActiveFrameworkAsync(SetActiveFrameworkParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Sync(() => Session.SetActiveFramework(p)));
+
+    Task<EmptyResult> IProjectsRpc.DesignTimeBuildAsync(DesignTimeBuildParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Sync(() => Session.RequestDesignTimeBuild(p.Path)));
+
+    Task<BuildResultInfo> IProjectsRpc.BuildAsync(BuildParams p, CancellationToken cancellationToken) => CompleteRequestAsync(async () =>
+    {
+        return await Guard(() => Session.BuildAsync(p, this, cancellationToken)).ConfigureAwait(false);
+    });
+
+    Task<EmptyResult> IProjectsRpc.CancelBuildAsync(EmptyParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Sync(() => _session?.CancelBuild()));
+
+    Task<RunInfo> IProjectsRpc.RunInfoAsync(RunInfoParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.Run(() => Session.GetRunInfo(p.Path, p.TargetFramework, cancellationToken), cancellationToken)));
+
+    Task IProjectsRpc.ShutdownAsync(CancellationToken cancellationToken) => CompleteRequestAsync(async () =>
+    {
+        if (_session is { } session)
+        {
+            _session = null;
+            await session.DisposeAsync().ConfigureAwait(false);
+        }
+
+        return;
+    });
+
+    void IProjectsRpc.ExitNotification() => _exit.TrySetResult();
+
+    Task<ProjectPropertiesResult> IProjectsRpc.ProjectManagementGetPropertiesAsync(GetPropertiesParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.Run(() => Session.GetProperties(p))));
+
+    Task<SetPropertyResult> IProjectsRpc.ProjectManagementSetPropertyAsync(SetPropertyParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.SetPropertyAsync(p)));
+
+    Task<EmptyResult> IProjectsRpc.ProjectManagementAddReferenceAsync(ReferenceEditParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Sync(() => Session.AddReference(p)));
+
+    Task<EmptyResult> IProjectsRpc.ProjectManagementRemoveReferenceAsync(ReferenceEditParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Sync(() => Session.RemoveReference(p)));
+
+    Task<SolutionConfigurationsResult> IProjectsRpc.ProjectManagementConfigurationsAsync(EmptyParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.Run(Session.GetConfigurations)));
+
+    Task<EmptyResult> IProjectsRpc.ProjectManagementSetProjectConfigurationAsync(SetProjectConfigurationParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardEmpty(() => Session.SetProjectConfigurationAsync(p, cancellationToken)));
+
+    Task<EmptyResult> IProjectsRpc.ProjectManagementAddConfigurationAsync(SolutionConfigurationEditParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardEmpty(() => Session.AddConfigurationAsync(p, cancellationToken)));
+
+    Task<EmptyResult> IProjectsRpc.ProjectManagementRemoveConfigurationAsync(SolutionConfigurationEditParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardEmpty(() => Session.RemoveConfigurationAsync(p, cancellationToken)));
+
+    Task<SolutionDependenciesResult> IProjectsRpc.ProjectManagementDependenciesAsync(EmptyParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.FromResult(Session.GetDependencies())));
+
+    Task<EmptyResult> IProjectsRpc.ProjectManagementSetDependenciesAsync(SetDependenciesParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardEmpty(() => Session.SetDependenciesAsync(p, cancellationToken)));
+
+    Task<EmptyResult> IProjectsRpc.ProjectManagementUnloadAsync(ProjectPathParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardEmpty(() => Session.UnloadAsync(p.Path)));
+
+    Task<EmptyResult> IProjectsRpc.ProjectManagementReloadAsync(ProjectPathParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardEmpty(() => Session.ReloadAsync(p.Path)));
+
+    Task<EmptyResult> IProjectsRpc.ProjectManagementSaveFilterAsync(SaveFilterParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Sync(() => Session.SaveFilter(p)));
+
+    Task<SdkInfoResult> IProjectsRpc.ProjectManagementSdkInfoAsync(EmptyParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.GetSdkInfoAsync(cancellationToken)));
+
+    Task<EmptyResult> IProjectsRpc.ProjectManagementSetGlobalJsonAsync(SetGlobalJsonParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Sync(() => Session.SetGlobalJson(p)));
+
+    Task<BatchBuildResult> IProjectsRpc.BuildDepthBatchAsync(BatchBuildParams p, CancellationToken cancellationToken) => CompleteRequestAsync(async () =>
+    {
+        return await Guard(() => Session.BatchBuildAsync(p, this, cancellationToken)).ConfigureAwait(false);
+    });
+
+    Task<UpToDateResult> IProjectsRpc.BuildDepthUpToDateAsync(UpToDateParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.CheckUpToDateAsync(p, cancellationToken)));
+
+    Task<BuildTimingsResult> IProjectsRpc.BuildDepthTimingsAsync(EmptyParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.FromResult(Session.GetTimings())));
+
+    Task<BuildEventsResult> IProjectsRpc.BuildDepthGetBuildEventsAsync(BuildEventsParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.Run(() => Session.GetBuildEvents(p))));
+
+    Task<BuildEventsResult> IProjectsRpc.BuildDepthSetBuildEventsAsync(SetBuildEventsParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.SetBuildEventsAsync(p)));
+
+    Task<BinaryLogInfo> IProjectsRpc.BuildDepthOpenBinaryLogAsync(OpenBinaryLogParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.OpenBinaryLogAsync(p, cancellationToken)));
+
+    Task<BinaryLogChildrenResult> IProjectsRpc.BuildDepthBinaryLogChildrenAsync(BinaryLogChildrenParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.FromResult(Session.BinaryLogChildren(p))));
+
+    Task<SearchBinaryLogResult> IProjectsRpc.BuildDepthSearchBinaryLogAsync(SearchBinaryLogParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.SearchBinaryLogAsync(p, cancellationToken)));
+
+    Task<EmptyResult> IProjectsRpc.BuildDepthCloseBinaryLogAsync(CloseBinaryLogParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Sync(() => Session.CloseBinaryLog(p)));
+
+    Task<ItemInfoResult> IProjectsRpc.ItemGetAsync(ItemParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.Run(() => Session.GetItem(p))));
+
+    Task<ItemEditResult> IProjectsRpc.ItemSetAsync(ItemSetParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.SetItemAsync(p)));
+
+    Task<ItemEditResult> IProjectsRpc.ItemExcludeAsync(ItemPathsParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.ExcludeAsync(p)));
+
+    Task<ItemEditResult> IProjectsRpc.ItemIncludeAsync(ItemPathsParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.IncludeAsync(p)));
+
+    Task<ItemEditResult> IProjectsRpc.ItemMoveAsync(MoveItemParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.MoveItemAsync(p)));
+
+    Task<FileOperationResult> IProjectsRpc.ItemAddExistingAsync(AddExistingItemsParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.AddExistingAsync(p)));
+
+    Task<ListTreeResult> IProjectsRpc.ItemListTreeAsync(ListTreeParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.Run(() => Session.ListTree(p))));
+
+    Task<DiscoverProjectsResult> IProjectsRpc.ItemDiscoverAsync(EmptyParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.Run(Session.DiscoverProjects)));
+
+    Task<EmptyResult> IProjectsRpc.ItemSetFolderProjectsAsync(SetFolderProjectsParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardEmpty(() => Session.SetFolderProjectsAsync(p, cancellationToken)));
+
+    Task<InstantiateTemplateResult> IProjectsRpc.ItemInstantiateAsync(InstantiateTemplateParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.InstantiateTemplateAsync(p, cancellationToken)));
+
+    Task<EfStatusResult> IProjectsRpc.EfStatusAsync(EfStatusParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.EfStatusAsync(p, cancellationToken)));
+
+    Task<EfContextsResult> IProjectsRpc.EfContextsAsync(EfTarget p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.EfContextsAsync(p, cancellationToken)));
+
+    Task<EfContextInfoResult> IProjectsRpc.EfContextInfoAsync(EfTarget p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.EfContextInfoAsync(p, cancellationToken)));
+
+    Task<EfMigrationsResult> IProjectsRpc.EfMigrationsAsync(EfTarget p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.EfMigrationsAsync(p, cancellationToken)));
+
+    Task<EfFilesResult> IProjectsRpc.EfAddMigrationAsync(EfAddMigrationParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.EfAddMigrationAsync(p, cancellationToken)));
+
+    Task<EfFilesResult> IProjectsRpc.EfRemoveMigrationAsync(EfRemoveMigrationParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.EfRemoveMigrationAsync(p, cancellationToken)));
+
+    Task<EfScriptResult> IProjectsRpc.EfScriptAsync(EfScriptParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.EfScriptAsync(p, cancellationToken)));
+
+    Task<EmptyResult> IProjectsRpc.EfUpdateDatabaseAsync(EfUpdateDatabaseParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.EfUpdateDatabaseAsync(p, cancellationToken)));
+
+    Task<EfFilesResult> IProjectsRpc.EfBundleAsync(EfBundleParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.EfBundleAsync(p, cancellationToken)));
+
+    Task<EfFilesResult> IProjectsRpc.EfScaffoldAsync(EfScaffoldParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.EfScaffoldAsync(p, cancellationToken)));
+
+    Task<EfFilesResult> IProjectsRpc.EfOptimizeAsync(EfOptimizeParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.EfOptimizeAsync(p, cancellationToken)));
+
+    Task<EfModelResult> IProjectsRpc.EfModelAsync(EfTarget p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.EfModelAsync(p, cancellationToken)));
+
+    Task<ScaffoldStatusResult> IProjectsRpc.ScaffoldStatusAsync(ScaffoldStatusParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.ScaffoldStatusAsync(p, cancellationToken)));
+
+    Task<ScaffoldStatusResult> IProjectsRpc.ScaffoldInstallAsync(ScaffoldInstallParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.ScaffoldInstallAsync(p, cancellationToken)));
+
+    Task<ScaffoldRunResult> IProjectsRpc.ScaffoldRunAsync(ScaffoldRunParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.ScaffoldRunAsync(p, cancellationToken)));
+
+    Task<ServiceReferencesResult> IProjectsRpc.ServiceReferenceListAsync(ServiceReferencesParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.Run(() => Session.ServiceReferencesOf(p))));
+
+    Task<ServiceReferenceEditResult> IProjectsRpc.ServiceReferenceAddAsync(ServiceReferenceParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.AddServiceReferenceAsync(p, cancellationToken)));
+
+    Task<ServiceReferenceEditResult> IProjectsRpc.ServiceReferenceUpdateAsync(ServiceReferenceParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.UpdateServiceReferenceAsync(p)));
+
+    Task<ServiceReferenceEditResult> IProjectsRpc.ServiceReferenceRemoveAsync(ServiceReferenceRemoveParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.RemoveServiceReferenceAsync(p)));
+
+    Task<WcfToolStatusResult> IProjectsRpc.WcfReferenceStatusAsync(WcfToolStatusParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.WcfStatusAsync(p, cancellationToken)));
+
+    Task<WcfToolStatusResult> IProjectsRpc.WcfReferenceInstallAsync(WcfToolInstallParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.WcfInstallAsync(p, cancellationToken)));
+
+    Task<WcfReferencesResult> IProjectsRpc.WcfReferenceListAsync(WcfReferencesParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.Run(() => Session.WcfReferencesOf(p))));
+
+    Task<WcfReferenceRunResult> IProjectsRpc.WcfReferenceAddAsync(WcfReferenceParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.AddWcfReferenceAsync(p, cancellationToken)));
+
+    Task<WcfReferenceRunResult> IProjectsRpc.WcfReferenceUpdateAsync(WcfReferenceParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.UpdateWcfReferenceAsync(p, cancellationToken)));
+
+    Task<WcfReferencesResult> IProjectsRpc.WcfReferenceRemoveAsync(WcfReferenceRemoveParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.RemoveWcfReferenceAsync(p)));
+
+    Task<PackageSearchResult> IProjectsRpc.PackageSearchAsync(PackageSearchParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardNuGet(() => Session.NuGet.SearchAsync(p, cancellationToken)));
+
+    Task<PackageDetails> IProjectsRpc.PackageDetailsAsync(PackageDetailsParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardNuGet(() => Session.NuGet.DetailsAsync(p, cancellationToken)));
+
+    Task<PackageStatusResult> IProjectsRpc.PackageStatusAsync(PackageStatusParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardNuGet(() => Session.NuGet.StatusAsync(p, cancellationToken)));
+
+    Task<InstalledPackagesResult> IProjectsRpc.PackageInstalledAsync(InstalledPackagesParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.InstalledPackagesAsync(p, cancellationToken)));
+
+    Task<PackageWhyResult> IProjectsRpc.PackageWhyAsync(PackageWhyParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Task.Run(() => Session.WhyPackage(p))));
+
+    Task<PackageEditResult> IProjectsRpc.PackageInstallAsync(PackageInstallParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.InstallPackageAsync(p, cancellationToken)));
+
+    Task<PackageEditResult> IProjectsRpc.PackageUninstallAsync(PackageUninstallParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.UninstallPackageAsync(p, cancellationToken)));
+
+    Task<PackageSourcesResult> IProjectsRpc.PackageSourcesAsync(EmptyParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardNuGet(() => Task.FromResult(Session.NuGet.GetSources())));
+
+    Task<EmptyResult> IProjectsRpc.PackageSetSourcesAsync(SetPackageSourcesParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardNuGet(() =>
+        {
+            Session.NuGet.SetSources(p);
+            return Task.FromResult(new EmptyResult());
+        }));
+
+    Task<PackageSignInResult> IProjectsRpc.PackageSignInAsync(PackageSignInParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => GuardNuGet(() =>
+            Session.NuGet.SignInAsync(p, message => Post(rpc => rpc.PackageSignInMessage(new PackageSignInMessage(p.Source, message))), cancellationToken)));
+
+    Task<ToolsResult> IProjectsRpc.PackageToolsAsync(EmptyParams p, CancellationToken cancellationToken) => CompleteRequestAsync(() => Guard(() => Session.Tools.ListAsync(cancellationToken)));
+
+    Task<ToolCommandResult> IProjectsRpc.PackageToolCommandAsync(ToolCommandParams p, CancellationToken cancellationToken) => CompleteRequestAsync(async () =>
+    {
+        var (succeeded, output) = await Guard(() => Session.Tools.RunActionAsync(p, cancellationToken)).ConfigureAwait(false);
+        return new ToolCommandResult(succeeded, output);
+    });
 }

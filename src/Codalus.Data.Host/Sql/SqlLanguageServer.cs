@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using Codalus.Data.Protocol;
 using Codalus.LanguageServices.Protocol;
 using Codalus.Markup.Host;
 using Codalus.Rpc;
@@ -10,7 +11,7 @@ namespace Codalus.Data.Host.Sql;
 /// The SQL language server (ADR 0038), <c>codalus-datahost --lsp</c>: completion and hover from the schema the shell
 /// sends (<c>codalus/sql/context</c>), T-SQL diagnostics and formatting through ScriptDom.
 /// </summary>
-internal sealed class SqlLanguageServer
+internal sealed class SqlLanguageServer : IMarkupLanguageServerRpc, ISqlLanguageServerRpc
 {
     private static readonly TimeSpan s_debounce = TimeSpan.FromMilliseconds(300);
 
@@ -26,8 +27,12 @@ internal sealed class SqlLanguageServer
 
     public void Register()
     {
-        var json = ProtocolJsonContext.Default;
-        _connection.OnRequest(Methods.Initialize, json.InitializeParams, json.InitializeResult, (_, _) => Task.FromResult(new InitializeResult(
+        _connection.AddRpcTarget<IMarkupLanguageServerRpc>(this);
+        _connection.AddRpcTarget<ISqlLanguageServerRpc>(this);
+    }
+
+    Task<InitializeResult> ILanguageServerLifecycleRpc.InitializeAsync(InitializeParams parameters, CancellationToken cancellationToken) =>
+        Task.FromResult(new InitializeResult(
             new ServerCapabilities
             {
                 TextDocumentSync = TextDocumentSyncKind.Incremental,
@@ -35,56 +40,70 @@ internal sealed class SqlLanguageServer
                 HoverProvider = true,
                 DocumentFormattingProvider = true,
             },
-            new ServerInfo("codalus-datahost (SQL)", typeof(SqlLanguageServer).Assembly.GetName().Version?.ToString(3)))));
-        _connection.OnNotification(Methods.Initialized, json.EmptyObject, _ => { });
-        _connection.OnRequest(Methods.Shutdown, (_, _) => Task.FromResult<JsonElement?>(null));
-        _connection.OnNotification(Methods.Exit, json.EmptyObject, _ => _exit.TrySetResult());
-        _connection.OnNotification(Methods.DidChangeConfiguration, json.DidChangeConfigurationParams, _ => { });
-        _connection.OnNotification(Methods.DidOpen, json.DidOpenTextDocumentParams, p => Schedule(_documents.Open(p.TextDocument), TimeSpan.Zero));
-        _connection.OnNotification(Methods.DidChange, json.DidChangeTextDocumentParams, p =>
-        {
-            if (_documents.Change(p.TextDocument.Uri, p.TextDocument.Version, p.ContentChanges) is { } document)
-            {
-                Schedule(document, s_debounce);
-            }
-        });
-        _connection.OnNotification(Methods.DidClose, json.DidCloseTextDocumentParams, p =>
-        {
-            _documents.Close(p.TextDocument.Uri);
-            _contexts.TryRemove(p.TextDocument.Uri, out _);
-            _ = Publish(p.TextDocument.Uri, null, []);
-        });
-        _connection.OnNotification(Methods.DidSave, json.DidSaveTextDocumentParams, _ => { });
-        _connection.OnNotification(Methods.SqlContext, json.SqlContextParams, p =>
-        {
-            _contexts[p.Uri] = p;
-            if (_documents.Get(p.Uri) is { } document)
-            {
-                Schedule(document, TimeSpan.Zero);
-            }
-        });
-        _connection.OnRequest(Methods.Completion, json.CompletionParams, json.CompletionList, (p, _) =>
-            Task.FromResult(_documents.Get(p.TextDocument.Uri) is { } document
-                ? SqlCompletion.Complete(document.Text, document.OffsetAt(p.Position), _contexts.GetValueOrDefault(document.Uri))
-                : new CompletionList(false, [])));
-        _connection.OnRequest(Methods.Hover, (raw, _) =>
-        {
-            var p = raw.Deserialize(json.TextDocumentPositionParams);
-            var hover = p is not null && _documents.Get(p.TextDocument.Uri) is { } document
-                ? SqlCompletion.Hover(document.Text, document.OffsetAt(p.Position), _contexts.GetValueOrDefault(document.Uri))
-                : null;
-            return Task.FromResult<JsonElement?>(hover is null ? null : JsonSerializer.SerializeToElement(hover, json.Hover));
-        });
-        _connection.OnRequest(Methods.Formatting, json.DocumentFormattingParams, json.TextEditArray, (p, _) =>
-        {
-            if (_documents.Get(p.TextDocument.Uri) is not { } document || Dialect(document.Uri) != "sqlserver"
-                || TSql.Format(document.Text, p.Options.TabSize) is not { } formatted || formatted == document.Text)
-            {
-                return Task.FromResult<TextEdit[]>([]);
-            }
+            new ServerInfo("codalus-datahost (SQL)", typeof(SqlLanguageServer).Assembly.GetName().Version?.ToString(3))));
 
-            return Task.FromResult<TextEdit[]>([new TextEdit(document.RangeOf(0, document.Text.Length), formatted)]);
-        });
+    void ILanguageServerLifecycleRpc.Initialized(EmptyObject parameters)
+    {
+    }
+
+    Task<JsonElement?> ILanguageServerLifecycleRpc.ShutdownAsync(CancellationToken cancellationToken) => Task.FromResult<JsonElement?>(null);
+
+    void ILanguageServerLifecycleRpc.ExitNotification() => _exit.TrySetResult();
+
+    void ILanguageServerLifecycleRpc.DidChangeConfiguration(DidChangeConfigurationParams parameters)
+    {
+    }
+
+    void ILanguageServerLifecycleRpc.DidOpen(DidOpenTextDocumentParams parameters) =>
+        Schedule(_documents.Open(parameters.TextDocument), TimeSpan.Zero);
+
+    void ILanguageServerLifecycleRpc.DidChange(DidChangeTextDocumentParams parameters)
+    {
+        if (_documents.Change(parameters.TextDocument.Uri, parameters.TextDocument.Version, parameters.ContentChanges) is { } document)
+        {
+            Schedule(document, s_debounce);
+        }
+    }
+
+    void ILanguageServerLifecycleRpc.DidClose(DidCloseTextDocumentParams parameters)
+    {
+        _documents.Close(parameters.TextDocument.Uri);
+        _contexts.TryRemove(parameters.TextDocument.Uri, out _);
+        _ = Publish(parameters.TextDocument.Uri, null, []);
+    }
+
+    void ILanguageServerLifecycleRpc.DidSave(DidSaveTextDocumentParams parameters)
+    {
+    }
+
+    void ISqlLanguageServerRpc.SqlContext(SqlContextParams parameters)
+    {
+        _contexts[parameters.Uri] = parameters;
+        if (_documents.Get(parameters.Uri) is { } document)
+        {
+            Schedule(document, TimeSpan.Zero);
+        }
+    }
+
+    Task<CompletionList> IMarkupLanguageServerRpc.CompletionAsync(CompletionParams parameters, CancellationToken cancellationToken) =>
+        Task.FromResult(_documents.Get(parameters.TextDocument.Uri) is { } document
+            ? SqlCompletion.Complete(document.Text, document.OffsetAt(parameters.Position), _contexts.GetValueOrDefault(document.Uri))
+            : new CompletionList(false, []));
+
+    Task<Hover?> IMarkupLanguageServerRpc.HoverAsync(TextDocumentPositionParams parameters, CancellationToken cancellationToken) =>
+        Task.FromResult(_documents.Get(parameters.TextDocument.Uri) is { } document
+            ? SqlCompletion.Hover(document.Text, document.OffsetAt(parameters.Position), _contexts.GetValueOrDefault(document.Uri))
+            : null);
+
+    Task<TextEdit[]> ISqlLanguageServerRpc.FormattingAsync(DocumentFormattingParams parameters, CancellationToken cancellationToken)
+    {
+        if (_documents.Get(parameters.TextDocument.Uri) is not { } document || Dialect(document.Uri) != "sqlserver"
+            || TSql.Format(document.Text, parameters.Options.TabSize) is not { } formatted || formatted == document.Text)
+        {
+            return Task.FromResult<TextEdit[]>([]);
+        }
+
+        return Task.FromResult<TextEdit[]>([new TextEdit(document.RangeOf(0, document.Text.Length), formatted)]);
     }
 
     /// <summary>The document's dialect: its connection's, else T-SQL (a <c>.sqlproj</c>'s scripts and plain .sql files).</summary>
@@ -120,11 +139,13 @@ internal sealed class SqlLanguageServer
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                _ = _connection.NotifyAsync(Methods.LogMessage, new LogMessageParams(MessageType.Log, $"{document.Uri}: {e.Message}"), ProtocolJsonContext.Default.LogMessageParams, CancellationToken.None);
+                _ = _connection.SendAsync(() => _connection.Attach<ILanguageClientRpc>().LogMessage(
+                    new LogMessageParams(MessageType.Log, $"{document.Uri}: {e.Message}")), CancellationToken.None);
             }
         }, CancellationToken.None);
     }
 
     private Task Publish(string uri, int? version, Diagnostic[] diagnostics) =>
-        _connection.NotifyAsync(Methods.PublishDiagnostics, new PublishDiagnosticsParams(uri, version, diagnostics), ProtocolJsonContext.Default.PublishDiagnosticsParams, CancellationToken.None);
+        _connection.SendAsync(() => _connection.Attach<ILanguageClientRpc>().PublishDiagnostics(
+            new PublishDiagnosticsParams(uri, version, diagnostics)), CancellationToken.None);
 }

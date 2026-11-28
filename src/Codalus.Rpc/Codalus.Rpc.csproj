@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Codalus.Rpc.Tests" />
+    <PackageReference Include="Nerdbank.JsonRpc" />
   </ItemGroup>
   <ItemGroup>
     <!-- ProcessTree.Kill, compiled in (internal) instead of referencing Codalus.Platform for one class (its remarks). -->

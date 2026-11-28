@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using PolyType;
 
 namespace Codalus.LanguageServices.Protocol;
 
@@ -34,7 +35,12 @@ public sealed record MarkupContent(string Kind, string Value)
 
 public sealed record ClientInfo(string Name, string? Version);
 
-public sealed record InitializeParams(int ProcessId, ClientInfo ClientInfo, string? RootUri, JsonElement? Capabilities, JsonElement? InitializationOptions);
+public sealed record InitializeParams(int ProcessId, ClientInfo ClientInfo, string? RootUri, JsonElement? Capabilities, JsonElement? InitializationOptions)
+{
+    public WorkspaceFolder[]? WorkspaceFolders { get; init; }
+}
+
+public sealed record WorkspaceFolder(string Uri, string Name);
 
 public sealed record ServerInfo(string Name, string? Version);
 
@@ -236,6 +242,7 @@ public sealed record CompletionItem(string Label)
     /// a parameter, a delegate), as one of <see cref="SymbolGlyphs"/>. Sent in the list.
     /// </summary>
     [JsonPropertyName("codalusGlyph")]
+    [PropertyShape(Name = "codalusGlyph")]
     public string? Glyph { get; init; }
 
     /// <summary>
@@ -243,6 +250,7 @@ public sealed record CompletionItem(string Label)
     /// count, then the documentation). Filled by <c>completionItem/resolve</c>, beside the Markdown <see cref="Documentation"/>.
     /// </summary>
     [JsonPropertyName("codalusDescription")]
+    [PropertyShape(Name = "codalusDescription")]
     public SymbolDescription? Description { get; init; }
 
     /// <summary>
@@ -250,6 +258,7 @@ public sealed record CompletionItem(string Label)
     /// argument, an assignment, a return value). Sent in the list; the list preselects such an item and filters by it.
     /// </summary>
     [JsonPropertyName("codalusMatchesTargetType")]
+    [PropertyShape(Name = "codalusMatchesTargetType")]
     public bool? MatchesTargetType { get; init; }
 
     /// <summary>
@@ -257,6 +266,7 @@ public sealed record CompletionItem(string Label)
     /// commit character doesn't commit it). Sent in the list.
     /// </summary>
     [JsonPropertyName("codalusSoftSelection")]
+    [PropertyShape(Name = "codalusSoftSelection")]
     public bool? SoftSelection { get; init; }
 
     /// <summary>
@@ -264,6 +274,7 @@ public sealed record CompletionItem(string Label)
     /// <c>always</c>, or <c>afterFullyTypedWord</c> (when the whole name was typed); absent for never. Sent in the list.
     /// </summary>
     [JsonPropertyName("codalusEnterKeyRule")]
+    [PropertyShape(Name = "codalusEnterKeyRule")]
     public string? EnterKeyRule { get; init; }
 
     /// <summary>
@@ -273,6 +284,7 @@ public sealed record CompletionItem(string Label)
     /// <c>codalusIncludesCommitCharacter</c> and the C# host's path for it.
     /// </summary>
     [JsonPropertyName("codalusCommitCharacter")]
+    [PropertyShape(Name = "codalusCommitCharacter")]
     public string? CommitCharacter { get; init; }
 
     /// <summary>
@@ -280,6 +292,7 @@ public sealed record CompletionItem(string Label)
     /// character, so the editor doesn't type it again.
     /// </summary>
     [JsonPropertyName("codalusIncludesCommitCharacter")]
+    [PropertyShape(Name = "codalusIncludesCommitCharacter")]
     public bool? IncludesCommitCharacter { get; init; }
 }
 
@@ -312,6 +325,7 @@ public sealed record CompletionList(bool IsIncomplete, CompletionItem[] Items)
 public sealed record Hover(MarkupContent Contents, Range? Range)
 {
     [JsonPropertyName("codalusDescription")]
+    [PropertyShape(Name = "codalusDescription")]
     public SymbolDescription? Description { get; init; }
 }
 
@@ -406,6 +420,7 @@ public sealed record SignatureInformation(string Label, MarkupContent? Documenta
     /// index, with generic type arguments substituted as the call site uses them. Clients without it use the label.
     /// </summary>
     [JsonPropertyName("codalusParts")]
+    [PropertyShape(Name = "codalusParts")]
     public ClassifiedRun[]? Parts { get; init; }
 }
 
@@ -689,7 +704,7 @@ public sealed record InlineValue(Range Range)
 }
 
 /// <summary>LSP's <c>Command</c>: <see cref="CommandId"/> is its <c>command</c> property.</summary>
-public sealed record Command(string Title, [property: System.Text.Json.Serialization.JsonPropertyName("command")] string CommandId)
+public sealed record Command(string Title, [property: System.Text.Json.Serialization.JsonPropertyName("command"), PropertyShape(Name = "command")] string CommandId)
 {
     public JsonElement[]? Arguments { get; init; }
 }

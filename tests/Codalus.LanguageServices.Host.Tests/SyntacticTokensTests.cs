@@ -52,7 +52,7 @@ public sealed class SyntacticTokensTests : IAsyncLifetime
         // The syntax's answer and the full one race once the wait is over (3d8232ae): a full answer that landed first
         // failed these tests (macOS CI, run 45702937714). Held back, the syntax's comes first, as on a project still
         // compiling.
-        var launch = ProcessLaunchInfo.FromPath(RepoPaths.HostAssembly) with
+        var launch = ProcessLaunchInfo.Host(RepoPaths.HostAssembly) with
         {
             Environment = wait is null ? null : new Dictionary<string, string> { ["CODALUS_LSHOST_HOLD_COLD_FULL_MS"] = "5000" },
         };

@@ -24,7 +24,6 @@ public sealed class HeapSnapshot : IAsyncDisposable
 
     public HeapSummary Summary { get; private set; } = null!;
 
-    private static DiagnosticsJsonContext Json => DiagnosticsService.Json;
 
     internal async Task OpenAsync(CancellationToken cancellationToken)
     {
@@ -32,7 +31,7 @@ public sealed class HeapSnapshot : IAsyncDisposable
         try
         {
             var generation = _service.Generation;
-            Summary = await _service.InvokeAsync(DiagnosticsMethods.HeapOpen, new HeapOpenParams(Path), Json.HeapOpenParams, Json.HeapSummary, cancellationToken).ConfigureAwait(false);
+            Summary = await _service.InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().HeapOpenAsync(new HeapOpenParams(Path), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
             _id = Summary.Snapshot;
             _generation = Math.Max(generation, _service.Generation);
         }
@@ -72,7 +71,7 @@ public sealed class HeapSnapshot : IAsyncDisposable
             {
                 var baselineId = baseline is null ? null : await baseline.IdAsync(cancellationToken).ConfigureAwait(false);
                 var id = await IdAsync(cancellationToken).ConfigureAwait(false);
-                return await _service.InvokeAsync(DiagnosticsMethods.HeapTypes, new HeapTypesParams(id, baselineId, search, offset, count), Json.HeapTypesParams, Json.HeapTypesResult, cancellationToken).ConfigureAwait(false);
+                return await _service.InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().HeapTypesAsync(new HeapTypesParams(id, baselineId, search, offset, count), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
             },
             cancellationToken);
 
@@ -82,7 +81,7 @@ public sealed class HeapSnapshot : IAsyncDisposable
             async () =>
             {
                 var id = await IdAsync(cancellationToken).ConfigureAwait(false);
-                return await _service.InvokeAsync(DiagnosticsMethods.HeapRoots, new HeapRootsParams(id, path, offset, count), Json.HeapRootsParams, Json.HeapRootsResult, cancellationToken).ConfigureAwait(false);
+                return await _service.InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().HeapRootsAsync(new HeapRootsParams(id, path, offset, count), rpcCancellationToken), cancellationToken).ConfigureAwait(false);
             },
             cancellationToken);
 
@@ -93,7 +92,7 @@ public sealed class HeapSnapshot : IAsyncDisposable
             try
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                await _service.InvokeAsync(DiagnosticsMethods.HeapClose, new HeapIdParams(id), Json.HeapIdParams, Json.DiagnosticsEmpty, timeout.Token).ConfigureAwait(false);
+                await _service.InvokeAsync((rpc, rpcCancellationToken) => rpc.Attach<IDiagnosticsRpc>().HeapCloseAsync(new HeapIdParams(id), rpcCancellationToken), timeout.Token).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is JsonRpcRemoteException or JsonRpcConnectionLostException or OperationCanceledException or ObjectDisposedException or InvalidOperationException)
             {

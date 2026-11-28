@@ -106,3 +106,7 @@ Item and result updates are batched on the wire (`tests/*`, documented in `docs/
 - **Debugging limits:** VSTest's debug path depends on vstest calling our launcher. Frameworks that start their own child processes (for example .NET Framework hosts) are not debuggable. That is a known gap; .NET Framework is not a supported target.
 - **Protocol risk:** MTP server mode is version 1.0. The client requests that version and tolerates unknown node properties.
 - **Not in M8:** Live Unit Testing and test impact analysis (out of scope). Remote test environments come in M21. CodeLens entries come in M12. `TODO(issue)`.
+
+## Transport update (2026-11-27)
+
+The MTP runner uses shaped `IMtpServerRpc` and `IMtpClientRpc` contracts, generated Nerdbank.JsonRpc proxies and an interface target. This is an external protocol: it retains Content-Length JSON framing on the loopback TCP connection, not the MessagePack wire of Codalus-owned hosts. Version-tolerant MTP node and telemetry payloads remain `JsonElement`; unknown properties and raw JSON values are preserved. Telemetry updates can arrive as requests or notifications and share the same no-op handler.

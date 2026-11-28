@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Codalus.Interactive.Protocol;
+using Codalus.LanguageServices.Protocol;
 using Codalus.Rpc;
 
 namespace Codalus.Interactive.Host;
@@ -9,7 +10,7 @@ namespace Codalus.Interactive.Host;
 /// The REPL host's request handlers (docs/interactive-protocol.md). Submissions run one at a time; editor requests
 /// (completion, tokens) run alongside them on the last completed state.
 /// </summary>
-internal sealed class ReplServer : IAsyncDisposable
+internal sealed class ReplServer : IAsyncDisposable, IInteractiveRpc
 {
     private readonly JsonRpcConnection _connection;
     private readonly TaskCompletionSource _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -33,23 +34,16 @@ internal sealed class ReplServer : IAsyncDisposable
 
     public void Register()
     {
-        var json = InteractiveJsonContext.Default;
-        _connection.OnRequest(InteractiveMethods.Reset, json.ResetParams, json.ResetResult, ResetAsync);
-        _connection.OnRequest(InteractiveMethods.Execute, json.ExecuteParams, json.ExecuteResult, ExecuteAsync);
-        _connection.OnRequest(InteractiveMethods.IsComplete, json.CodeParams, json.IsCompleteResult,
-            (p, _) => Task.FromResult(new IsCompleteResult(ReplLanguage.IsComplete(p.Code))));
-        _connection.OnRequest(InteractiveMethods.Completion, json.CodePositionParams, json.ReplCompletionResult,
-            async (p, ct) => ReplLanguage.Completion(await SessionAsync(ct).ConfigureAwait(false), p.Code, p.Position, ct));
-        _connection.OnRequest(InteractiveMethods.SignatureHelp, json.CodePositionParams, json.SignatureHelp,
-            async (p, ct) => ReplLanguage.SignatureHelp(await SessionAsync(ct).ConfigureAwait(false), p.Code, p.Position, ct)!);
-        _connection.OnRequest(InteractiveMethods.Tokens, json.CodeParams, json.TokensResult,
-            async (p, ct) => new TokensResult(ReplLanguage.Tokens(await SessionAsync(ct).ConfigureAwait(false), p.Code, ct)));
-        _connection.OnRequest(InteractiveMethods.Shutdown, (_, _) => Task.FromResult<JsonElement?>(null));
-        _connection.OnNotification(InteractiveMethods.Exit, json.EmptyObject, _ => _exit.TrySetResult());
+        _connection.AddRpcTarget<IInteractiveRpc>(this);
     }
 
     private async Task<ResetResult> ResetAsync(ResetParams parameters, CancellationToken cancellationToken)
     {
+        if (parameters.ProtocolVersion != InteractiveMethods.ProtocolVersion)
+        {
+            throw new JsonRpcHandlerException(JsonRpcConnection.InvalidParams, $"Unsupported interactive protocol {parameters.ProtocolVersion}; expected {InteractiveMethods.ProtocolVersion}.");
+        }
+
         await _executing.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -128,4 +122,20 @@ internal sealed class ReplServer : IAsyncDisposable
         _send.Dispose();
         return ValueTask.CompletedTask;
     }
+
+    Task<ResetResult> IInteractiveRpc.ResetAsync(ResetParams p, CancellationToken cancellationToken) => ResetAsync(p, cancellationToken);
+
+    Task<ExecuteResult> IInteractiveRpc.ExecuteAsync(ExecuteParams p, CancellationToken cancellationToken) => ExecuteAsync(p, cancellationToken);
+
+    Task<IsCompleteResult> IInteractiveRpc.IsCompleteAsync(CodeParams p, CancellationToken cancellationToken) => Task.FromResult(new IsCompleteResult(ReplLanguage.IsComplete(p.Code)));
+
+    async Task<ReplCompletionResult> IInteractiveRpc.CompletionAsync(CodePositionParams p, CancellationToken cancellationToken) => ReplLanguage.Completion(await SessionAsync(cancellationToken).ConfigureAwait(false), p.Code, p.Position, cancellationToken);
+
+    async Task<SignatureHelp?> IInteractiveRpc.SignatureHelpAsync(CodePositionParams p, CancellationToken cancellationToken) => ReplLanguage.SignatureHelp(await SessionAsync(cancellationToken).ConfigureAwait(false), p.Code, p.Position, cancellationToken);
+
+    async Task<TokensResult> IInteractiveRpc.TokensAsync(CodeParams p, CancellationToken cancellationToken) => new TokensResult(ReplLanguage.Tokens(await SessionAsync(cancellationToken).ConfigureAwait(false), p.Code, cancellationToken));
+
+    Task IInteractiveRpc.ShutdownAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    void IInteractiveRpc.ExitNotification() => _exit.TrySetResult();
 }

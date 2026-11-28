@@ -22,13 +22,11 @@ internal sealed class MtpRunner(IDebug debug, Action<string> log)
 
     internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
 
-    private static JsonTypeInfo<JsonElement> ElementInfo => JsonOptions.GetTypeInfo<JsonElement>();
-
     public async Task<IReadOnlyList<RunnerTest>> DiscoverAsync(TestTarget target, RunOptions options, CancellationToken cancellationToken)
     {
         var tests = new List<RunnerTest>();
         await using var session = await StartAsync(target, options with { Mode = RunMode.Run }, extraArguments: [], cancellationToken).ConfigureAwait(false);
-        await session.RequestAsync("testing/discoverTests", runId => Params(runId, null), (node, _) =>
+        await session.RequestAsync((rpc, parameters, token) => rpc.DiscoverTestsAsync(parameters, token), runId => Params(runId, null), (node, _) =>
         {
             if (ToRunnerTest(node, target) is { } test)
             {
@@ -74,7 +72,7 @@ internal sealed class MtpRunner(IDebug debug, Action<string> log)
     {
         await using var session = await StartAsync(target, options, extra, cancellationToken).ConfigureAwait(false);
         session.Output += (_, text) => reporter.Output(text);
-        await session.RequestAsync("testing/runTests", runId => Params(runId, tests?.Select(t => (JsonElement)t.Payload)), (node, _) =>
+        await session.RequestAsync((rpc, parameters, token) => rpc.RunTestsAsync(parameters, token), runId => Params(runId, tests?.Select(t => (JsonElement)t.Payload)), (node, _) =>
         {
             var uid = node.TryGetProperty("uid", out var u) ? u.GetString() : null;
             if (uid is null)
@@ -260,7 +258,7 @@ internal sealed class MtpRunner(IDebug debug, Action<string> log)
 
     /// <param name="wrapped">Whether the process is <c>coverlet.console</c> running the test application (CoverageTools.WrapWithConsole).</param>
     /// <param name="cancellationToken">The request's: cancelling it stops waiting for a wrapping console to write its report.</param>
-    private sealed class Session(TcpListener listener, Action<string> log, bool wrapped, CancellationToken cancellationToken) : IAsyncDisposable
+    private sealed class Session(TcpListener listener, Action<string> log, bool wrapped, CancellationToken cancellationToken) : IAsyncDisposable, IMtpClientRpc
     {
         private readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _applicationExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -344,12 +342,8 @@ internal sealed class MtpRunner(IDebug debug, Action<string> log)
 
             listener.Stop();
             var stream = _client.GetStream();
-            var connection = new JsonRpcConnection(stream, stream);
-            connection.OnNotification("testing/testUpdates/tests", ElementInfo, OnTestUpdates);
-            connection.OnNotification("client/log", ElementInfo, OnLog);
-            connection.OnNotification("client/showMessage", ElementInfo, OnLog);
-            connection.OnNotification("telemetry/update", ElementInfo, _ => { });
-            connection.OnRequest("telemetry/update", (_, _) => Task.FromResult<JsonElement?>(null));
+            var connection = new JsonRpcConnection(stream, stream, JsonRpcFraming.ContentLength);
+            connection.AddRpcTarget<IMtpClientRpc>(this);
             connection.Start();
             _connection = connection;
 
@@ -359,8 +353,16 @@ internal sealed class MtpRunner(IDebug debug, Action<string> log)
                 ["clientInfo"] = new Dictionary<string, string> { ["name"] = "codalus", ["version"] = "1.0.0" },
                 ["capabilities"] = new Dictionary<string, object> { ["testing"] = new Dictionary<string, object> { ["debuggerProvider"] = false, ["isStateful"] = true } },
             }, JsonOptions);
-            await connection.InvokeRawAsync("initialize", initialize, linked.Token).ConfigureAwait(false);
+            await connection.SendAsync(() => connection.Attach<IMtpServerRpc>().InitializeAsync(initialize, linked.Token), linked.Token).ConfigureAwait(false);
         }
+
+        void IMtpClientRpc.TestUpdates(JsonElement parameters) => OnTestUpdates(parameters);
+
+        void IMtpClientRpc.Log(JsonElement parameters) => OnLog(parameters);
+
+        void IMtpClientRpc.ShowMessage(JsonElement parameters) => OnLog(parameters);
+
+        Task<JsonElement?> IMtpClientRpc.TelemetryUpdateAsync(JsonElement parameters, CancellationToken token) => Task.FromResult<JsonElement?>(null);
 
         private void OnLog(JsonElement parameters)
         {
@@ -395,7 +397,7 @@ internal sealed class MtpRunner(IDebug debug, Action<string> log)
         }
 
         /// <summary>Sends a discovery or run request and streams its node updates until the terminal update.</summary>
-        public async Task RequestAsync(string method, Func<string, JsonElement> parameters, Action<JsonElement, bool> onNode, CancellationToken cancellationToken)
+        public async Task RequestAsync(Func<IMtpServerRpc, JsonElement, CancellationToken, Task<JsonElement?>> operation, Func<string, JsonElement> parameters, Action<JsonElement, bool> onNode, CancellationToken cancellationToken)
         {
             var runId = Guid.NewGuid().ToString();
             var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -412,7 +414,8 @@ internal sealed class MtpRunner(IDebug debug, Action<string> log)
             };
             try
             {
-                await _connection!.InvokeRawAsync(method, parameters(runId), cancellationToken).ConfigureAwait(false);
+                var connection = _connection!;
+                await connection.SendAsync(() => operation(connection.Attach<IMtpServerRpc>(), parameters(runId), cancellationToken), cancellationToken).ConfigureAwait(false);
 
                 // Updates are notifications: the terminal one may arrive just after the response.
                 await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None)).ConfigureAwait(false);
@@ -434,7 +437,7 @@ internal sealed class MtpRunner(IDebug debug, Action<string> log)
             {
                 try
                 {
-                    await connection.NotifyAsync("exit", JsonSerializer.SerializeToElement(new Dictionary<string, object>(), JsonOptions), ElementInfo, CancellationToken.None).ConfigureAwait(false);
+                    await connection.SendAsync(() => connection.Attach<IMtpServerRpc>().ExitNotification(JsonElement.Parse("{}")), CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is IOException or ObjectDisposedException or JsonRpcConnectionLostException or InvalidOperationException)
                 {

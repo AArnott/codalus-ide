@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization;
 
 namespace Codalus.Projects.Protocol;
 
@@ -123,23 +122,3 @@ public sealed record BinaryLogSearchResult(BinaryLogNode Node, int[] Path);
 public sealed record SearchBinaryLogResult(BinaryLogSearchResult[] Results, bool Truncated);
 
 public sealed record CloseBinaryLogParams(string Id);
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(EmptyParams))]
-[JsonSerializable(typeof(EmptyResult))]
-[JsonSerializable(typeof(BatchBuildParams))]
-[JsonSerializable(typeof(BatchBuildResult))]
-[JsonSerializable(typeof(UpToDateParams))]
-[JsonSerializable(typeof(UpToDateResult))]
-[JsonSerializable(typeof(BuildTimingsResult))]
-[JsonSerializable(typeof(BuildEventsParams))]
-[JsonSerializable(typeof(BuildEventsResult))]
-[JsonSerializable(typeof(SetBuildEventsParams))]
-[JsonSerializable(typeof(OpenBinaryLogParams))]
-[JsonSerializable(typeof(BinaryLogInfo))]
-[JsonSerializable(typeof(BinaryLogChildrenParams))]
-[JsonSerializable(typeof(BinaryLogChildrenResult))]
-[JsonSerializable(typeof(SearchBinaryLogParams))]
-[JsonSerializable(typeof(SearchBinaryLogResult))]
-[JsonSerializable(typeof(CloseBinaryLogParams))]
-public sealed partial class BuildDepthJsonContext : JsonSerializerContext;

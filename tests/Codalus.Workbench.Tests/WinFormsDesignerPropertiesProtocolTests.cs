@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Codalus.Workbench.WinForms;
 
 namespace Codalus.Workbench.Tests;
@@ -27,13 +26,8 @@ public sealed class WinFormsDesignerPropertiesProtocolTests
     [Fact]
     public void Sub_properties_round_trip_through_the_shared_serializer()
     {
-        var json = WinFormsDesignerJsonContext.Default;
         var result = new DesignerPropertiesResult([Font("9"), new("Text", "Appearance", "System.String", "OK") { Editor = DesignerEditors.Multiline, CanReset = true, ChoicesEditable = false }]);
-        var text = JsonSerializer.Serialize(result, json.DesignerPropertiesResult);
-        Assert.Contains("\"subProperties\":[", text, StringComparison.Ordinal);
-        Assert.Contains("\"canReset\":true", text, StringComparison.Ordinal);
-        Assert.Contains("\"choicesEditable\":true", text, StringComparison.Ordinal);
-        var back = JsonSerializer.Deserialize(text, json.DesignerPropertiesResult)!;
+        var back = Codalus.Tests.RpcPayloads.RoundTrip<DesignerPropertiesResult, IWinFormsDesignerRpc>(result);
         Assert.Equal(["Name", "Size", "Bold"], back.Properties[0].SubProperties!.Select(s => s.Name));
         Assert.Equal(["Arial", "Segoe UI"], back.Properties[0].SubProperties![0].StandardValues!);
         Assert.True(back.Properties[0].SubProperties![1].ChoicesEditable);
@@ -41,9 +35,6 @@ public sealed class WinFormsDesignerPropertiesProtocolTests
         Assert.Null(back.Properties[1].SubProperties);
         Assert.Equal(DesignerEditors.Multiline, back.Properties[1].Editor);
 
-        // A host older than #68: no parts, no Reset, exclusive choices.
-        var old = JsonSerializer.Deserialize("{\"properties\":[{\"name\":\"Text\",\"category\":\"Appearance\",\"type\":\"System.String\",\"value\":\"OK\",\"editor\":\"text\"}]}", json.DesignerPropertiesResult)!;
-        Assert.True(old.Properties[0] is { SubProperties: null, CanReset: false, ChoicesEditable: false });
     }
 
     [Fact]
