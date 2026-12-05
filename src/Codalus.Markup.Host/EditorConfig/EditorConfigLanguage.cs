@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Codalus.EditorConfig;
 using Codalus.LanguageServices.Protocol;
 using Codalus.Workbench.Localization.Internal;
@@ -10,7 +9,7 @@ namespace Codalus.Markup.Host.EditorConfig;
 /// analyzer options) and their values, hover, and warnings for values a key doesn't take. Unknown keys are allowed:
 /// analyzers define their own.
 /// </summary>
-internal static partial class EditorConfigLanguage
+internal static class EditorConfigLanguage
 {
     private static EditorConfigKey[] Keys => EditorConfigCatalog.Keys;
 
@@ -84,10 +83,9 @@ internal static partial class EditorConfigLanguage
 
     /// <summary>
     /// A key's description in the display language, translated where it's shown (the language changes while the host
-    /// runs): the catalog keeps the English, also for the shell's EditorConfig page (#688).
+    /// runs): the catalog keeps the English, also for the shell's EditorConfig page, which translates it the same way (#688).
     /// </summary>
-    private static string Description(EditorConfigKey key) =>
-        Localizer.Get("editorconfig.key." + NonKeyCharacter().Replace(key.Name, "_"), key.Description);
+    private static string Description(EditorConfigKey key) => Localizer.Get(EditorConfigCatalog.DescriptionKey(key.Name), key.Description);
 
     private static string[]? ValuesFor(string key) =>
         key.StartsWith("dotnet_diagnostic.", StringComparison.OrdinalIgnoreCase) && key.EndsWith(".severity", StringComparison.OrdinalIgnoreCase)
@@ -126,7 +124,4 @@ internal static partial class EditorConfigLanguage
         }
     }
 
-    /// <summary>Characters a localization key doesn't take (<c>-</c> in <c>category-Style</c>).</summary>
-    [GeneratedRegex(@"[^A-Za-z0-9_./]")]
-    private static partial Regex NonKeyCharacter();
 }

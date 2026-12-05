@@ -178,6 +178,28 @@ public sealed partial class TranslationCatalogTests
     }
 
     /// <summary>
+    /// The EditorConfig page and the markup host's hover and completion describe a key alike (#688): the shell's catalogue
+    /// has every <c>editorconfig.key.*</c> the markup host's has, with the same English and the same translation.
+    /// </summary>
+    [Fact]
+    public async Task The_editorconfig_page_describes_each_key_as_the_markup_host_does()
+    {
+        var shell = Path.Combine(ShellFixture.RepoRoot, "src", "Codalus.Shell", "Localization");
+        var markup = Path.Combine(ShellFixture.RepoRoot, "src", "Codalus.Markup.Host", "Localization");
+        var differ = new List<string>();
+        foreach (var locale in (string[])["en", .. await OfferedAsync()])
+        {
+            var page = Strings(await File.ReadAllTextAsync(Path.Combine(shell, locale + ".json"), TestContext.Current.CancellationToken), out _);
+            var host = Strings(await File.ReadAllTextAsync(Path.Combine(markup, locale + ".json"), TestContext.Current.CancellationToken), out _);
+            var keys = host.Keys.Where(k => k.StartsWith("editorconfig.key.", StringComparison.Ordinal)).ToList();
+            Assert.NotEmpty(keys);
+            differ.AddRange(keys.Where(k => page.GetValueOrDefault(k) != host[k]).Select(k => $"{locale}: {k}"));
+        }
+
+        Assert.True(differ.Count == 0, "Copy the markup host's description into the shell's catalogue (or the other way):\n" + string.Join("\n", differ.Take(20)));
+    }
+
+    /// <summary>
     /// The C# service ships Roslyn's own messages in every language the shell has a catalogue for (#688): its
     /// <c>SatelliteResourceLanguages</c> lists them, so a language added to the shell gets Roslyn's translation too, when
     /// Roslyn has one.

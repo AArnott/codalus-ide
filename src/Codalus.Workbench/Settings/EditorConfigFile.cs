@@ -23,14 +23,13 @@ public sealed class EditorConfigFile
         _newline = newline;
     }
 
-    /// <summary>The options the page offers, from the catalog the markup host completes, in groups.</summary>
-    /// <remarks>
-    /// TODO(issue): translate the descriptions on the page as the markup host does in its hover and completion (#688,
-    /// <c>editorconfig.key.&lt;name&gt;</c> in its catalogues); they're English here.
-    /// </remarks>
+    /// <summary>
+    /// The options the page offers, from the catalog the markup host completes, in groups, their descriptions in the
+    /// display language (#688: the keys the markup host's hover and completion translate them with).
+    /// </summary>
     public static IReadOnlyList<EditorConfigOption> Options { get; } =
     [
-        .. EditorConfigCatalog.Keys.Select(k => new EditorConfigOption(k.Name, k.Description, GroupOf(k.Name), k.Values)),
+        .. EditorConfigCatalog.Keys.Select(k => new EditorConfigOption(k.Name, Localizer.Get(EditorConfigCatalog.DescriptionKey(k.Name), k.Description), GroupOf(k.Name), k.Values)),
     ];
 
     public static EditorConfigFile Parse(string text)

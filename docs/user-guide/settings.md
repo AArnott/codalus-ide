@@ -179,7 +179,7 @@ Language Services → **Compiler Messages Language** (`languageServices.messages
 - The compiler's and Roslyn's messages come in German, French and Italian. Roslyn has no Greek: in Greek, Codalus IDE's own lightbulb titles, XAML diagnostics and hovers are translated, and the compiler's and Roslyn's messages, code fixes and refactorings stay English.
 - Localized IntelliSense (an assembly's documentation in a language folder next to it, `de/`, `it/`) follows it too, for a solution opened after the change.
 - AI Chat and the AI actions read the messages in the same language as you do.
-- Not yet: the EditorConfig page's descriptions of the `.editorconfig` options are English, though the same descriptions in an `.editorconfig` file's completion and hover are translated.
+- The EditorConfig page describes the `.editorconfig` options in the display language, as the rest of Options does; the same descriptions in an `.editorconfig` file's completion and hover follow this setting.
 
 ## Plugins
 

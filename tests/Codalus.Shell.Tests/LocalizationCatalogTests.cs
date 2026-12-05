@@ -128,6 +128,12 @@ public sealed partial class LocalizationCatalogTests
 
         Assert.True(conflicts.Count == 0, $"Keys used with different English: {string.Join(", ", conflicts)}");
 
+        // The EditorConfig page's descriptions (EditorConfigFile.Options), with the keys the markup host translates them with.
+        foreach (var key in Codalus.EditorConfig.EditorConfigCatalog.Keys)
+        {
+            expected[Codalus.EditorConfig.EditorConfigCatalog.DescriptionKey(key.Name)] = key.Description;
+        }
+
         // A title with a key per OS (translated where it's declared) has no key of its own: every OS's catalogue is the same.
         // Only the OS suffixes count: a key that begins another (command.workbench.view.plugins, …view.plugins.x) is a key of its own.
         string[] perOs = [".windows", ".mac", ".linux", ".other"];
@@ -206,7 +212,7 @@ public sealed partial class LocalizationCatalogTests
             new(@"(?s)(?<=\bMsBuildItem\[\] Items =\s*\[(?:(?!\];).)*)new\(""(?<name>[A-Za-z0-9_]+)"",\s*""(?<english>(?:[^""\\]|\\.)*)""")),
 
         // EditorConfigLanguage.Description: a character a key can't have (category-Style) is an underscore.
-        ("Codalus.Markup.Host", "EditorConfig/EditorConfigCatalog.cs", "editorconfig.key.", n => Regex.Replace(n, "[^A-Za-z0-9_./]", "_"),
+        ("Codalus.Markup.Host", "EditorConfig/EditorConfigCatalog.cs", "", Codalus.EditorConfig.EditorConfigCatalog.DescriptionKey,
             new(@"(?s)(?<=\bEditorConfigKey\[\] Keys =\s*\[(?:(?!\];).)*)new\(""(?<name>[^""]+)"",\s*""(?<english>(?:[^""\\]|\\.)*)""")),
     ];
 
