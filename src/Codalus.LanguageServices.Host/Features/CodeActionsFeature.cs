@@ -99,7 +99,7 @@ internal sealed class CodeActionsFeature(DiagnosticsService diagnostics, Action<
 
         foreach (var action in configuration)
         {
-            Flatten(action, null, CodeActionKind.QuickFix, false, flat);
+            Flatten(action, null, CodeActionKind.Configure, false, flat);
         }
 
         var unique = flat.DistinctBy(a => a.Title).ToList();

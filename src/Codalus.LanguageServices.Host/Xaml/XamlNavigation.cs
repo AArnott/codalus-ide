@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Codalus.LanguageServices.Host.Features;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FindSymbols;
 using Location = Codalus.LanguageServices.Protocol.Location;
@@ -79,7 +80,7 @@ internal static partial class XamlNavigation
                     : attribute.Name;
                 if (s_directives.TryGetValue(normalized, out var description) && normalized != "Name")
                 {
-                    return new XamlTarget(attribute.NameStart, attribute.NameEnd) { Description = $"**{attribute.Name}**: {description}" };
+                    return new XamlTarget(attribute.NameStart, attribute.NameEnd) { Description = "**" + attribute.Name + "**: " + Localizer.Get("xaml.hover.directive." + normalized.Replace(':', '.'), description) };
                 }
 
                 var member = XamlCompletion.Member(context, element, context.TypeOf(element), attribute.Name);
@@ -305,8 +306,8 @@ internal static partial class XamlNavigation
         {
             var found = (await XamlCompletion.ResourceKeysAsync(context, cancellationToken).ConfigureAwait(false)).FirstOrDefault(r => r.Key == key);
             return found.Key is null
-                ? new Hover(MarkupContent.Markdown($"Resource `{key}`: not defined in this project's XAML (a theme's or a library's resource?)."), range)
-                : new Hover(MarkupContent.Markdown($"Resource `{key}`: `{found.Kind}`, defined in {Path.GetFileName(found.File)}."), range);
+                ? new Hover(MarkupContent.Markdown(Localizer.Format("xaml.hover.resourceNotDefined", "Resource `{0}`: not defined in this project's XAML (a theme's or a library's resource?).", key)), range)
+                : new Hover(MarkupContent.Markdown(Localizer.Format("xaml.hover.resourceDefinedIn", "Resource `{0}`: `{1}`, defined in {2}.", key, found.Kind, Path.GetFileName(found.File))), range);
         }
 
         if (target.Symbol is { } symbol)
@@ -327,10 +328,10 @@ internal static partial class XamlNavigation
 
         if (target.StyleClass is { } cls)
         {
-            return new Hover(MarkupContent.Markdown($"Style class `{cls}`."), range);
+            return new Hover(MarkupContent.Markdown(Localizer.Format("xaml.hover.styleClass", "Style class `{0}`.", cls)), range);
         }
 
-        return target.ElementName is { } name ? new Hover(MarkupContent.Markdown($"Element `{name}`."), range) : null;
+        return target.ElementName is { } name ? new Hover(MarkupContent.Markdown(Localizer.Format("xaml.hover.element", "Element `{0}`.", name)), range) : null;
     }
 
     // ------------------------------------------------------------------ definition

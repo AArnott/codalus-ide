@@ -1,4 +1,5 @@
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis.Text;
 
 namespace Codalus.LanguageServices.Host.WinForms;
@@ -320,7 +321,7 @@ internal sealed class DesignerWriter(Func<SourceText, DesignerSource> read, Desi
         var source = read(text);
         if (source.Names.Contains(name) || source.Fields.ContainsKey(name))
         {
-            throw new InvalidOperationException($"{source.Model.ClassName} already has a member named {name}.");
+            throw new InvalidOperationException(Localizer.Format("winforms.designer.memberExists", "{0} already has a member named {1}.", source.Model.ClassName, name));
         }
 
         var generator = Generator(source);
@@ -549,19 +550,19 @@ internal sealed class DesignerWriter(Func<SourceText, DesignerSource> read, Desi
     {
         if (!DesignerIdentifiers.IsValid(source.Language, newName))
         {
-            throw new InvalidOperationException($"{newName} isn't a valid name.");
+            throw new InvalidOperationException(Localizer.Format("winforms.designer.invalidName", "{0} isn't a valid name.", newName));
         }
 
         // Visual Basic's names ignore case: Button1 can become BUTTON1, but not another component's name.
         var caseOnly = !string.Equals(name, newName, StringComparison.Ordinal) && source.NameComparer.Equals(name, newName);
         if (!caseOnly && (source.Names.Contains(newName) || source.Fields.ContainsKey(newName)))
         {
-            throw new InvalidOperationException($"{source.Model.ClassName} already has a member named {newName}.");
+            throw new InvalidOperationException(Localizer.Format("winforms.designer.memberExists", "{0} already has a member named {1}.", source.Model.ClassName, newName));
         }
 
         if (source.Model.Statements.Any(s => s is { Kind: DesignerStatementKinds.ApplyResources } && s.Target == name) && resources?.Get(null) is null)
         {
-            throw new InvalidOperationException($"{name}'s properties are in the localizable form's resources, which weren't found: it can't be renamed in the designer.");
+            throw new InvalidOperationException(Localizer.Format("winforms.designer.localizedRename", "{0}'s properties are in the localizable form's resources, which weren't found: it can't be renamed in the designer.", name));
         }
 
         foreach (var file in resources?.All ?? [])
@@ -651,7 +652,7 @@ internal sealed class DesignerWriter(Func<SourceText, DesignerSource> read, Desi
     private static void SetChildIndex(DesignerSource source, List<TextChange> changes, string component, int index)
     {
         var add = source.Statements.FirstOrDefault(s => IsAddOf(s.Statement, component))
-            ?? throw new InvalidOperationException($"{component} isn't added to a parent's controls in InitializeComponent.");
+            ?? throw new InvalidOperationException(Localizer.Format("winforms.designer.notInControls", "{0} isn't added to a parent's controls in InitializeComponent.", component));
         var all = source.Statements.Where(s => s.Statement.Kind == DesignerStatementKinds.Call && s.Statement.Target == add.Statement.Target && s.Statement.Member == add.Statement.Member).ToList();
         var siblings = all.Where(s => s != add).ToList();
         index = Math.Clamp(index, 0, siblings.Count);
@@ -759,7 +760,7 @@ internal sealed class DesignerWriter(Func<SourceText, DesignerSource> read, Desi
         var value = edit.Value ?? throw new ArgumentException("addLocal needs a value.", nameof(edit));
         if (source.Names.Contains(edit.Component) || source.Fields.ContainsKey(edit.Component))
         {
-            throw new InvalidOperationException($"{source.Model.ClassName} already has a member named {edit.Component}.");
+            throw new InvalidOperationException(Localizer.Format("winforms.designer.memberExists", "{0} already has a member named {1}.", source.Model.ClassName, edit.Component));
         }
 
         var locals = source.Model.Components.Where(c => c.IsLocal).Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
@@ -803,7 +804,7 @@ internal sealed class DesignerWriter(Func<SourceText, DesignerSource> read, Desi
     /// <summary>Sets or removes a key of the form's <c>.resx</c> for a culture (created when the form has none for it).</summary>
     private void SetResource(DesignerEdit edit)
     {
-        var set = resources ?? throw new InvalidOperationException("The form's resources weren't found.");
+        var set = resources ?? throw new InvalidOperationException(Localizer.Get("winforms.designer.resourcesNotFound", "The form's resources weren't found."));
         var key = edit.Key ?? $"{(edit.Component.Length == 0 ? "$this" : edit.Component)}.{edit.Property ?? throw new ArgumentException("setResource needs a key or a property.", nameof(edit))}";
         var file = edit.Resource is null ? set.Get(edit.Culture) : set.GetOrCreate(edit.Culture);
         file?.Set(key, edit.Resource, edit.Metadata);

@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Codalus.LanguageServices.Host.Features;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Range = Codalus.LanguageServices.Protocol.Range;
 
@@ -280,62 +281,62 @@ internal static class XamlCompletion
         var prefixes = XamlDocument.Prefixes(element);
         var x = prefixes.FirstOrDefault(p => p.Value == XamlNames.XamlLanguage).Key ?? "x";
         var d = prefixes.FirstOrDefault(p => p.Value == XamlNames.Design).Key;
-        Add(Attribute($"{x}:Name", range, "The element's name (a field in the code-behind)."));
-        Add(Attribute($"{x}:Key", range, "The resource's key."));
+        Add(Attribute($"{x}:Name", range, Localizer.Get("xaml.completion.directive.name", "The element's name (a field in the code-behind).")));
+        Add(Attribute($"{x}:Key", range, Localizer.Get("xaml.completion.directive.key", "The resource's key.")));
         if (context.IsWpf)
         {
             // WPF's directives (M40a): no compiled bindings.
-            Add(Attribute($"{x}:Shared", range, "False: every lookup of the resource makes a new instance."));
-            Add(Attribute($"{x}:FieldModifier", range, "The access of the named element's field (public, internal…)."));
-            Add(Attribute($"{x}:Uid", range, "The element's localization identifier."));
+            Add(Attribute($"{x}:Shared", range, Localizer.Get("xaml.completion.directive.wpf.shared", "False: every lookup of the resource makes a new instance.")));
+            Add(Attribute($"{x}:FieldModifier", range, Localizer.Get("xaml.completion.directive.wpf.fieldModifier", "The access of the named element's field (public, internal…).")));
+            Add(Attribute($"{x}:Uid", range, Localizer.Get("xaml.completion.directive.wpf.uid", "The element's localization identifier.")));
         }
         else if (context.IsWinUI)
         {
             // WinUI's directives (M44): x:Bind's, deferred loading, localization.
-            Add(Attribute($"{x}:DataType", range, "The type a data template's x:Bind paths compile against."));
-            Add(Attribute($"{x}:DefaultBindMode", range, "The mode of the x:Binds below: OneTime (the default), OneWay or TwoWay."));
-            Add(Attribute($"{x}:Load", range, "Whether the element is created: False defers it until FindName or an x:Bind makes it True."));
-            Add(Attribute($"{x}:Phase", range, "The phase a list item's element is rendered in (incremental rendering)."));
-            Add(Attribute($"{x}:Uid", range, "The element's localization identifier (Resources.resw)."));
-            Add(Attribute($"{x}:FieldModifier", range, "The access of the named element's field (private by default)."));
+            Add(Attribute($"{x}:DataType", range, Localizer.Get("xaml.completion.directive.winUI.dataType", "The type a data template's x:Bind paths compile against.")));
+            Add(Attribute($"{x}:DefaultBindMode", range, Localizer.Get("xaml.completion.directive.winUI.defaultBindMode", "The mode of the x:Binds below: OneTime (the default), OneWay or TwoWay.")));
+            Add(Attribute($"{x}:Load", range, Localizer.Get("xaml.completion.directive.winUI.load", "Whether the element is created: False defers it until FindName or an x:Bind makes it True.")));
+            Add(Attribute($"{x}:Phase", range, Localizer.Get("xaml.completion.directive.winUI.phase", "The phase a list item's element is rendered in (incremental rendering).")));
+            Add(Attribute($"{x}:Uid", range, Localizer.Get("xaml.completion.directive.winUI.uid", "The element's localization identifier (Resources.resw).")));
+            Add(Attribute($"{x}:FieldModifier", range, Localizer.Get("xaml.completion.directive.winUI.fieldModifier", "The access of the named element's field (private by default).")));
         }
         else
         {
-            Add(Attribute($"{x}:DataType", range, "The type of the data context, for compiled bindings."));
-            Add(Attribute($"{x}:CompileBindings", range, "Whether bindings here compile against x:DataType."));
+            Add(Attribute($"{x}:DataType", range, Localizer.Get("xaml.completion.directive.dataType", "The type of the data context, for compiled bindings.")));
+            Add(Attribute($"{x}:CompileBindings", range, Localizer.Get("xaml.completion.directive.compileBindings", "Whether bindings here compile against x:DataType.")));
         }
 
         if (isRoot)
         {
-            Add(Attribute($"{x}:Class", range, "The code-behind class."));
-            Add(Attribute("xmlns", range, "The default XML namespace."));
+            Add(Attribute($"{x}:Class", range, Localizer.Get("xaml.completion.directive.class", "The code-behind class.")));
+            Add(Attribute("xmlns", range, Localizer.Get("xaml.completion.directive.xmlns", "The default XML namespace.")));
         }
 
-        Add(Attribute("xmlns:", range, "An XML namespace prefix.", snippet: false));
+        Add(Attribute("xmlns:", range, Localizer.Get("xaml.completion.directive.xmlnsPrefix", "An XML namespace prefix."), snippet: false));
         if (d is not null && context.IsWpfStyle)
         {
-            Add(Item($"{d}:DataContext", CompletionItemKind.Keyword, range, null, "The data context at design time: binding paths are checked against it.",
+            Add(Item($"{d}:DataContext", CompletionItemKind.Keyword, range, null, Localizer.Get("xaml.completion.design.wpf.dataContext", "The data context at design time: binding paths are checked against it."),
                 insert: $"{d}:DataContext=\"{{{d}:DesignInstance Type=$0, IsDesignTimeCreatable=True}}\"", snippet: true));
             if (isRoot)
             {
-                Add(Attribute($"{d}:DesignWidth", range, "The width at design time."));
-                Add(Attribute($"{d}:DesignHeight", range, "The height at design time."));
+                Add(Attribute($"{d}:DesignWidth", range, Localizer.Get("xaml.completion.design.wpf.designWidth", "The width at design time.")));
+                Add(Attribute($"{d}:DesignHeight", range, Localizer.Get("xaml.completion.design.wpf.designHeight", "The height at design time.")));
             }
         }
         else if (d is not null)
         {
-            Add(Attribute($"{d}:DataContext", range, "The data context at design time (the previewer)."));
+            Add(Attribute($"{d}:DataContext", range, Localizer.Get("xaml.completion.design.dataContext", "The data context at design time (the previewer).")));
             if (isRoot)
             {
-                Add(Attribute($"{d}:DesignWidth", range, "The width at design time (the previewer)."));
-                Add(Attribute($"{d}:DesignHeight", range, "The height at design time (the previewer)."));
+                Add(Attribute($"{d}:DesignWidth", range, Localizer.Get("xaml.completion.design.designWidth", "The width at design time (the previewer).")));
+                Add(Attribute($"{d}:DesignHeight", range, Localizer.Get("xaml.completion.design.designHeight", "The height at design time (the previewer).")));
             }
         }
 
         if (isRoot && prefixes.Any(p => p.Value == XamlNames.MarkupCompatibility))
         {
             var mc = prefixes.First(p => p.Value == XamlNames.MarkupCompatibility).Key;
-            Add(Attribute($"{mc}:Ignorable", range, "Prefixes the XAML compiler ignores (d)."));
+            Add(Attribute($"{mc}:Ignorable", range, Localizer.Get("xaml.completion.directive.ignorable", "Prefixes the XAML compiler ignores (d).")));
         }
 
         if (context.Types is not { } types || context.TypeOf(element) is not { } type)
@@ -654,14 +655,18 @@ internal static class XamlCompletion
         if (extension.InName)
         {
             var range = context.Range(attribute.ValueStart + extension.NameStart, offset);
-            foreach (var (name, description) in context.IsWpf ? s_wpfExtensions : context.IsWinUI ? s_winUIExtensions : s_extensions)
+            // The tables keep the English; each description is translated here, under its table's key (#688).
+            var (extensions, keyPrefix) = context.IsWpf ? (s_wpfExtensions, "xaml.completion.wpfExtension.")
+                : context.IsWinUI ? (s_winUIExtensions, "xaml.completion.winUIExtension.")
+                : (s_extensions, "xaml.completion.extension.");
+            foreach (var (name, description) in extensions)
             {
-                items.Add(Item(name, CompletionItemKind.Keyword, range, null, description));
+                items.Add(Item(name, CompletionItemKind.Keyword, range, null, Localizer.Get(keyPrefix + name.Replace(':', '.'), description)));
             }
 
             if (context.IsWpfStyle && attribute.LocalName == "DataContext" && attribute.Prefix is { } designPrefix && XamlDocument.ResolvePrefix(element, designPrefix) == XamlNames.Design)
             {
-                items.Add(Item($"{designPrefix}:DesignInstance", CompletionItemKind.Keyword, range, null, "A design-time instance of a type: binding paths are checked against it."));
+                items.Add(Item($"{designPrefix}:DesignInstance", CompletionItemKind.Keyword, range, null, Localizer.Get("xaml.completion.design.designInstance", "A design-time instance of a type: binding paths are checked against it.")));
             }
 
             if (types is not null)
@@ -686,7 +691,7 @@ internal static class XamlCompletion
                     : await ResourceKeysAsync(context, ct).ConfigureAwait(false);
                 foreach (var (key, kind, file) in keys)
                 {
-                    list.Add(Item(key, CompletionItemKind.Constant, argumentRange, kind, $"Defined in {Path.GetFileName(file)}."));
+                    list.Add(Item(key, CompletionItemKind.Constant, argumentRange, kind, Localizer.Format("xaml.completion.resourceDefinedIn", "Defined in {0}.", Path.GetFileName(file))));
                 }
             };
             return argumentRange;
@@ -697,7 +702,12 @@ internal static class XamlCompletion
             // d:DesignInstance (WPF, M40a): the type, and its options.
             if (extension.Key is null && extension.Index > 0)
             {
-                foreach (var (name, description) in new[] { ("Type", "The design-time data context's type."), ("IsDesignTimeCreatable", "True: an instance is created (it needs a public parameterless constructor)."), ("CreateList", "True: a list of the type.") })
+                foreach (var (name, description) in new[]
+                {
+                    ("Type", Localizer.Get("xaml.completion.designInstance.type", "The design-time data context's type.")),
+                    ("IsDesignTimeCreatable", Localizer.Get("xaml.completion.designInstance.isDesignTimeCreatable", "True: an instance is created (it needs a public parameterless constructor).")),
+                    ("CreateList", Localizer.Get("xaml.completion.designInstance.createList", "True: a list of the type.")),
+                })
                 {
                     items.Add(Item(name + "=", CompletionItemKind.Property, argumentRange, null, description, filter: name));
                 }
@@ -747,9 +757,13 @@ internal static class XamlCompletion
         {
             if (extension.Key is null && extension.Index > 0 && !extension.Argument.Contains('=', StringComparison.Ordinal))
             {
-                foreach (var (name, description) in context.IsWpf ? s_wpfBindingArguments : context.IsWinUI ? (extension.IsXBind ? s_xBindArguments : s_winUIBindingArguments) : s_bindingArguments)
+                // The tables keep the English; each description is translated here, under its table's key (#688).
+                var (arguments, keyPrefix) = context.IsWpf ? (s_wpfBindingArguments, "xaml.completion.wpfBinding.")
+                    : context.IsWinUI ? (extension.IsXBind ? (s_xBindArguments, "xaml.completion.xBind.") : (s_winUIBindingArguments, "xaml.completion.winUIBinding."))
+                    : (s_bindingArguments, "xaml.completion.binding.");
+                foreach (var (name, description) in arguments)
                 {
-                    items.Add(Item(name + "=", CompletionItemKind.Property, argumentRange, null, description, filter: name));
+                    items.Add(Item(name + "=", CompletionItemKind.Property, argumentRange, null, Localizer.Get(keyPrefix + name, description), filter: name));
                 }
 
                 return argumentRange;
@@ -830,7 +844,7 @@ internal static class XamlCompletion
             {
                 foreach (var name in Names(context.Document))
                 {
-                    items.Add(Item(name, CompletionItemKind.Reference, range, null, "A named element.", sort: "0" + name));
+                    items.Add(Item(name, CompletionItemKind.Reference, range, null, Localizer.Get("xaml.completion.namedElement", "A named element."), sort: "0" + name));
                 }
             }
 
@@ -852,11 +866,11 @@ internal static class XamlCompletion
 
         if (lastDot < 0 && !context.IsWpfStyle)
         {
-            items.Add(Item("$parent", CompletionItemKind.Keyword, range, null, "An ancestor: $parent[Type] or $parent[Type;level]."));
-            items.Add(Item("$self", CompletionItemKind.Keyword, range, null, "The target element."));
+            items.Add(Item("$parent", CompletionItemKind.Keyword, range, null, Localizer.Get("xaml.completion.parentSelector", "An ancestor: $parent[Type] or $parent[Type;level].")));
+            items.Add(Item("$self", CompletionItemKind.Keyword, range, null, Localizer.Get("xaml.completion.selfSelector", "The target element.")));
             foreach (var name in Names(context.Document))
             {
-                items.Add(Item("#" + name, CompletionItemKind.Reference, range, null, "A named element."));
+                items.Add(Item("#" + name, CompletionItemKind.Reference, range, null, Localizer.Get("xaml.completion.namedElement", "A named element.")));
             }
         }
 
@@ -931,8 +945,8 @@ internal static class XamlCompletion
         }
 
         TypeNames(context, element, items, range, creatableOnly: false);
-        items.Add(Item("/template/", CompletionItemKind.Keyword, range, null, "Selects inside the control's template."));
-        items.Add(Item("^", CompletionItemKind.Keyword, range, null, "The parent selector (in a nested style)."));
+        items.Add(Item("/template/", CompletionItemKind.Keyword, range, null, Localizer.Get("xaml.completion.templateSelector", "Selects inside the control's template.")));
+        items.Add(Item("^", CompletionItemKind.Keyword, range, null, Localizer.Get("xaml.completion.nestingSelector", "The parent selector (in a nested style).")));
         return range;
     }
 

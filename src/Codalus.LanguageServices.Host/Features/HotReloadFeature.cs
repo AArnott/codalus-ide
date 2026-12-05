@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Contracts.EditAndContinue;
 using Microsoft.CodeAnalysis.EditAndContinue;
@@ -368,6 +369,6 @@ internal sealed class HotReloadFeature(Func<Solution> currentSolution, Func<bool
             location = new Location(DocumentUris.FromPath(span.Path), Positions.ToRange(span.Span));
         }
 
-        return new HotReloadDiagnostic(diagnostic.Id, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), location);
+        return new HotReloadDiagnostic(diagnostic.Id, diagnostic.GetMessage(HostLocalization.Culture), location);
     }
 }

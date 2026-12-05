@@ -24,6 +24,10 @@ public sealed class EditorConfigFile
     }
 
     /// <summary>The options the page offers, from the catalog the markup host completes, in groups.</summary>
+    /// <remarks>
+    /// TODO(issue): translate the descriptions on the page as the markup host does in its hover and completion (#688,
+    /// <c>editorconfig.key.&lt;name&gt;</c> in its catalogues); they're English here.
+    /// </remarks>
     public static IReadOnlyList<EditorConfigOption> Options { get; } =
     [
         .. EditorConfigCatalog.Keys.Select(k => new EditorConfigOption(k.Name, k.Description, GroupOf(k.Name), k.Values)),

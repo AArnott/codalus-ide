@@ -86,9 +86,10 @@ public sealed partial class ShellHost
             StatusBar.ShowMessage(Localizer.Get("msg.refactoring.lookingForCodeActions", "Looking for code actions…"));
             var actions = await client.CodeActionsAsync(editor.Model.Uri, diagnostic.Range, [diagnostic], CancellationToken.None).ConfigureAwait(true);
             StatusBar.ClearMessage();
-            static bool Direct(CodeAction a) => !a.Title.EndsWith('…') && !a.Title.StartsWith("Suppress ", StringComparison.Ordinal) && !a.Title.StartsWith("Configure ", StringComparison.Ordinal);
-            var top = actions.Where(a => a.Kind == CodeActionKind.QuickFix && Direct(a)).OrderBy(a => a.IsPreferred == true ? 0 : 1).FirstOrDefault()
-                ?? actions.FirstOrDefault(a => a.Kind != CodeActionKind.QuickFix && Direct(a));
+            // Not one with a dialog (its title ends in an ellipsis in every language), nor a suppression (its kind, as titles are translated).
+            static bool Direct(CodeAction a) => !a.Title.EndsWith('…') && !a.Title.EndsWith("...", StringComparison.Ordinal) && a.Kind != CodeActionKind.Configure;
+            var top = actions.Where(a => CodeActionKind.IsQuickFix(a.Kind) && Direct(a)).OrderBy(a => a.IsPreferred == true ? 0 : 1).FirstOrDefault()
+                ?? actions.FirstOrDefault(a => !CodeActionKind.IsQuickFix(a.Kind) && Direct(a));
             if (top is null)
             {
                 ShowMessage(Localizer.Format("msg.intelliSense.noFix", "No fix for {0}.", diagnostic.Code ?? diagnostic.Message));

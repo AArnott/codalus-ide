@@ -1,5 +1,7 @@
+using System.Text.RegularExpressions;
 using Codalus.EditorConfig;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 
 namespace Codalus.Markup.Host.EditorConfig;
 
@@ -8,7 +10,7 @@ namespace Codalus.Markup.Host.EditorConfig;
 /// analyzer options) and their values, hover, and warnings for values a key doesn't take. Unknown keys are allowed:
 /// analyzers define their own.
 /// </summary>
-internal static class EditorConfigLanguage
+internal static partial class EditorConfigLanguage
 {
     private static EditorConfigKey[] Keys => EditorConfigCatalog.Keys;
 
@@ -22,7 +24,7 @@ internal static class EditorConfigLanguage
                 && !(key.EndsWith(".severity", StringComparison.Ordinal) && EditorConfigCatalog.Severities.Contains(value, StringComparer.OrdinalIgnoreCase)))
             {
                 diagnostics.Add(new Diagnostic(new LanguageServices.Protocol.Range(new Position(line, valueStart), new Position(line, valueStart + value.Length)),
-                    DiagnosticSeverity.Warning, "editorconfig.value", "editorconfig", $"'{value}' isn't a value of {key}. Expected: {string.Join(", ", allowed.Take(10))}{(allowed.Length > 10 ? ", …" : string.Empty)}."));
+                    DiagnosticSeverity.Warning, "editorconfig.value", "editorconfig", Localizer.Format("editorconfig.diagnostic.invalidValue", "'{0}' isn't a value of {1}. Expected: {2}{3}.", value, key, string.Join(", ", allowed.Take(10)), allowed.Length > 10 ? ", …" : string.Empty)));
             }
         }
 
@@ -45,8 +47,8 @@ internal static class EditorConfigLanguage
         {
             var start = lineStart + (lineText.Length - lineText.TrimStart().Length);
             var range = document.RangeOf(start, offset);
-            items.AddRange(Keys.Select(k => new CompletionItem(k.Name) { Kind = CompletionItemKind.Property, Documentation = MarkupContent.Markdown(k.Description), TextEdit = new TextEdit(range, k.Name + " = ") }));
-            items.Add(new CompletionItem("dotnet_diagnostic.<id>.severity") { Kind = CompletionItemKind.Snippet, TextEdit = new TextEdit(range, "dotnet_diagnostic.CA0000.severity = "), Documentation = MarkupContent.Markdown("The severity of one analyzer rule.") });
+            items.AddRange(Keys.Select(k => new CompletionItem(k.Name) { Kind = CompletionItemKind.Property, Documentation = MarkupContent.Markdown(Description(k)), TextEdit = new TextEdit(range, k.Name + " = ") }));
+            items.Add(new CompletionItem("dotnet_diagnostic.<id>.severity") { Kind = CompletionItemKind.Snippet, TextEdit = new TextEdit(range, "dotnet_diagnostic.CA0000.severity = "), Documentation = MarkupContent.Markdown(Localizer.Get("editorconfig.completion.diagnosticSeverity", "The severity of one analyzer rule.")) });
         }
         else
         {
@@ -71,14 +73,21 @@ internal static class EditorConfigLanguage
         {
             if (l == line && Keys.FirstOrDefault(k => k.Name.Equals(key, StringComparison.OrdinalIgnoreCase)) is { } known)
             {
-                var values = known.Values is { } v ? "\n\nValues: " + string.Join(", ", v.Select(x => "`" + x + "`")) : string.Empty;
-                return new Hover(MarkupContent.Markdown($"**{known.Name}**\n\n{known.Description}{values}"),
+                var values = known.Values is { } v ? "\n\n" + Localizer.Format("editorconfig.hover.values", "Values: {0}", string.Join(", ", v.Select(x => "`" + x + "`"))) : string.Empty;
+                return new Hover(MarkupContent.Markdown($"**{known.Name}**\n\n{Description(known)}{values}"),
                     new LanguageServices.Protocol.Range(new Position(l, keyStart), new Position(l, keyStart + key.Length)));
             }
         }
 
         return null;
     }
+
+    /// <summary>
+    /// A key's description in the display language, translated where it's shown (the language changes while the host
+    /// runs): the catalog keeps the English, also for the shell's EditorConfig page (#688).
+    /// </summary>
+    private static string Description(EditorConfigKey key) =>
+        Localizer.Get("editorconfig.key." + NonKeyCharacter().Replace(key.Name, "_"), key.Description);
 
     private static string[]? ValuesFor(string key) =>
         key.StartsWith("dotnet_diagnostic.", StringComparison.OrdinalIgnoreCase) && key.EndsWith(".severity", StringComparison.OrdinalIgnoreCase)
@@ -116,4 +125,8 @@ internal static class EditorConfigLanguage
             yield return (i, key, keyStart, value, equals + 1 + (raw.Length - raw.TrimStart().Length));
         }
     }
+
+    /// <summary>Characters a localization key doesn't take (<c>-</c> in <c>category-Style</c>).</summary>
+    [GeneratedRegex(@"[^A-Za-z0-9_./]")]
+    private static partial Regex NonKeyCharacter();
 }

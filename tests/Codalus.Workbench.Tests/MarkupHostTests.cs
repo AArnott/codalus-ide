@@ -236,6 +236,34 @@ public sealed class MarkupHostTests : IAsyncLifetime
         Assert.Contains("Stop looking", hover!.Contents.Value, StringComparison.Ordinal);
     }
 
+    /// <summary>The host's own text in <paramref name="locale"/>, from its catalogue.</summary>
+    private static string Catalogue(string locale, string key) =>
+        System.Text.Json.JsonElement.Parse(File.ReadAllText(Path.Combine(Metadata("CodalusRepoRoot"), "src", "Codalus.Markup.Host", "Localization", locale + ".json"))).GetProperty(key).GetString()!;
+
+    [Fact]
+    public async Task Its_messages_come_in_the_language_the_shell_names_and_follow_a_change()
+    {
+        // #688: the shell sends messagesLanguage; the open documents' diagnostics come again in it, hovers answer in it.
+        var ct = Timeout();
+        var text = "root = true\n\n[*.cs]\nindent_style = tabs\n";
+        var (config, uri, client) = await OpenAsync(".editorconfig", text);
+        var english = Assert.Single(await DiagnosticsAsync(config, d => d.Count > 0, ct)).Message;
+        Assert.Contains("isn't a value of", english, StringComparison.Ordinal);
+        Assert.Equal(Invalid("en"), english);
+        Assert.Contains(Catalogue("en", "editorconfig.key.indent_style"), (await client.HoverAsync(uri, At(text, "indent_st"), ct))!.Contents.Value, StringComparison.Ordinal);
+
+        await _service.ConfigureAsync(System.Text.Json.JsonSerializer.SerializeToElement(new Dictionary<string, object> { ["schemaDownload"] = false, ["messagesLanguage"] = "it" }));
+        Assert.Single(await DiagnosticsAsync(config, d => d.Count > 0 && d[0].Message == Invalid("it"), ct));
+        Assert.Contains(Catalogue("it", "editorconfig.key.indent_style"), (await client.HoverAsync(uri, At(text, "indent_st"), ct))!.Contents.Value, StringComparison.Ordinal);
+
+        await _service.ConfigureAsync(System.Text.Json.JsonSerializer.SerializeToElement(new Dictionary<string, object> { ["schemaDownload"] = false, ["messagesLanguage"] = "en" }));
+        Assert.Single(await DiagnosticsAsync(config, d => d.Count > 0 && d[0].Message == english, ct));
+
+        static string Invalid(string locale) => Catalogue(locale, "editorconfig.diagnostic.invalidValue")
+            .Replace("{0}", "tabs", StringComparison.Ordinal).Replace("{1}", "indent_style", StringComparison.Ordinal)
+            .Replace("{2}", "space, tab", StringComparison.Ordinal).Replace("{3}", string.Empty, StringComparison.Ordinal);
+    }
+
     private const string BookSchema = """
         <?xml version="1.0" encoding="utf-8"?>
         <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="qualified">

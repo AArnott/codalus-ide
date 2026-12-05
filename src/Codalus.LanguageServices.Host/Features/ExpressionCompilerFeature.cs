@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -31,7 +32,7 @@ namespace Codalus.LanguageServices.Host.Features;
 internal sealed class ExpressionCompilerFeature(Func<Solution> currentSolution, Func<string?, string?>? describeProject = null, ProjectId? miscellaneous = null, Func<ProjectId, bool>? stillLoading = null)
 {
     /// <summary>The start of every answer that says to try again once the project has loaded (the debugger's tests wait it out).</summary>
-    public const string StillLoadingMessage = "The frame's source file isn't in a loaded project yet: its project's references are still loading. Try the expression again in a moment.";
+    public static string StillLoadingMessage => Localizer.Get("expression.stillLoading", "The frame's source file isn't in a loaded project yet: its project's references are still loading. Try the expression again in a moment.");
 
     public const string TypeName = "__CodalusExpression";
     public const string MethodName = "Evaluate";
@@ -49,7 +50,7 @@ internal sealed class ExpressionCompilerFeature(Func<Solution> currentSolution, 
         var documents = all.Where(d => d.Project.Id != miscellaneous).ToList();
         if (documents.Count == 0 && all.Count > 0 && stillLoading?.Invoke(all[0].Project.Id) == true)
         {
-            return Failed(StillLoadingMessage + " (Only Miscellaneous Files has it, and the solution is still loading.)");
+            return Failed(StillLoadingMessage + " " + Localizer.Get("expression.stillLoadingMiscellaneousOnly", "(Only Miscellaneous Files has it, and the solution is still loading.)"));
         }
 
         var module = parameters.ModulePath is { Length: > 0 } path ? Path.GetFileNameWithoutExtension(path) : null;
@@ -59,7 +60,7 @@ internal sealed class ExpressionCompilerFeature(Func<Solution> currentSolution, 
                        ?? documents.FirstOrDefault();
         if (document is null)
         {
-            return Failed("The frame's source file isn't in a loaded project, so the expression can't be compiled.");
+            return Failed(Localizer.Get("expression.notInLoadedProject", "The frame's source file isn't in a loaded project, so the expression can't be compiled."));
         }
 
         // A project is in the workspace before its references are: they come with its design-time build. Compiled in
@@ -73,8 +74,9 @@ internal sealed class ExpressionCompilerFeature(Func<Solution> currentSolution, 
             var project = document.Project;
             var missing = project.MetadataReferences.OfType<PortableExecutableReference>().Count(r => r.FilePath is { } file && !File.Exists(file));
             var sent = describeProject?.Invoke(project.FilePath) is { } described ? $"; {described}" : string.Empty;
+            var missingText = missing > 0 ? Localizer.Format("expression.stillLoadingReferencesMissing", ", {0} of them missing", missing) : string.Empty;
             return Failed(StillLoadingMessage + " "
-                + $"({project.Name}: {project.MetadataReferences.Count} references{(missing > 0 ? $", {missing} of them missing" : string.Empty)}; {documents.Count} of the loaded projects have the file{sent}.)");
+                + Localizer.Format("expression.stillLoadingReferences", "({0}: {1} references{2}; {3} of the loaded projects have the file{4}.)", project.Name, project.MetadataReferences.Count, missingText, documents.Count, sent));
         }
 
         try
@@ -83,7 +85,7 @@ internal sealed class ExpressionCompilerFeature(Func<Solution> currentSolution, 
             {
                 LanguageNames.CSharp => await CSharpAsync(document, parameters, cancellationToken).ConfigureAwait(false),
                 LanguageNames.VisualBasic => await VisualBasicExpressionCompiler.CompileAsync(document, parameters, Interlocked.Increment(ref _count), cancellationToken).ConfigureAwait(false),
-                _ => Failed($"{document.Project.Language} expressions can't be compiled here."),
+                _ => Failed(Localizer.Format("expression.languageNotSupported", "{0} expressions can't be compiled here.", document.Project.Language)),
             };
 
             // Errors against inputs that are still coming may be theirs, not the expression's: said as such, so the
@@ -91,14 +93,14 @@ internal sealed class ExpressionCompilerFeature(Func<Solution> currentSolution, 
             if (result.Errors.Length > 0 && stillLoading?.Invoke(document.Project.Id) == true)
             {
                 var sent = describeProject?.Invoke(document.Project.FilePath) is { } described ? $"; {described}" : string.Empty;
-                return Failed(StillLoadingMessage + $" ({document.Project.Name}: the solution is still loading{sent}; the compiler said: {string.Join(" ", result.Errors)})");
+                return Failed(StillLoadingMessage + " " + Localizer.Format("expression.stillLoadingCompilerSaid", "({0}: the solution is still loading{1}; the compiler said: {2})", document.Project.Name, sent, string.Join(" ", result.Errors)));
             }
 
             return result;
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or NotSupportedException)
         {
-            return Failed("The expression couldn't be compiled: " + ex.Message);
+            return Failed(Localizer.Format("expression.couldNotCompile", "The expression couldn't be compiled: {0}", ex.Message));
         }
     }
 
@@ -152,12 +154,12 @@ internal sealed class ExpressionCompilerFeature(Func<Solution> currentSolution, 
 
         if (rewriter.NeedsThis && (type is null || member is null or INamedTypeSymbol || member.IsStatic))
         {
-            return Failed("'this' isn't available in a static method.");
+            return Failed(Localizer.Get("expression.thisInStatic", "'this' isn't available in a static method."));
         }
 
         if (rewriter.Captured.FirstOrDefault(c => c.Type.IsAnonymousType) is { Name: { } anonymous })
         {
-            return Failed($"'{anonymous}' has an anonymous type, which a compiled expression can't take.");
+            return Failed(Localizer.Format("expression.anonymousType", "'{0}' has an anonymous type, which a compiled expression can't take.", anonymous));
         }
 
         // The type parameters in scope, as the runtime orders a frame's type arguments: the types', outermost first, then the method's.
@@ -232,7 +234,7 @@ internal sealed class ExpressionCompilerFeature(Func<Solution> currentSolution, 
         return result!;
     }
 
-    private static string Describe(Diagnostic diagnostic) => diagnostic.Id + ": " + diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+    private static string Describe(Diagnostic diagnostic) => diagnostic.Id + ": " + diagnostic.GetMessage(HostLocalization.Culture);
 
     /// <summary>The compilation unit around the expression: the usings in scope at the position, the namespace, the attributes that let the assembly reach non-public members, and the method.</summary>
     private static string Source(SyntaxNode root, int position, CSharpCompilation original, IEnumerable<string> friends, List<ITypeParameterSymbol> typeParameters, List<string> signature, string expression, bool statement)
@@ -410,7 +412,7 @@ internal sealed class ExpressionCompilerFeature(Func<Solution> currentSolution, 
 
         public override SyntaxNode? VisitBaseExpression(BaseExpressionSyntax node)
         {
-            Problem ??= "'base' can't be used in an expression here.";
+            Problem ??= Localizer.Get("expression.base", "'base' can't be used in an expression here.");
             return node;
         }
 
@@ -469,7 +471,7 @@ internal sealed class ExpressionCompilerFeature(Func<Solution> currentSolution, 
                 };
                 if (type is null)
                 {
-                    Problem ??= $"'{name}' is a query's range variable, which an expression can't use here.";
+                    Problem ??= Localizer.Format("expression.rangeVariable", "'{0}' is a query's range variable, which an expression can't use here.", name);
                     return null;
                 }
 
@@ -483,7 +485,7 @@ internal sealed class ExpressionCompilerFeature(Func<Solution> currentSolution, 
 
             if (!typeOnly && symbols.Any(s => s is IMethodSymbol { MethodKind: MethodKind.LocalFunction }))
             {
-                Problem ??= $"'{name}' is a local function, which an expression can't call here.";
+                Problem ??= Localizer.Format("expression.localFunction", "'{0}' is a local function, which an expression can't call here.", name);
                 return null;
             }
 
