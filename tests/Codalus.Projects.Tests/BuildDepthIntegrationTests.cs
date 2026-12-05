@@ -300,4 +300,27 @@ public sealed class BuildDepthIntegrationTests : IAsyncLifetime
         Assert.DoesNotContain("PreBuild", text, StringComparison.Ordinal);
         Assert.DoesNotContain("RunPostBuildEvent", text, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// A build's compiler messages follow the language of code messages (#688): the shell passes it as the global
+    /// property <c>PreferredUILang</c>, which the SDK hands to csc, so the Build entries read as the editor's do.
+    /// </summary>
+    [Fact]
+    public async Task The_compilers_messages_come_in_the_language_the_options_name()
+    {
+        File.WriteAllText(Path.Combine(Fixture, "src", "Hello", "Unused.cs"), "internal static class Unused\n{\n    public static void Run()\n    {\n        int unused;\n    }\n}\n");
+        async Task<string> WarningAsync(Dictionary<string, string>? properties)
+        {
+            _options = new BuildOptions { UpToDateCheck = false, Properties = properties };
+            await BuildAsync(HelloProject, BuildTargets.Rebuild);
+            return Assert.Single(_builds.Diagnostics, d => d.Code == "CS0168").Message;
+        }
+
+        var english = await WarningAsync(null);
+        Assert.Contains("is declared but never used", english, StringComparison.Ordinal);
+        var italian = await WarningAsync(new Dictionary<string, string> { ["PreferredUILang"] = "it" });
+        Assert.NotEqual(english, italian);
+        Assert.Contains("'unused'", italian, StringComparison.Ordinal);
+        Assert.Contains("variabile", italian, StringComparison.OrdinalIgnoreCase);
+    }
 }

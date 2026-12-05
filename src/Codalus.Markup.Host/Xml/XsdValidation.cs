@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Xml;
 using System.Xml.Schema;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Codalus.Markup.Host.Json;
 
 namespace Codalus.Markup.Host.Xml;
@@ -49,7 +50,7 @@ internal sealed class XsdValidation
 
         if (cached.Error is { } error)
         {
-            return [new Diagnostic(document.RangeOf(0, Math.Min(1, document.Text.Length)), DiagnosticSeverity.Warning, "xml.schemaLoad", "xml", $"The schema couldn't be read: {error}")];
+            return [new Diagnostic(document.RangeOf(0, Math.Min(1, document.Text.Length)), DiagnosticSeverity.Warning, "xml.schemaLoad", "xml", Localizer.Format("xml.diagnostic.schemaLoad", "The schema couldn't be read: {0}", error))];
         }
 
         var diagnostics = new List<Diagnostic>();

@@ -1,3 +1,5 @@
+using Codalus.Workbench.Localization.Internal;
+
 namespace Codalus.LanguageServices.Host.Xaml;
 
 /// <summary>An attribute: its name (<c>prefix:Local</c> or <c>Owner.Property</c>), its value and their offsets.</summary>
@@ -111,7 +113,14 @@ internal sealed class XamlElement
     }
 }
 
-internal sealed record XamlSyntaxError(int Start, int End, string Message);
+/// <summary>
+/// A syntax error. Parses are shared between requests (<see cref="XamlContext"/>) and the language of messages can
+/// change while the host runs (#688), so its message is made in the current language each time it's read.
+/// </summary>
+internal sealed record XamlSyntaxError(int Start, int End, Func<string> Describe)
+{
+    public string Message => Describe();
+}
 
 /// <summary>
 /// A tolerant XAML parser (M19a, ADR 0047): elements, attributes and their offsets from text being typed, with the
@@ -163,7 +172,7 @@ internal sealed class XamlDocument
                 var end = text.IndexOf("-->", i + 4, StringComparison.Ordinal);
                 if (end < 0)
                 {
-                    Errors.Add(new XamlSyntaxError(i, text.Length, "The comment isn't closed (-->)."));
+                    Errors.Add(new XamlSyntaxError(i, text.Length, () => Localizer.Get("xaml.syntax.commentNotClosed", "The comment isn't closed (-->).")));
                     i = text.Length;
                 }
                 else
@@ -197,7 +206,7 @@ internal sealed class XamlDocument
         {
             var open = stack.Pop();
             open.End = text.Length;
-            Errors.Add(new XamlSyntaxError(open.Start, open.NameEnd, $"The element '{open.Name}' isn't closed."));
+            Errors.Add(new XamlSyntaxError(open.Start, open.NameEnd, () => Localizer.Format("xaml.syntax.elementNotClosed", "The element '{0}' isn't closed.", open.Name)));
         }
     }
 
@@ -240,12 +249,12 @@ internal sealed class XamlDocument
         }
         else
         {
-            Errors.Add(new XamlSyntaxError(start, nameEnd, "A XAML file has one root element."));
+            Errors.Add(new XamlSyntaxError(start, nameEnd, () => Localizer.Get("xaml.syntax.oneRoot", "A XAML file has one root element.")));
         }
 
         if (element.Name.Length == 0)
         {
-            Errors.Add(new XamlSyntaxError(start, start + 1, "An element name is expected after '<'."));
+            Errors.Add(new XamlSyntaxError(start, start + 1, () => Localizer.Get("xaml.syntax.elementNameExpected", "An element name is expected after '<'.")));
         }
 
         var i = nameEnd;
@@ -277,14 +286,14 @@ internal sealed class XamlDocument
             if (c == '<')
             {
                 // A new tag before this one ended: the user is typing in it.
-                Errors.Add(new XamlSyntaxError(start, nameEnd, $"The start tag of '{element.Name}' isn't finished ('>' expected)."));
+                Errors.Add(new XamlSyntaxError(start, nameEnd, () => Localizer.Format("xaml.syntax.startTagNotFinished", "The start tag of '{0}' isn't finished ('>' expected).", element.Name)));
                 stack.Push(element);
                 return i;
             }
 
             if (!IsNameChar(c))
             {
-                Errors.Add(new XamlSyntaxError(i, i + 1, $"Unexpected '{c}' in the tag of '{element.Name}'."));
+                Errors.Add(new XamlSyntaxError(i, i + 1, () => Localizer.Format("xaml.syntax.unexpectedCharacter", "Unexpected '{0}' in the tag of '{1}'.", c, element.Name)));
                 i++;
                 continue;
             }
@@ -300,7 +309,7 @@ internal sealed class XamlDocument
 
             if (i >= text.Length || text[i] != '=')
             {
-                Errors.Add(new XamlSyntaxError(attribute.NameStart, attribute.NameEnd, $"The attribute '{attribute.Name}' has no value."));
+                Errors.Add(new XamlSyntaxError(attribute.NameStart, attribute.NameEnd, () => Localizer.Format("xaml.syntax.attributeNoValue", "The attribute '{0}' has no value.", attribute.Name)));
                 continue;
             }
 
@@ -312,7 +321,7 @@ internal sealed class XamlDocument
 
             if (i >= text.Length || text[i] is not ('"' or '\''))
             {
-                Errors.Add(new XamlSyntaxError(attribute.NameStart, attribute.NameEnd, $"The value of '{attribute.Name}' must be quoted."));
+                Errors.Add(new XamlSyntaxError(attribute.NameStart, attribute.NameEnd, () => Localizer.Format("xaml.syntax.valueNotQuoted", "The value of '{0}' must be quoted.", attribute.Name)));
                 continue;
             }
 
@@ -327,7 +336,7 @@ internal sealed class XamlDocument
                 var stop = new[] { newline, lessThan, text.Length }.Where(x => x >= 0).Min();
                 attribute.ValueEnd = stop;
                 attribute.Value = text[attribute.ValueStart..stop];
-                Errors.Add(new XamlSyntaxError(attribute.NameStart, stop, $"The value of '{attribute.Name}' isn't closed ({quote})."));
+                Errors.Add(new XamlSyntaxError(attribute.NameStart, stop, () => Localizer.Format("xaml.syntax.valueNotClosed", "The value of '{0}' isn't closed ({1}).", attribute.Name, quote)));
                 i = stop;
                 continue;
             }
@@ -337,7 +346,7 @@ internal sealed class XamlDocument
             i = close + 1;
         }
 
-        Errors.Add(new XamlSyntaxError(start, nameEnd, $"The start tag of '{element.Name}' isn't finished ('>' expected)."));
+        Errors.Add(new XamlSyntaxError(start, nameEnd, () => Localizer.Format("xaml.syntax.startTagNotFinished", "The start tag of '{0}' isn't finished ('>' expected).", element.Name)));
         element.End = text.Length;
         stack.Push(element);
         return text.Length;
@@ -354,14 +363,15 @@ internal sealed class XamlDocument
         var end = close < 0 || (next >= 0 && next < close) ? nameEnd : close + 1;
         if (end == nameEnd)
         {
-            Errors.Add(new XamlSyntaxError(start, nameEnd, $"The end tag '{name}' isn't finished ('>' expected)."));
+            Errors.Add(new XamlSyntaxError(start, nameEnd, () => Localizer.Format("xaml.syntax.endTagNotFinished", "The end tag '{0}' isn't finished ('>' expected).", name)));
         }
 
         if (!stack.Any(e => e.Name == name))
         {
-            Errors.Add(new XamlSyntaxError(start, Math.Max(nameEnd, start + 2), stack.Count > 0
-                ? $"The end tag '{name}' doesn't match the open element '{stack.Peek().Name}'."
-                : $"The end tag '{name}' has no start tag."));
+            var openName = stack.Count > 0 ? stack.Peek().Name : null;
+            Errors.Add(new XamlSyntaxError(start, Math.Max(nameEnd, start + 2), openName is not null
+                ? () => Localizer.Format("xaml.syntax.endTagMismatch", "The end tag '{0}' doesn't match the open element '{1}'.", name, openName)
+                : () => Localizer.Format("xaml.syntax.endTagNoStart", "The end tag '{0}' has no start tag.", name)));
             return end;
         }
 
@@ -377,7 +387,7 @@ internal sealed class XamlDocument
             }
 
             open.End = start;
-            Errors.Add(new XamlSyntaxError(open.Start, open.NameEnd, $"The element '{open.Name}' isn't closed."));
+            Errors.Add(new XamlSyntaxError(open.Start, open.NameEnd, () => Localizer.Format("xaml.syntax.elementNotClosed", "The element '{0}' isn't closed.", open.Name)));
         }
 
         return end;

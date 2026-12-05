@@ -137,7 +137,7 @@ More commands, including publishing the shell and running the benchmarks, are in
 
 ## Translating
 
-Codalus IDE is in English, German, Greek, French and Italian, and its text is ready for more languages: every menu, command, setting and window reads from a JSON catalogue per language, and a language you choose (Tools → Options → Environment → Display Language, or the first-run setup) shows after a restart. A string that isn't translated yet shows in English, so a partial translation already helps.
+Codalus IDE is in English, German, Greek, French and Italian, and its text is ready for more languages: every menu, command, setting and window reads from a JSON catalogue per language, as do the language services' own diagnostics, lightbulb titles and hovers (the compiler's messages come in Roslyn's translations), and a language you choose (Tools → Options → Environment → Display Language, or the first-run setup) shows after a restart. A string that isn't translated yet shows in English, so a partial translation already helps.
 
 To translate, see [Translating Codalus IDE](docs/translating.md). A translation is a pull request into `develop`:
 

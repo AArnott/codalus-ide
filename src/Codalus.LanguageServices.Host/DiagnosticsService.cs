@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using RoslynDiagnostic = Microsoft.CodeAnalysis.Diagnostic;
@@ -225,7 +226,7 @@ internal sealed class DiagnosticsService : IDisposable
             .Where(d => !d.IsSuppressed && d.Location.IsInSource && d.Severity != RoslynSeverity.Hidden)
             .Select(d => (Diagnostic: d, Mapped: d.Location.GetMappedLineSpan()))
             .Where(d => d.Mapped.HasMappedPath && Paths.Comparer.Equals(Path.GetFullPath(d.Mapped.Path), Path.GetFullPath(path)))
-            .DistinctBy(d => (d.Diagnostic.Id, d.Mapped.Span, d.Diagnostic.GetMessage(System.Globalization.CultureInfo.CurrentCulture)))
+            .DistinctBy(d => (d.Diagnostic.Id, d.Mapped.Span, d.Diagnostic.GetMessage(HostLocalization.Culture)))
             .Select(d => Convert(d.Diagnostic) with { Range = Positions.ToRange(d.Mapped.Span) })];
 
     /// <summary>
@@ -343,7 +344,7 @@ internal sealed class DiagnosticsService : IDisposable
 
     /// <summary>
     /// What a background pass found in one project, kept while the project and everything it references are unchanged
-    /// (its dependent version, references and the analysis scope), so the next pass skips it.
+    /// (its dependent version, references, the analysis scope and the language of messages), so the next pass skips it.
     /// </summary>
     private sealed record ProjectPass(
         PassVersion Version,
@@ -557,6 +558,9 @@ internal sealed class DiagnosticsService : IDisposable
 
         var (requested, current) = (AnalysisScope, AnalysisProject);
         string ScopeFor(Project project) => ScopeOf(requested, current, project.FilePath);
+
+        // Results are kept per scope and language of messages (#688): a pass in another language makes them again.
+        var language = HostLocalization.CacheSuffix;
         var included = solution.Projects
             .Where(p => p.Id != _workspace.MiscellaneousProjectId)
             .Select(p => p.Id)
@@ -593,7 +597,7 @@ internal sealed class DiagnosticsService : IDisposable
         {
             var version = versions[project.Id] = await VersionOfAsync(project, token).ConfigureAwait(false);
             var scope = ScopeFor(project);
-            if (previous.TryGetValue(project.Id, out var cached) && !(progress.Full && cached.Partial) && (cached.Version.Dependent == version.Dependent || cached.Version.Own == version.Own) && cached.Scope == scope
+            if (previous.TryGetValue(project.Id, out var cached) && !(progress.Full && cached.Partial) && (cached.Version.Dependent == version.Dependent || cached.Version.Own == version.Own) && cached.Scope == scope + language
                 && cached.References.SequenceEqual(project.MetadataReferences) && cached.Analyzers.SequenceEqual(project.AnalyzerReferences))
             {
                 // Unchanged since the last pass, with everything it references, or what changed below were bodies.
@@ -608,10 +612,10 @@ internal sealed class DiagnosticsService : IDisposable
             }
 
             if (usePersisted && keys?.Key(project.Id) is { } key && LanguageStateCache.Folder(keys.Project(project.Id)?.Parsed) is { } folder
-                && LanguageStateCache.Read(folder) is { } entry && entry.Key == key && entry.Scope == scope)
+                && LanguageStateCache.Read(folder) is { } entry && entry.Key == key && entry.Scope == scope + language)
             {
                 // Unchanged since the last session (M34c): its diagnostics without compiling it.
-                results[project.Id] = new ProjectPass(version, [.. project.MetadataReferences], [.. project.AnalyzerReferences], scope, entry.Documents,
+                results[project.Id] = new ProjectPass(version, [.. project.MetadataReferences], [.. project.AnalyzerReferences], scope + language, entry.Documents,
                     [.. entry.Files.Where(f => File.Exists(f.Path)).Select(f => (f.Path, f.Items))]);
                 Interlocked.Increment(ref persisted);
             }
@@ -659,7 +663,7 @@ internal sealed class DiagnosticsService : IDisposable
             // Only method bodies of a few of its files changed (its semantic version stands): those files are analyzed
             // alone, the rest keep the last pass's diagnostics, and a full pass after a pause checks the project whole.
             if (!progress.Full && !provisional.Contains(project.Id) && previous.TryGetValue(project.Id, out var before)
-                && before is { Texts: { } texts, Semantic: { } kept } && kept == semantic && before.Scope == scope
+                && before is { Texts: { } texts, Semantic: { } kept } && kept == semantic && before.Scope == scope + language
                 && before.References.SequenceEqual(project.MetadataReferences) && before.Analyzers.SequenceEqual(project.AnalyzerReferences)
                 && ChangedDocuments(project, texts) is { Count: > 0 and <= PartialDocuments } changed)
             {
@@ -696,7 +700,7 @@ internal sealed class DiagnosticsService : IDisposable
                 }
 
                 // Not written for the next session, nor its reference assembly: the full pass does.
-                results[project.Id] = new ProjectPass(version, [.. project.MetadataReferences], [.. project.AnalyzerReferences], scope, project.DocumentIds.Count, partial)
+                results[project.Id] = new ProjectPass(version, [.. project.MetadataReferences], [.. project.AnalyzerReferences], scope + language, project.DocumentIds.Count, partial)
                 {
                     Generated = before.Generated,
                     Texts = TextVersions(project),
@@ -758,7 +762,7 @@ internal sealed class DiagnosticsService : IDisposable
                 }
             }
 
-            results[project.Id] = new ProjectPass(version, [.. project.MetadataReferences], [.. project.AnalyzerReferences], scope, project.DocumentIds.Count, found)
+            results[project.Id] = new ProjectPass(version, [.. project.MetadataReferences], [.. project.AnalyzerReferences], scope + language, project.DocumentIds.Count, found)
             {
                 Generated = hasDependents.Contains(project.Id) ? await GeneratedOfAsync(project, token).ConfigureAwait(false) : null,
                 Texts = TextVersions(project),
@@ -768,7 +772,7 @@ internal sealed class DiagnosticsService : IDisposable
             {
                 // For the next session (M34c): the diagnostics now and, for a project others reference, its reference
                 // assembly once the pass has published (its emit isn't on the way to the diagnostics).
-                var entry = new LanguageStateCache.Entry(LanguageStateCache.Schema, key, scope, project.DocumentIds.Count,
+                var entry = new LanguageStateCache.Entry(LanguageStateCache.Schema, key, scope + language, project.DocumentIds.Count,
                     [.. found.Select(f => new LanguageStateCache.FileDiagnostics(f.Item1, f.Item2))]);
                 await _referenceWriter.WaitAsync(token).ConfigureAwait(false);
                 int write;
@@ -1140,7 +1144,7 @@ internal sealed class DiagnosticsService : IDisposable
             },
             diagnostic.Id,
             diagnostic.Descriptor.Category == "Compiler" ? "csharp" : "analyzer",
-            diagnostic.GetMessage(System.Globalization.CultureInfo.CurrentCulture))
+            diagnostic.GetMessage(HostLocalization.Culture))
         {
             CodeDescription = string.IsNullOrEmpty(help) ? null : new CodeDescription(help),
             Tags = tags.Count == 0 ? null : [.. tags],

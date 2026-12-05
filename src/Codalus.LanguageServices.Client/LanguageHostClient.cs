@@ -311,6 +311,13 @@ public sealed class LanguageHostClient : IAsyncDisposable
             return;
         }
 
+        // Fixed initialization options are the ones from when the service registered: the settings since then follow
+        // (the language of code messages among them, #688), before the documents.
+        if (InitializationOptions is not null && _settings is { } latest)
+        {
+            await connection.NotifyAsync(Methods.DidChangeConfiguration, new DidChangeConfigurationParams(latest), json.DidChangeConfigurationParams, cancellationToken).ConfigureAwait(false);
+        }
+
         var loading = LoadingProvider?.Invoke();
         if (ProjectsProvider?.Invoke() is { Count: > 0 } projects)
         {

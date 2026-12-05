@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using System.Xml;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 
 namespace Codalus.Markup.Host.Xml;
 
@@ -74,14 +75,14 @@ internal sealed partial class XmlLanguage(Func<string, string, CancellationToken
                 {
                     var start = match.Groups[2].Index;
                     diagnostics.Add(new Diagnostic(document.RangeOf(start, start + match.Groups[2].Length), DiagnosticSeverity.Warning, "msbuild.value", "msbuild",
-                        $"'{value}' isn't a known value of {name}. Expected: {string.Join(", ", allowed)}."));
+                        Localizer.Format("msbuild.diagnostic.unknownValue", "'{0}' isn't a known value of {1}. Expected: {2}.", value, name, string.Join(", ", allowed))));
                 }
 
                 if (name == "TargetFramework" && value.Length > 0 && !value.Contains("$(", StringComparison.Ordinal) && !Tfm().IsMatch(value))
                 {
                     var start = match.Groups[2].Index;
                     diagnostics.Add(new Diagnostic(document.RangeOf(start, start + match.Groups[2].Length), DiagnosticSeverity.Warning, "msbuild.tfm", "msbuild",
-                        $"'{value}' doesn't look like a target framework (e.g. net10.0, netstandard2.0, net48)."));
+                        Localizer.Format("msbuild.diagnostic.targetFramework", "'{0}' doesn't look like a target framework (e.g. net10.0, netstandard2.0, net48).", value)));
                 }
 
                 // TargetFrameworks is a ';'-separated list (#573): each framework in it is checked on its own.
@@ -94,7 +95,7 @@ internal sealed partial class XmlLanguage(Func<string, string, CancellationToken
                         {
                             var start = match.Groups[2].Index + entry.Index + (entry.Value.Length - entry.Value.TrimStart().Length);
                             diagnostics.Add(new Diagnostic(document.RangeOf(start, start + framework.Length), DiagnosticSeverity.Warning, "msbuild.tfm", "msbuild",
-                                $"'{framework}' doesn't look like a target framework (e.g. net10.0, netstandard2.0, net48)."));
+                                Localizer.Format("msbuild.diagnostic.targetFramework", "'{0}' doesn't look like a target framework (e.g. net10.0, netstandard2.0, net48).", framework)));
                         }
                     }
                 }
@@ -125,11 +126,11 @@ internal sealed partial class XmlLanguage(Func<string, string, CancellationToken
                 }
                 else if (parent == "PropertyGroup")
                 {
-                    items.AddRange(MsBuildKnowledge.Properties.Select(p => Item(p.Name, CompletionItemKind.Property, p.Description, range)));
+                    items.AddRange(MsBuildKnowledge.Properties.Select(p => Item(p.Name, CompletionItemKind.Property, Description(p), range)));
                 }
                 else if (parent is "ItemGroup" or "ItemDefinitionGroup")
                 {
-                    items.AddRange(MsBuildKnowledge.Items.Select(i => Item(i.Name, CompletionItemKind.Class, i.Description, range)));
+                    items.AddRange(MsBuildKnowledge.Items.Select(i => Item(i.Name, CompletionItemKind.Class, Description(i), range)));
                 }
                 else if (parent == "Target")
                 {
@@ -219,13 +220,13 @@ internal sealed partial class XmlLanguage(Func<string, string, CancellationToken
         var lines = new List<string>();
         if (parent == "PropertyGroup" || MsBuildKnowledge.Property(name) is not null && parent is not ("ItemGroup" or "Project"))
         {
-            lines.Add($"**{name}** (property)");
+            lines.Add(Localizer.Format("msbuild.hover.property", "**{0}** (property)", name));
             if (MsBuildKnowledge.Property(name) is { } property)
             {
-                lines.Add(property.Description);
+                lines.Add(Description(property));
                 if (property.Values is { Length: > 0 } values)
                 {
-                    lines.Add("Values: " + string.Join(", ", values.Select(v => "`" + v + "`")));
+                    lines.Add(Localizer.Format("msbuild.hover.values", "Values: {0}", string.Join(", ", values.Select(v => "`" + v + "`"))));
                 }
             }
 
@@ -233,16 +234,17 @@ internal sealed partial class XmlLanguage(Func<string, string, CancellationToken
             if (evaluate is not null && document.Path is { } path && IsProjectFile(path)
                 && await evaluate(path, name, cancellationToken).ConfigureAwait(false) is { } evaluated)
             {
-                lines.Add($"Evaluated: `{(string.IsNullOrEmpty(evaluated.Value) ? "(empty)" : evaluated.Value)}`" + (evaluated.Origin is { Length: > 0 } origin ? $" — {origin}" : string.Empty));
+                lines.Add(Localizer.Format("msbuild.hover.evaluated", "Evaluated: `{0}`", string.IsNullOrEmpty(evaluated.Value) ? Localizer.Get("msbuild.hover.emptyValue", "(empty)") : evaluated.Value)
+                          + (evaluated.Origin is { Length: > 0 } origin ? $" — {origin}" : string.Empty));
             }
         }
         else if (MsBuildKnowledge.Item(name) is { } item)
         {
-            lines.Add($"**{name}** (item)");
-            lines.Add(item.Description);
+            lines.Add(Localizer.Format("msbuild.hover.item", "**{0}** (item)", name));
+            lines.Add(Description(item));
             if (item.Metadata.Length > 0)
             {
-                lines.Add("Metadata: " + string.Join(", ", item.Metadata.Select(m => "`" + m + "`")));
+                lines.Add(Localizer.Format("msbuild.hover.metadata", "Metadata: {0}", string.Join(", ", item.Metadata.Select(m => "`" + m + "`"))));
             }
         }
         else
@@ -252,6 +254,12 @@ internal sealed partial class XmlLanguage(Func<string, string, CancellationToken
 
         return new Hover(MarkupContent.Markdown(string.Join("\n\n", lines)), document.RangeOf(start, end));
     }
+
+    /// <summary>A well-known property's description in the display language, translated where it's shown (#688).</summary>
+    private static string Description(MsBuildProperty property) => Localizer.Get("msbuild.property." + property.Name, property.Description);
+
+    /// <summary>A well-known item type's description in the display language, translated where it's shown (#688).</summary>
+    private static string Description(MsBuildItem item) => Localizer.Get("msbuild.item." + item.Name, item.Description);
 
     private static bool IsProjectFile(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".csproj" or ".fsproj" or ".vbproj" or ".proj" or ".esproj" or ".sqlproj";

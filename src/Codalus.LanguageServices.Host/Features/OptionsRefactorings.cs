@@ -1,5 +1,6 @@
 using System.Text;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CSharp;
@@ -82,17 +83,17 @@ internal static class OptionsRefactorings
         {
             var items = members.Select(m => new OptionItem(m.Name, $"{TypeOf(m).ToDisplayString(s_type)} {m.Name}", true)).ToArray();
             yield return new OptionsCodeAction(
-                "Generate constructor…",
-                new CodeActionOptions($"Generate Constructor: {type.Name}", items) { Message = "Initialize these members from parameters:" },
+                Localizer.Get("refactoring.generateConstructor.title", "Generate constructor…"),
+                new CodeActionOptions(Localizer.Format("refactoring.generateConstructor.dialogTitle", "Generate Constructor: {0}", type.Name), items) { Message = Localizer.Get("refactoring.generateConstructor.message", "Initialize these members from parameters:") },
                 (choices, ct) => GenerateConstructorAsync(document, typeSyntax, type, members, choices, ct));
             yield return new OptionsCodeAction(
-                "Generate Equals and GetHashCode…",
-                new CodeActionOptions($"Generate Equals and GetHashCode: {type.Name}",
+                Localizer.Get("refactoring.generateEquals.title", "Generate Equals and GetHashCode…"),
+                new CodeActionOptions(Localizer.Format("refactoring.generateEquals.dialogTitle", "Generate Equals and GetHashCode: {0}", type.Name),
                 [
                     .. items,
-                    new OptionItem("!equatable", $"Implement IEquatable<{type.Name}>", true),
-                    new OptionItem("!operators", "Generate operators == and !=", type.TypeKind == TypeKind.Struct),
-                ]) { Message = "Compare these members:" },
+                    new OptionItem("!equatable", Localizer.Format("refactoring.generateEquals.implementEquatable", "Implement IEquatable<{0}>", type.Name), true),
+                    new OptionItem("!operators", Localizer.Get("refactoring.generateEquals.generateOperators", "Generate operators == and !="), type.TypeKind == TypeKind.Struct),
+                ]) { Message = Localizer.Get("refactoring.generateEquals.message", "Compare these members:") },
                 (choices, ct) => GenerateEqualityAsync(document, typeSyntax, type, members, choices, ct));
         }
 
@@ -100,8 +101,8 @@ internal static class OptionsRefactorings
         if (overridable.Count > 0)
         {
             yield return new OptionsCodeAction(
-                "Generate overrides…",
-                new CodeActionOptions($"Generate Overrides: {type.Name}", [.. overridable.Select(m => new OptionItem(Key(m), m.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat), false) { Detail = m.ContainingType.Name })]),
+                Localizer.Get("refactoring.generateOverrides.title", "Generate overrides…"),
+                new CodeActionOptions(Localizer.Format("refactoring.generateOverrides.dialogTitle", "Generate Overrides: {0}", type.Name), [.. overridable.Select(m => new OptionItem(Key(m), m.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat), false) { Detail = m.ContainingType.Name })]),
                 (choices, ct) => GenerateOverridesAsync(document, typeSyntax, overridable, choices, ct));
         }
 
@@ -116,12 +117,12 @@ internal static class OptionsRefactorings
         {
             var name = "I" + type.Name;
             yield return new OptionsCodeAction(
-                "Extract interface…",
-                new CodeActionOptions($"Extract Interface: {type.Name}", [.. publicMembers.Select(m => new OptionItem(Key(m), m.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat), true))])
+                Localizer.Get("refactoring.extractInterface.title", "Extract interface…"),
+                new CodeActionOptions(Localizer.Format("refactoring.extractInterface.dialogTitle", "Extract Interface: {0}", type.Name), [.. publicMembers.Select(m => new OptionItem(Key(m), m.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat), true))])
                 {
-                    NameLabel = "Interface name",
+                    NameLabel = Localizer.Get("refactoring.extractInterface.nameLabel", "Interface name"),
                     Name = name,
-                    Message = "Members of the interface:",
+                    Message = Localizer.Get("refactoring.extractInterface.message", "Members of the interface:"),
                 },
                 (choices, ct) => ExtractInterfaceAsync(document, typeSyntax, type, publicMembers, choices, ct));
         }
@@ -306,11 +307,11 @@ internal static class OptionsRefactorings
     // ------------------------------------------------------------------ Change Signature
 
     private static OptionsCodeAction ChangeSignature(Document document, IMethodSymbol method) => new(
-        "Change signature…",
-        new CodeActionOptions($"Change Signature: {method.Name}", [.. method.Parameters.Select(p => new OptionItem(p.Name, $"{p.Type.ToDisplayString(s_type)} {p.Name}", true))])
+        Localizer.Get("refactoring.changeSignature.title", "Change signature…"),
+        new CodeActionOptions(Localizer.Format("refactoring.changeSignature.dialogTitle", "Change Signature: {0}", method.Name), [.. method.Parameters.Select(p => new OptionItem(p.Name, $"{p.Type.ToDisplayString(s_type)} {p.Name}", true))])
         {
             Reorderable = true,
-            Message = "Reorder the parameters, or uncheck one to remove it. Calls are updated.",
+            Message = Localizer.Get("refactoring.changeSignature.message", "Reorder the parameters, or uncheck one to remove it. Calls are updated."),
         },
         (choices, ct) => ChangeSignatureAsync(document, method, choices, ct));
 

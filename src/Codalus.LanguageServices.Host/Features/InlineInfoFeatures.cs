@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -270,7 +271,7 @@ internal static class CodeLensFeature
                 return lens with { Command = new Command("-", string.Empty) }; // a plain class nothing derives from
             }
 
-            return lens with { Command = new Command(count == 1 ? "1 implementation" : $"{count} implementations", ImplementationsCommand) { Arguments = arguments } };
+            return lens with { Command = new Command(count == 1 ? Localizer.Get("codeLens.oneImplementation", "1 implementation") : Localizer.Format("codeLens.implementations", "{0} implementations", count), ImplementationsCommand) { Arguments = arguments } };
         }
 
         var references = 0;
@@ -279,7 +280,7 @@ internal static class CodeLensFeature
             references += referenced.Locations.Count(l => !l.IsImplicit && !l.IsCandidateLocation);
         }
 
-        return lens with { Command = new Command(references == 1 ? "1 reference" : $"{references} references", ReferencesCommand) { Arguments = arguments } };
+        return lens with { Command = new Command(references == 1 ? Localizer.Get("codeLens.oneReference", "1 reference") : Localizer.Format("codeLens.references", "{0} references", references), ReferencesCommand) { Arguments = arguments } };
     }
 }
 

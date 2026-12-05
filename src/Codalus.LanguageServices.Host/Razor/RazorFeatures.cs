@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Codalus.LanguageServices.Host.Features;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Text;
 using Location = Codalus.LanguageServices.Protocol.Location;
@@ -102,14 +103,18 @@ internal sealed class RazorFeatures
         switch (context.Kind)
         {
             case RazorContextKind.Directive:
-                return new CompletionList(false, [.. s_directives.Select(d => Item(d, CompletionItemKind.Keyword, "Razor directive"))]);
+            {
+                var directive = Localizer.Get("razor.completion.directive", "Razor directive");
+                return new CompletionList(false, [.. s_directives.Select(d => Item(d, CompletionItemKind.Keyword, directive))]);
+            }
 
             case RazorContextKind.TagName:
             {
                 // Components' summaries come when an item is resolved (CompletionFeature.SummarizeOnResolve).
                 var components = await ComponentsAsync(mapping.Razor.Project, cancellationToken).ConfigureAwait(false);
+                var htmlElement = Localizer.Get("razor.completion.htmlElement", "HTML element");
                 var items = components.Select(c => (Item(c.Name, CompletionItemKind.Class, c.ToDisplayString(), sort: "0" + c.Name), (ISymbol?)c))
-                    .Concat(s_htmlElements.Select(e => (Item(e, CompletionItemKind.Property, "HTML element", sort: "1" + e), (ISymbol?)null)));
+                    .Concat(s_htmlElements.Select(e => (Item(e, CompletionItemKind.Property, htmlElement, sort: "1" + e), (ISymbol?)null)));
                 return new CompletionList(false, _completion.SummarizeOnResolve([.. items.DistinctBy(i => i.Item1.Label)], Summary));
             }
 
@@ -124,7 +129,8 @@ internal sealed class RazorFeatures
                             insert: p.Name + "=\"$1\"", sort: "0" + p.Name), (ISymbol?)p)));
                 }
 
-                items.AddRange(s_directiveAttributes.Where(a => !context.ExistingAttributes.Contains(a)).Select(a => (Item(a, CompletionItemKind.Keyword, "Blazor directive attribute", sort: "1" + a), (ISymbol?)null)));
+                var directiveAttribute = Localizer.Get("razor.completion.directiveAttribute", "Blazor directive attribute");
+                items.AddRange(s_directiveAttributes.Where(a => !context.ExistingAttributes.Contains(a)).Select(a => (Item(a, CompletionItemKind.Keyword, directiveAttribute, sort: "1" + a), (ISymbol?)null)));
                 return new CompletionList(false, _completion.SummarizeOnResolve(items, Summary));
             }
 

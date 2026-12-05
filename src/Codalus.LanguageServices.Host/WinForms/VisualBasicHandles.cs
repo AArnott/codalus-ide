@@ -1,4 +1,5 @@
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Text;
 using Microsoft.CodeAnalysis.VisualBasic;
@@ -171,7 +172,7 @@ internal static class VisualBasicHandles
         var root = Parse(text, path, options).GetRoot();
         var type = root.DescendantNodes(n => n is CompilationUnitSyntax or NamespaceBlockSyntax or ClassBlockSyntax).OfType<ClassBlockSyntax>()
             .FirstOrDefault(c => string.Equals(c.ClassStatement.Identifier.ValueText, className, StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidOperationException($"{Path.GetFileName(path)} doesn't declare {className}: the event handler goes there.");
+            ?? throw new InvalidOperationException(Localizer.Format("winforms.designer.classNotDeclared", "{0} doesn't declare {1}: the event handler goes there.", Path.GetFileName(path), className));
         var newLine = DesignerReader.NewLineOf(text);
         var classIndent = DesignerReader.IndentationAt(text, type.ClassStatement.SpanStart);
         var indent = type.Members.FirstOrDefault() is { } member

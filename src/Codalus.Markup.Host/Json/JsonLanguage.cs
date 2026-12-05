@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 
 namespace Codalus.Markup.Host.Json;
 
@@ -93,7 +94,7 @@ internal sealed class JsonLanguage(SchemaStore schemas)
 
                 if (candidate.TryGetProperty("examples", out var examples) && examples.ValueKind == JsonValueKind.Array)
                 {
-                    values.AddRange(examples.EnumerateArray().Select(v => (v.ValueKind == JsonValueKind.String ? v.GetString()! : v.GetRawText(), v.GetRawText(), (string?)"example")));
+                    values.AddRange(examples.EnumerateArray().Select(v => (v.ValueKind == JsonValueKind.String ? v.GetString()! : v.GetRawText(), v.GetRawText(), (string?)Localizer.Get("json.completion.example", "example"))));
                 }
             }
 

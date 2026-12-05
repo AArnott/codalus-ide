@@ -522,6 +522,17 @@ public static class CodeActionKind
 {
     public const string QuickFix = "quickfix";
     public const string Refactor = "refactor";
+
+    /// <summary>
+    /// A quick fix that suppresses or configures a diagnostic rather than fixing it (#pragma, the rule's severity in
+    /// .editorconfig): the C# service's, so the shell tells them from fixes without reading their titles, which are
+    /// translated (#688).
+    /// </summary>
+    public const string Configure = "quickfix.configure";
+
+    /// <summary>Whether <paramref name="kind"/> is a quick fix: <see cref="QuickFix"/> or one of its kinds (<c>quickfix.…</c>, LSP's hierarchy).</summary>
+    public static bool IsQuickFix(string? kind) =>
+        kind is not null && kind.StartsWith(QuickFix, StringComparison.Ordinal) && (kind.Length == QuickFix.Length || kind[QuickFix.Length] == '.');
 }
 
 public sealed record CodeActionContext(Diagnostic[] Diagnostics, string[]? Only);

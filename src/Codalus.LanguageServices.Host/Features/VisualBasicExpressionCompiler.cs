@@ -1,5 +1,6 @@
 using System.Text;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.VisualBasic;
 using Microsoft.CodeAnalysis.VisualBasic.Syntax;
@@ -54,7 +55,7 @@ internal static class VisualBasicExpressionCompiler
 
         if (rewriter.NeedsThis && (type is null || member is null or INamedTypeSymbol || member.IsStatic || type.TypeKind == TypeKind.Module))
         {
-            return ExpressionCompilerFeature.Failed("'Me' isn't available in a Shared method.");
+            return ExpressionCompilerFeature.Failed(Localizer.Get("expression.vb.meInShared", "'Me' isn't available in a Shared method."));
         }
 
         var typeParameters = new List<ITypeParameterSymbol>();
@@ -133,7 +134,7 @@ internal static class VisualBasicExpressionCompiler
         return result!;
     }
 
-    private static string Describe(Diagnostic diagnostic) => diagnostic.Id + ": " + diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+    private static string Describe(Diagnostic diagnostic) => diagnostic.Id + ": " + diagnostic.GetMessage(HostLocalization.Culture);
 
     private static readonly SymbolDisplayFormat s_qualified = new(
         globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Included,
@@ -249,13 +250,13 @@ internal static class VisualBasicExpressionCompiler
 
         public override SyntaxNode? VisitMyBaseExpression(MyBaseExpressionSyntax node)
         {
-            Problem ??= "'MyBase' can't be used in an expression here.";
+            Problem ??= Localizer.Get("expression.vb.myBase", "'MyBase' can't be used in an expression here.");
             return node;
         }
 
         public override SyntaxNode? VisitMyClassExpression(MyClassExpressionSyntax node)
         {
-            Problem ??= "'MyClass' can't be used in an expression here.";
+            Problem ??= Localizer.Get("expression.vb.myClass", "'MyClass' can't be used in an expression here.");
             return node;
         }
 
@@ -329,7 +330,7 @@ internal static class VisualBasicExpressionCompiler
 
                 if (member is IMethodSymbol && member.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal))
                 {
-                    Problem ??= $"'{name}' is a {member.DeclaredAccessibility.ToString().ToLowerInvariant()} method, which a compiled Visual Basic expression can't call.";
+                    Problem ??= Localizer.Format("expression.vb.inaccessibleMethod", "'{0}' is a {1} method, which a compiled Visual Basic expression can't call.", name, member.DeclaredAccessibility.ToString().ToLowerInvariant());
                     return null;
                 }
 

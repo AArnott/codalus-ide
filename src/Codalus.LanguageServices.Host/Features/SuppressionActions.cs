@@ -1,4 +1,5 @@
 using System.Text;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Text;
 using RoslynCodeAction = Microsoft.CodeAnalysis.CodeActions.CodeAction;
@@ -23,11 +24,11 @@ internal static class SuppressionActions
 
         var id = diagnostic.Id;
         yield return RoslynCodeAction.Create(
-            $"Suppress {id}: in source (#pragma)",
+            Localizer.Format("codeAction.suppressPragma", "Suppress {0}: in source (#pragma)", id),
             ct => Task.FromResult(Pragma(document, text, diagnostic)),
             equivalenceKey: "suppress-pragma:" + id);
         yield return RoslynCodeAction.Create(
-            $"Configure {id} severity",
+            Localizer.Format("codeAction.configureSeverity", "Configure {0} severity", id),
             [.. s_severities.Select(severity => RoslynCodeAction.Create(severity, ct => ConfigureAsync(document, id, severity, ct), equivalenceKey: $"configure:{id}:{severity}"))],
             isInlinable: false);
     }

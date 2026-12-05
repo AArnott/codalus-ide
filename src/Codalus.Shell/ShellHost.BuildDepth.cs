@@ -86,8 +86,29 @@ public sealed partial class ShellHost
             BinaryLog = binaryLog,
             // A requested binary log needs MSBuild to run.
             UpToDateCheck = settings.GetBoolean(FastUpToDateCheckSetting, true) && binaryLog is null,
-            Properties = settings.GetBoolean(RunAnalyzersDuringBuildSetting, true) ? null : new Dictionary<string, string> { ["RunAnalyzersDuringBuild"] = "false" },
+            Properties = BuildProperties(settings.GetBoolean(RunAnalyzersDuringBuildSetting, true), MessagesLocale),
         };
+    }
+
+    /// <summary>
+    /// The global properties of a build: analyzers off when the setting says so, and the compilers' messages in the
+    /// language of code messages (#688: <c>PreferredUILang</c>, which the SDK passes to csc and vbc), unless that's English
+    /// or a pseudo-language. Null when there are none, so an English build is as before.
+    /// </summary>
+    internal static Dictionary<string, string>? BuildProperties(bool runAnalyzers, string messagesLocale)
+    {
+        var properties = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (!runAnalyzers)
+        {
+            properties["RunAnalyzersDuringBuild"] = "false";
+        }
+
+        if (messagesLocale != "en" && !messagesLocale.StartsWith("qps-", StringComparison.Ordinal))
+        {
+            properties["PreferredUILang"] = messagesLocale;
+        }
+
+        return properties.Count == 0 ? null : properties;
     }
 
     /// <summary>A new binary log's path (the solution's name and the time), keeping the newest <see cref="BinaryLogsKept"/>.</summary>

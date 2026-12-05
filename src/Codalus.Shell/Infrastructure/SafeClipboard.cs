@@ -39,7 +39,12 @@ internal static class SafeClipboard
     /// <summary>A clipboard error from code we can't wrap (the editor's own Copy): shown like ours.</summary>
     public static void ReportBusy() => Busy?.Invoke();
 
-    internal static async Task<T?> TryAsync<T>(Func<Task<T>> operation)
+    /// <param name="operation">The clipboard call, tried again while another program holds the clipboard.</param>
+    /// <param name="busy">
+    /// What a clipboard still busy after the retries does: <see cref="Busy"/> by default. A test gives its own, since the
+    /// event is the whole process's, and every shell in it would show the message.
+    /// </param>
+    internal static async Task<T?> TryAsync<T>(Func<Task<T>> operation, Action? busy = null)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -51,7 +56,7 @@ internal static class SafeClipboard
             {
                 if (attempt == s_retries.Length)
                 {
-                    Busy?.Invoke();
+                    (busy ?? ReportBusy)();
                     return default;
                 }
 

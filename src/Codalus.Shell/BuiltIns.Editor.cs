@@ -202,6 +202,14 @@ internal static partial class BuiltIns
                 Enum = ["openDocuments", "currentProject", "solution"],
                 EnumDescriptions = ["Open documents", "Current project", "Entire solution"],
             },
+            SettingDescriptor.Create(ShellHost.MessagesLanguageSetting, "\"display\"", SettingType.String, shell) with
+            {
+                Title = "Compiler Messages Language",
+                Category = "Language Services",
+                Description = "The language of compiler and analyzer messages, code fixes, refactorings and the language services' hovers: the display language, or English. Builds' compiler errors follow it too. Roslyn has no Greek, so its messages stay in English there.",
+                Enum = ["display", "en"],
+                EnumDescriptions = ["Display language", "English"],
+            },
             SettingDescriptor.Create(ViewModels.SolutionExplorerViewModel.ShowMembersSetting, "true", SettingType.Boolean, shell) with
             {
                 Title = "Show Members Under Files",

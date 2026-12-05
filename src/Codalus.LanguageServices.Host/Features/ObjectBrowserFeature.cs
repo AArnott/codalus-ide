@@ -1,4 +1,5 @@
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FindSymbols;
 using Location = Codalus.LanguageServices.Protocol.Location;
@@ -70,8 +71,8 @@ internal static class ObjectBrowserFeature
         var container = symbol switch
         {
             INamespaceSymbol => null,
-            { ContainingType: { } type } => "Member of " + type.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat.RemoveMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.UseSpecialTypes)),
-            { ContainingNamespace: { IsGlobalNamespace: false } ns } => "Member of " + ns.ToDisplayString(),
+            { ContainingType: { } type } => Localizer.Format("objectBrowser.memberOf", "Member of {0}", type.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat.RemoveMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.UseSpecialTypes))),
+            { ContainingNamespace: { IsGlobalNamespace: false } ns } => Localizer.Format("objectBrowser.memberOf", "Member of {0}", ns.ToDisplayString()),
             _ => null,
         };
         return new BrowseDescription(Declaration(symbol), location)
