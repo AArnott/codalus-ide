@@ -30,6 +30,23 @@ public class VersionTests
     public void Prereleases_sort_before_releases() =>
         Assert.True(SemanticVersion.Parse("1.0.0-alpha") < SemanticVersion.Parse("1.0.0"));
 
+    /// <summary>SemVer's own example order, and numbers by value: <c>preview.9</c> updates to <c>preview.10</c>.</summary>
+    [Theory]
+    [InlineData("1.0.0-alpha", "1.0.0-alpha.1")]
+    [InlineData("1.0.0-alpha.1", "1.0.0-alpha.beta")]
+    [InlineData("1.0.0-alpha.beta", "1.0.0-beta")]
+    [InlineData("1.0.0-beta", "1.0.0-beta.2")]
+    [InlineData("1.0.0-beta.2", "1.0.0-beta.11")]
+    [InlineData("1.0.0-beta.11", "1.0.0-rc.1")]
+    [InlineData("1.0.0-rc.1", "1.0.0")]
+    [InlineData("0.1.0-preview.9", "0.1.0-preview.10")]
+    [InlineData("0.1.0-preview.7", "0.1.0")]
+    public void Prereleases_follow_SemVer_precedence(string lower, string higher)
+    {
+        Assert.True(SemanticVersion.Parse(lower) < SemanticVersion.Parse(higher));
+        Assert.True(SemanticVersion.Parse(higher) > SemanticVersion.Parse(lower));
+    }
+
     [Fact]
     public void Rejects_garbage() => Assert.False(VersionRange.TryParse("^banana", out _, out _));
 
