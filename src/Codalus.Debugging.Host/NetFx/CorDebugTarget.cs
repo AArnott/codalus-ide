@@ -198,6 +198,14 @@ internal sealed class CorDebugTarget : IClrProcess
     private CoreClr.LaunchedProgram? _launched;
 
     /// <summary>
+    /// The session's time, said on the log's lines about the program's end (<see cref="At"/>): on macOS CI (the nightly,
+    /// run 47623924935, <c>RuntimeAsyncDebuggingTests</c>) the log ended with the launcher's word and neither
+    /// <c>ExitProcess</c> nor <see cref="FollowLauncherAsync"/>'s end came in the test's 30 s, and nothing said when
+    /// that word came.
+    /// </summary>
+    private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+
+    /// <summary>
     /// How long the session waits for the runtime's <c>ExitProcess</c> once the launcher has said the program ended,
     /// before it ends without it (<see cref="FollowLauncherAsync"/>).
     /// </summary>
@@ -275,16 +283,20 @@ internal sealed class CorDebugTarget : IClrProcess
             return;
         }
 
-        Continuing?.Invoke($"[clr] the launcher says the program ended{(code is { } c ? " with exit code " + c.ToString(CultureInfo.InvariantCulture) : string.Empty)}");
+        Continuing?.Invoke($"[clr] the launcher says the program ended{(code is { } c ? " with exit code " + c.ToString(CultureInfo.InvariantCulture) : string.Empty)}{At}");
         await Task.Delay(ExitProcessGrace).ConfigureAwait(false);
         if (_exited)
         {
+            Continuing?.Invoke($"[clr] the launcher's grace ended{At}: the session had ended");
             return;
         }
 
-        Continuing?.Invoke($"[clr] no ExitProcess from the runtime {ExitProcessGrace.TotalSeconds.ToString(CultureInfo.InvariantCulture)} s after the program ended: the session ends without it");
+        Continuing?.Invoke($"[clr] no ExitProcess from the runtime {ExitProcessGrace.TotalSeconds.ToString(CultureInfo.InvariantCulture)} s after the program ended{At}: the session ends without it");
         Exit();
     }
+
+    /// <summary>" at 12.345 s": the session's time, for the log.</summary>
+    private string At => " at " + _clock.Elapsed.TotalSeconds.ToString("0.000", CultureInfo.InvariantCulture) + " s";
 
     private CorDebugProcess Process => !_exited && _process is { } process ? process : throw new ClrException("The process isn't running.");
 
@@ -519,7 +531,7 @@ internal sealed class CorDebugTarget : IClrProcess
                 return;
             case ExitProcessCorDebugManagedCallbackEventArgs:
                 // Said in the log: whether it came, and when, next to the launcher's word (FollowLauncherAsync).
-                Continuing?.Invoke(s_dropExitProcess ? "[clr] ExitProcess (dropped: CODALUS_CLR_DEBUGGER_DROP_EXIT_PROCESS)" : "[clr] ExitProcess");
+                Continuing?.Invoke(s_dropExitProcess ? $"[clr] ExitProcess (dropped: CODALUS_CLR_DEBUGGER_DROP_EXIT_PROCESS){At}" : $"[clr] ExitProcess{At}");
                 if (!s_dropExitProcess)
                 {
                     Exit();
@@ -685,7 +697,7 @@ internal sealed class CorDebugTarget : IClrProcess
         {
         }
 
-        Continuing?.Invoke($"[clr] exit: exit code {(code is { } c ? c.ToString(CultureInfo.InvariantCulture) : "unknown")} after {clock.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture)} ms");
+        Continuing?.Invoke($"[clr] exit: exit code {(code is { } c ? c.ToString(CultureInfo.InvariantCulture) : "unknown")} after {clock.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture)} ms{At}");
         var read = false;
         try
         {
@@ -912,7 +924,7 @@ internal sealed class CorDebugTarget : IClrProcess
             _stepperNumber = ++_steppers;
             ReleaseHandles();
             Generation++;
-            Continuing?.Invoke($"[clr] continue (step {_stepperNumber.ToString(CultureInfo.InvariantCulture)}, {step.Kind.ToString().ToLowerInvariant()}{(step.JustMyCode ? ", Just My Code" : "")}, on thread {thread.Id.ToString(CultureInfo.InvariantCulture)})");
+            Continuing?.Invoke($"[clr] continue (step {_stepperNumber.ToString(CultureInfo.InvariantCulture)}, {step.Kind.ToString().ToLowerInvariant()}{(step.JustMyCode ? ", Just My Code" : "")}, on thread {thread.Id.ToString(CultureInfo.InvariantCulture)}){At}");
             Process.Continue(false);
         });
 
