@@ -1,5 +1,6 @@
 using System.Text;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -81,11 +82,13 @@ internal static class XamlCodeActions
         {
             var edits = new List<(int Start, int End, string Text)> { (attribute.ValueStart, attribute.ValueEnd, lookup), here };
             edits.AddRange(Namespaces(context, resource.Namespaces));
-            actions.Add(Action($"Extract Resource '{key}'", ExtractKind, Edit(context, edits, versionOf)));
+            actions.Add(Action(Localizer.Format("xaml.codeAction.extractResource", "Extract Resource '{0}'", key), ExtractKind, Edit(context, edits, versionOf)));
             if (equal.Count > 0)
             {
                 edits.AddRange(equal.Select(a => (a.ValueStart, a.ValueEnd, lookup)));
-                actions.Add(Action($"Extract Resource '{key}' and use it for {equal.Count} equal value{(equal.Count == 1 ? string.Empty : "s")}", ExtractKind, Edit(context, edits, versionOf)));
+                actions.Add(Action(equal.Count == 1
+                    ? Localizer.Format("xaml.codeAction.extractResourceForOne", "Extract Resource '{0}' and use it for {1} equal value", key, equal.Count)
+                    : Localizer.Format("xaml.codeAction.extractResourceForMany", "Extract Resource '{0}' and use it for {1} equal values", key, equal.Count), ExtractKind, Edit(context, edits, versionOf)));
             }
         }
 
@@ -96,7 +99,7 @@ internal static class XamlCodeActions
             var appEdits = new List<(int, int, string)> { there };
             appEdits.AddRange(Namespaces(app, appResource.Namespaces));
             var edit = Edit(context, [(attribute.ValueStart, attribute.ValueEnd, lookup)], versionOf);
-            actions.Add(Action($"Extract Resource '{key}' to {Path.GetFileName(app.Path)}", ExtractKind,
+            actions.Add(Action(Localizer.Format("xaml.codeAction.extractResourceToApp", "Extract Resource '{0}' to {1}", key, Path.GetFileName(app.Path)), ExtractKind,
                 edit with { DocumentChanges = [.. edit.DocumentChanges, .. Edit(app, appEdits, versionOf).DocumentChanges] }));
         }
 
@@ -205,7 +208,7 @@ internal static class XamlCodeActions
             style = $"<Style x:Key=\"{key}\" TargetType=\"{typeName}\">{{nl}}{setters}{{nl}}</Style>";
             lookupAttribute = $" Style=\"{{StaticResource {key}}}\"";
             container = "Resources";
-            title = $"Extract Style '{key}'";
+            title = Localizer.Format("xaml.codeAction.extractStyle", "Extract Style '{0}'", key);
         }
         else
         {
@@ -214,7 +217,7 @@ internal static class XamlCodeActions
             style = $"<Style Selector=\"{typeName.Replace(':', '|')}.{name}\">{{nl}}{setters}{{nl}}</Style>";
             lookupAttribute = name;
             container = "Styles";
-            title = $"Extract Style '.{name}'";
+            title = Localizer.Format("xaml.codeAction.extractStyleClass", "Extract Style '.{0}'", name);
         }
 
         if (Insert(context, container, style) is not { } inserted)
@@ -326,12 +329,12 @@ internal static class XamlCodeActions
             var method = name[..^"Command".Length];
             member = $"[RelayCommand]{{nl}}private void {method}(){{nl}}{{{{nl}}}}";
             import = "CommunityToolkit.Mvvm.Input";
-            title = $"Generate [RelayCommand] method '{method}' in {owner.Name}";
+            title = Localizer.Format("xaml.codeAction.generateRelayCommand", "Generate [RelayCommand] method '{0}' in {1}", method, owner.Name);
         }
         else if (isCommand)
         {
             member = $"public System.Windows.Input.ICommand{(nullable ? "?" : string.Empty)} {name} {{ get; set; }}";
-            title = $"Generate command '{name}' in {owner.Name}";
+            title = Localizer.Format("xaml.codeAction.generateCommand", "Generate command '{0}' in {1}", name, owner.Name);
         }
         else
         {
@@ -340,12 +343,12 @@ internal static class XamlCodeActions
             {
                 member = $"[ObservableProperty]{{nl}}private {typeName} _{char.ToLowerInvariant(name[0])}{name[1..]}{initializer};";
                 import = "CommunityToolkit.Mvvm.ComponentModel";
-                title = $"Generate [ObservableProperty] '{name}' in {owner.Name}";
+                title = Localizer.Format("xaml.codeAction.generateObservableProperty", "Generate [ObservableProperty] '{0}' in {1}", name, owner.Name);
             }
             else
             {
                 member = $"public {typeName} {name} {{ get; set; }}{initializer}{(initializer.Length > 0 ? ";" : string.Empty)}";
-                title = $"Generate property '{name}' in {owner.Name}";
+                title = Localizer.Format("xaml.codeAction.generateProperty", "Generate property '{0}' in {1}", name, owner.Name);
             }
         }
 
@@ -449,7 +452,7 @@ internal static class XamlCodeActions
         var edit = Edit(context, xamlEdits, versionOf);
         var origin = new Position(0, 0);
         var created = new TextDocumentEdit(new OptionalVersionedTextDocumentIdentifier(DocumentUris.FromPath(file), null), [new TextEdit(new Range(origin, origin), source)]);
-        return [Action($"Generate converter '{key}'", CodeActionKind.QuickFix, edit with { DocumentChanges = [created, .. edit.DocumentChanges] })];
+        return [Action(Localizer.Format("xaml.codeAction.generateConverter", "Generate converter '{0}'", key), CodeActionKind.QuickFix, edit with { DocumentChanges = [created, .. edit.DocumentChanges] })];
     }
 
     /// <summary>The project's root namespace: MSBuild's (when the analyzer config has it), else its assembly's name.</summary>

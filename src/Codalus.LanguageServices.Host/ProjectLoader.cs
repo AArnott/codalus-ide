@@ -73,7 +73,7 @@ internal sealed class ProjectLoader
             : CSharpCommandLineParser.Default.Parse(data.Arguments, directory, sdkDirectory: null);
         foreach (var error in args.Errors.Where(e => e.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error))
         {
-            Log?.Invoke(this, $"{Path.GetFileName(data.Path)}: {error.GetMessage(System.Globalization.CultureInfo.CurrentCulture)}");
+            Log?.Invoke(this, $"{Path.GetFileName(data.Path)}: {error.GetMessage(System.Globalization.CultureInfo.InvariantCulture)}");
         }
 
         var options = args.CompilationOptions

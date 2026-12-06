@@ -1,4 +1,5 @@
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -309,14 +310,14 @@ internal static class WinFormsFeature
             }
 
             return InheritsFrom(type, ComponentType)
-                ? (false, $"{type.Name} is a component, not a form or a control: the component designer isn't available yet, so it opens as code.")
-                : (false, $"{type.Name} isn't a form, a user control or another control, so it opens as code.");
+                ? (false, Localizer.Format("winforms.designer.componentNotDesignable", "{0} is a component, not a form or a control: the component designer isn't available yet, so it opens as code.", type.Name))
+                : (false, Localizer.Format("winforms.designer.notFormOrControl", "{0} isn't a form, a user control or another control, so it opens as code.", type.Name));
         }
 
         var simple = baseType[(baseType.LastIndexOf('.') + 1)..];
         return simple.EndsWith("Form", StringComparison.Ordinal) || simple.EndsWith("Control", StringComparison.Ordinal) || simple is "Panel" or "Button"
             ? (true, null)
-            : (false, $"Its base type, {baseType}, isn't known to be a form or a control.");
+            : (false, Localizer.Format("winforms.designer.unknownBaseType", "Its base type, {0}, isn't known to be a form or a control.", baseType));
     }
 
     private static bool InheritsFrom(ITypeSymbol type, string fullName)
@@ -340,7 +341,7 @@ internal static class WinFormsFeature
         var context = await ContextAsync(solution, path, openText, cancellationToken).ConfigureAwait(false);
         if (context is null)
         {
-            return new WinFormsReadResult(codePath, null, false, null, $"{Path.GetFileName(designerPath)} doesn't exist: there's no designer code to open.", null);
+            return new WinFormsReadResult(codePath, null, false, null, Localizer.Format("winforms.designer.noDesignerFile", "{0} doesn't exist: there's no designer code to open.", Path.GetFileName(designerPath)), null);
         }
 
         var project = (context.Designer ?? context.Code)?.Project.FilePath;
@@ -374,7 +375,7 @@ internal static class WinFormsFeature
         catch (DesignerReadException ex)
         {
             return Result(null, ex.Line is { } line
-                ? $"The designer can't read InitializeComponent at line {line + 1}: {ex.Message}. Change the code back to what the designer writes, or edit it as code."
+                ? Localizer.Format("winforms.designer.cantRead", "The designer can't read InitializeComponent at line {0}: {1}. Change the code back to what the designer writes, or edit it as code.", line + 1, ex.Message)
                 : ex.Message, ex.Line);
         }
     }
@@ -385,19 +386,19 @@ internal static class WinFormsFeature
         static WinFormsEditResult Fail(string message) => new(new WorkspaceEdit([]), null, message);
         if (DocumentUris.ToPath(parameters.TextDocument.Uri) is not { } path)
         {
-            return Fail("The designer edits files on disk.");
+            return Fail(Localizer.Get("winforms.designer.editsFilesOnDisk", "The designer edits files on disk."));
         }
 
         var context = await ContextAsync(solution, path, openText, cancellationToken).ConfigureAwait(false);
         if (context is null)
         {
-            return Fail($"{Path.GetFileName(Files(path).Designer)} doesn't exist.");
+            return Fail(Localizer.Format("winforms.designer.fileMissing", "{0} doesn't exist.", Path.GetFileName(Files(path).Designer)));
         }
 
         var designerVersion = version(context.DesignerPath);
         if (parameters.Version is { } expected && designerVersion is { } actual && expected != actual)
         {
-            return Fail($"{Path.GetFileName(context.DesignerPath)} changed meanwhile: the designer reloads it.");
+            return Fail(Localizer.Format("winforms.designer.changedMeanwhile", "{0} changed meanwhile: the designer reloads it.", Path.GetFileName(context.DesignerPath)));
         }
 
         var resources = new DesignerResourceSet(context.CodePath, p => ReadText(p, openText, parameters.ResourceFiles), parameters.ResourceFiles?.Select(f => f.Path));
@@ -558,7 +559,7 @@ internal static class WinFormsFeature
         var eventName = edit.Event!;
         if (code is null)
         {
-            throw new InvalidOperationException($"{Path.GetFileName(context.CodePath)} doesn't exist: the event handler goes there.");
+            throw new InvalidOperationException(Localizer.Format("winforms.designer.codeFileMissing", "{0} doesn't exist: the event handler goes there.", Path.GetFileName(context.CodePath)));
         }
 
         if (!VisualBasicHandles.UsesHandles(source, edit.Component, eventName))
@@ -672,13 +673,13 @@ internal static class WinFormsFeature
 
         if (await TextOfAsync(context.Code, context.CodePath, openText, cancellationToken).ConfigureAwait(false) is not { } codeText)
         {
-            throw new InvalidOperationException($"{Path.GetFileName(context.CodePath)} doesn't exist: the event handler goes there.");
+            throw new InvalidOperationException(Localizer.Format("winforms.designer.codeFileMissing", "{0} doesn't exist: the event handler goes there.", Path.GetFileName(context.CodePath)));
         }
 
         var codeRoot = await CSharpSyntaxTree.ParseText(codeText, context.ParseOptions as CSharpParseOptions, context.CodePath, cancellationToken).GetRootAsync(cancellationToken).ConfigureAwait(false);
         if (codeRoot.DescendantNodes().OfType<ClassDeclarationSyntax>().FirstOrDefault(c => c.Identifier.Text == className) is not { } type)
         {
-            throw new InvalidOperationException($"{Path.GetFileName(context.CodePath)} doesn't declare {className}: the event handler goes there.");
+            throw new InvalidOperationException(Localizer.Format("winforms.designer.classNotDeclared", "{0} doesn't declare {1}: the event handler goes there.", Path.GetFileName(context.CodePath), className));
         }
 
         var newLine = codeText.Lines.Count > 1 && codeText.Lines[0].EndIncludingLineBreak - codeText.Lines[0].End == 2 ? "\r\n" : "\n";

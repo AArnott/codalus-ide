@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Codalus.Workbench.Localization.Internal;
 
 namespace Codalus.Markup.Host.Json;
 
@@ -176,7 +177,7 @@ internal sealed class JsonSchema(JsonElement root)
         schema = Resolve(schema);
         if (schema.ValueKind is JsonValueKind.False)
         {
-            problems.Add(new SchemaProblem(value.Start, value.End, "This value isn't allowed here.", false));
+            problems.Add(new SchemaProblem(value.Start, value.End, Localizer.Get("json.schema.notAllowed", "This value isn't allowed here."), false));
             return;
         }
 
@@ -220,26 +221,26 @@ internal sealed class JsonSchema(JsonElement root)
 
             if (!matched)
             {
-                problems.AddRange(best is { Count: > 0 } ? best : [new SchemaProblem(value.Start, value.End, "The value doesn't match any of the allowed forms.", false)]);
+                problems.AddRange(best is { Count: > 0 } ? best : [new SchemaProblem(value.Start, value.End, Localizer.Get("json.schema.noMatchingForm", "The value doesn't match any of the allowed forms."), false)]);
             }
         }
 
         var types = Types(schema).ToList();
         if (types.Count > 0 && !types.Any(t => t == value.TypeName || (t == "number" && value.TypeName == "integer")))
         {
-            problems.Add(new SchemaProblem(value.Start, value.End, $"Expected {string.Join(" or ", types)}, not {value.TypeName}.", false));
+            problems.Add(new SchemaProblem(value.Start, value.End, Localizer.Format("json.schema.wrongType", "Expected {0}, not {1}.", string.Join(Localizer.Get("json.schema.typeSeparator", " or "), types), value.TypeName), false));
             return;
         }
 
         if (schema.TryGetProperty("enum", out var values) && values.ValueKind == JsonValueKind.Array && !values.EnumerateArray().Any(v => Equal(v, value)))
         {
             var allowed = string.Join(", ", values.EnumerateArray().Take(12).Select(v => v.GetRawText()));
-            problems.Add(new SchemaProblem(value.Start, value.End, $"Value not allowed. Allowed: {allowed}{(values.GetArrayLength() > 12 ? ", …" : string.Empty)}.", false));
+            problems.Add(new SchemaProblem(value.Start, value.End, Localizer.Format("json.schema.valueNotAllowed", "Value not allowed. Allowed: {0}{1}.", allowed, values.GetArrayLength() > 12 ? ", …" : string.Empty), false));
         }
 
         if (schema.TryGetProperty("const", out var constant) && !Equal(constant, value))
         {
-            problems.Add(new SchemaProblem(value.Start, value.End, $"Expected {constant.GetRawText()}.", false));
+            problems.Add(new SchemaProblem(value.Start, value.End, Localizer.Format("json.schema.expectedConst", "Expected {0}.", constant.GetRawText()), false));
         }
 
         switch (value.Kind)
@@ -264,30 +265,30 @@ internal sealed class JsonSchema(JsonElement root)
             case JsonKind.String when value.Text is { } text:
                 if (schema.TryGetProperty("minLength", out var minLength) && minLength.TryGetInt32(out var min) && text.Length < min)
                 {
-                    problems.Add(new SchemaProblem(value.Start, value.End, $"At least {min} characters.", false));
+                    problems.Add(new SchemaProblem(value.Start, value.End, Localizer.Format("json.schema.minLength", "At least {0} characters.", min), false));
                 }
 
                 if (schema.TryGetProperty("maxLength", out var maxLength) && maxLength.TryGetInt32(out var max) && text.Length > max)
                 {
-                    problems.Add(new SchemaProblem(value.Start, value.End, $"At most {max} characters.", false));
+                    problems.Add(new SchemaProblem(value.Start, value.End, Localizer.Format("json.schema.maxLength", "At most {0} characters.", max), false));
                 }
 
                 if (schema.TryGetProperty("pattern", out var pattern) && pattern.ValueKind == JsonValueKind.String && !Matches(pattern.GetString()!, text))
                 {
                     problems.Add(new SchemaProblem(value.Start, value.End, schema.TryGetProperty("patternErrorMessage", out var custom) && custom.ValueKind == JsonValueKind.String
-                        ? custom.GetString()! : $"Doesn't match the pattern {pattern.GetString()}.", false));
+                        ? custom.GetString()! : Localizer.Format("json.schema.pattern", "Doesn't match the pattern {0}.", pattern.GetString()), false));
                 }
 
                 break;
             case JsonKind.Number when value.Number is { } number:
                 if (schema.TryGetProperty("minimum", out var minimum) && minimum.TryGetDouble(out var lower) && number < lower)
                 {
-                    problems.Add(new SchemaProblem(value.Start, value.End, $"The minimum is {minimum.GetRawText()}.", false));
+                    problems.Add(new SchemaProblem(value.Start, value.End, Localizer.Format("json.schema.minimum", "The minimum is {0}.", minimum.GetRawText()), false));
                 }
 
                 if (schema.TryGetProperty("maximum", out var maximum) && maximum.TryGetDouble(out var upper) && number > upper)
                 {
-                    problems.Add(new SchemaProblem(value.Start, value.End, $"The maximum is {maximum.GetRawText()}.", false));
+                    problems.Add(new SchemaProblem(value.Start, value.End, Localizer.Format("json.schema.maximum", "The maximum is {0}.", maximum.GetRawText()), false));
                 }
 
                 break;
@@ -321,7 +322,7 @@ internal sealed class JsonSchema(JsonElement root)
             {
                 if (additional.ValueKind == JsonValueKind.False)
                 {
-                    problems.Add(new SchemaProblem(member.KeyStart, member.KeyEnd, $"Property '{member.Key}' isn't allowed.", true));
+                    problems.Add(new SchemaProblem(member.KeyStart, member.KeyEnd, Localizer.Format("json.schema.propertyNotAllowed", "Property '{0}' isn't allowed.", member.Key), true));
                 }
                 else if (additional.ValueKind == JsonValueKind.Object)
                 {
@@ -335,7 +336,7 @@ internal sealed class JsonSchema(JsonElement root)
             var missing = required.EnumerateArray().Where(r => r.ValueKind == JsonValueKind.String && value.Member(r.GetString()!) is null).Select(r => r.GetString()!).ToList();
             if (missing.Count > 0)
             {
-                problems.Add(new SchemaProblem(value.Start, Math.Min(value.End, value.Start + 1), $"Missing property {string.Join(", ", missing.Select(m => "'" + m + "'"))}.", true));
+                problems.Add(new SchemaProblem(value.Start, Math.Min(value.End, value.Start + 1), Localizer.Format("json.schema.missingProperty", "Missing property {0}.", string.Join(", ", missing.Select(m => "'" + m + "'"))), true));
             }
         }
     }

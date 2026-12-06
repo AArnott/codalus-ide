@@ -13,7 +13,9 @@ namespace Codalus.Shell.Tests;
 /// English has, and is named by a BCP 47 locale. An empty string is untranslated and shows the English. With
 /// <c>CODALUS_UPDATE_LOCALIZATION=1</c>, keys the English no longer has are removed from every translation. A shell
 /// catalogue that names its language (<c>language.name</c>), and so is offered in the setup and Options, is complete: it
-/// translates every string of <c>en.json</c>, so new UI text is translated in the change that adds it (CLAUDE.md).
+/// translates every string of <c>en.json</c>, so new UI text is translated in the change that adds it (CLAUDE.md). The
+/// language hosts' own catalogues (#688, <c>src/&lt;host&gt;/Localization</c>) follow the same rules, and each language the
+/// shell offers translates them whole.
 /// </summary>
 public sealed partial class TranslationCatalogTests
 {
@@ -32,11 +34,20 @@ public sealed partial class TranslationCatalogTests
     [GeneratedRegex(@"^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|\d{3}))?$")]
     private static partial Regex LocaleName();
 
-    /// <summary>The English and its translations, by file: the shell's catalogues and each built-in plugin's.</summary>
+    /// <summary>The language hosts whose own text is translated (#688): their catalogues are <c>src/&lt;host&gt;/Localization/&lt;locale&gt;.json</c>.</summary>
+    internal static readonly string[] Hosts = ["Codalus.LanguageServices.Host", "Codalus.Markup.Host"];
+
+    /// <summary>The English and its translations, by file: the shell's catalogues, each built-in plugin's and each language host's.</summary>
     private static IEnumerable<(string English, string[] Translations)> Catalogues()
     {
         var shell = Path.Combine(ShellFixture.RepoRoot, "src", "Codalus.Shell", "Localization");
         yield return (Path.Combine(shell, "en.json"), [.. Directory.EnumerateFiles(shell, "*.json").Where(f => Path.GetFileName(f) != "en.json").Order(StringComparer.Ordinal)]);
+        foreach (var host in Hosts)
+        {
+            var folder = Path.Combine(ShellFixture.RepoRoot, "src", host, "Localization");
+            yield return (Path.Combine(folder, "en.json"), [.. Directory.EnumerateFiles(folder, "*.json").Where(f => Path.GetFileName(f) != "en.json").Order(StringComparer.Ordinal)]);
+        }
+
         foreach (var english in Directory.EnumerateFiles(Path.Combine(ShellFixture.RepoRoot, "src", "Plugins"), "codalus-plugin.nls.json", SearchOption.AllDirectories)
                      .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
                                  && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
@@ -116,7 +127,7 @@ public sealed partial class TranslationCatalogTests
         }
 
         var gaps = new List<string>();
-        foreach (var (englishPath, _) in Catalogues().Skip(1))
+        foreach (var (englishPath, _) in Catalogues().Where(c => Path.GetFileName(c.English) == "codalus-plugin.nls.json"))
         {
             var english = Strings(await File.ReadAllTextAsync(englishPath, TestContext.Current.CancellationToken), out _);
             foreach (var locale in offered)
@@ -133,6 +144,90 @@ public sealed partial class TranslationCatalogTests
 
         Assert.NotEmpty(offered);
         Assert.True(gaps.Count == 0, "Translate a built-in plugin's text into every language that ships (CLAUDE.md, docs/translating.md):\n" + string.Join("\n", gaps));
+    }
+
+    /// <summary>
+    /// A language host's own text (#688: lightbulb titles, its diagnostics, hovers, completion) is translated with the
+    /// shell's: each language the shell offers has the host's <c>Localization/&lt;locale&gt;.json</c>, with every string of
+    /// its <c>en.json</c>.
+    /// </summary>
+    [Fact]
+    public async Task Every_offered_language_translates_every_language_host()
+    {
+        var offered = await OfferedAsync();
+        var gaps = new List<string>();
+        foreach (var host in Hosts)
+        {
+            var folder = Path.Combine(ShellFixture.RepoRoot, "src", host, "Localization");
+            var english = Strings(await File.ReadAllTextAsync(Path.Combine(folder, "en.json"), TestContext.Current.CancellationToken), out _);
+            Assert.NotEmpty(english);
+            foreach (var locale in offered)
+            {
+                var path = Path.Combine(folder, locale + ".json");
+                var translation = File.Exists(path) ? Strings(await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken), out _) : [];
+                var missing = english.Keys.Where(k => translation.GetValueOrDefault(k) is not { Length: > 0 }).ToList();
+                if (missing.Count > 0)
+                {
+                    gaps.Add($"{Relative(path)}: {missing.Count} strings untranslated: {string.Join(", ", missing.Take(15))}");
+                }
+            }
+        }
+
+        Assert.NotEmpty(offered);
+        Assert.True(gaps.Count == 0, "Translate a language host's text into every language that ships (CLAUDE.md, docs/translating.md):\n" + string.Join("\n", gaps));
+    }
+
+    /// <summary>
+    /// The EditorConfig page and the markup host's hover and completion describe a key alike (#688): the shell's catalogue
+    /// has every <c>editorconfig.key.*</c> the markup host's has, with the same English and the same translation.
+    /// </summary>
+    [Fact]
+    public async Task The_editorconfig_page_describes_each_key_as_the_markup_host_does()
+    {
+        var shell = Path.Combine(ShellFixture.RepoRoot, "src", "Codalus.Shell", "Localization");
+        var markup = Path.Combine(ShellFixture.RepoRoot, "src", "Codalus.Markup.Host", "Localization");
+        var differ = new List<string>();
+        foreach (var locale in (string[])["en", .. await OfferedAsync()])
+        {
+            var page = Strings(await File.ReadAllTextAsync(Path.Combine(shell, locale + ".json"), TestContext.Current.CancellationToken), out _);
+            var host = Strings(await File.ReadAllTextAsync(Path.Combine(markup, locale + ".json"), TestContext.Current.CancellationToken), out _);
+            var keys = host.Keys.Where(k => k.StartsWith("editorconfig.key.", StringComparison.Ordinal)).ToList();
+            Assert.NotEmpty(keys);
+            differ.AddRange(keys.Where(k => page.GetValueOrDefault(k) != host[k]).Select(k => $"{locale}: {k}"));
+        }
+
+        Assert.True(differ.Count == 0, "Copy the markup host's description into the shell's catalogue (or the other way):\n" + string.Join("\n", differ.Take(20)));
+    }
+
+    /// <summary>
+    /// The C# service ships Roslyn's own messages in every language the shell has a catalogue for (#688): its
+    /// <c>SatelliteResourceLanguages</c> lists them, so a language added to the shell gets Roslyn's translation too, when
+    /// Roslyn has one.
+    /// </summary>
+    [Fact]
+    public void The_csharp_service_ships_roslyns_messages_in_every_language_of_the_shell()
+    {
+        var shell = Path.Combine(ShellFixture.RepoRoot, "src", "Codalus.Shell", "Localization");
+        var locales = Directory.EnumerateFiles(shell, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)).Order(StringComparer.Ordinal).ToList();
+        var project = System.Xml.Linq.XDocument.Load(Path.Combine(ShellFixture.RepoRoot, "src", "Codalus.LanguageServices.Host", "Codalus.LanguageServices.Host.csproj"));
+        var shipped = project.Descendants("SatelliteResourceLanguages").Single().Value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(locales, shipped);
+    }
+
+    /// <summary>The languages the shell offers (a catalogue that names its language), English aside.</summary>
+    private static async Task<List<string>> OfferedAsync()
+    {
+        var shell = Path.Combine(ShellFixture.RepoRoot, "src", "Codalus.Shell", "Localization");
+        var offered = new List<string>();
+        foreach (var path in Directory.EnumerateFiles(shell, "*.json").Where(f => Path.GetFileName(f) != "en.json").Order(StringComparer.Ordinal))
+        {
+            if (Strings(await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken), out _).GetValueOrDefault("language.name") is { Length: > 0 })
+            {
+                offered.Add(LocaleOf(path));
+            }
+        }
+
+        return offered;
     }
 
     /// <summary>

@@ -218,9 +218,9 @@ public sealed partial class ShellHost
         }
 
         var items = actions
-            .OrderBy(a => a.Action.Kind == CodeActionKind.QuickFix ? 0 : 1)
+            .OrderBy(a => CodeActionKind.IsQuickFix(a.Action.Kind) ? 0 : 1)
             .ThenBy(a => a.Action.IsPreferred == true ? 0 : 1)
-            .Select(a => new QuickPickItem(a.Action.Title) { Detail = a.Action.Kind == CodeActionKind.QuickFix ? Localizer.Get("msg.refactoring.fix", "Fix") : Localizer.Get("msg.refactoring.refactoring", "Refactoring"), Tag = a })
+            .Select(a => new QuickPickItem(a.Action.Title) { Detail = CodeActionKind.IsQuickFix(a.Action.Kind) ? Localizer.Get("msg.refactoring.fix", "Fix") : Localizer.Get("msg.refactoring.refactoring", "Refactoring"), Tag = a })
             .Concat(ai)
             .ToList();
         var chosen = await Palette.ShowAsync(items, Localizer.Get("msg.refactoring.quickActionsAndRefactorings", "Quick actions and refactorings")).ConfigureAwait(true);

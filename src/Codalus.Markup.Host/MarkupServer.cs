@@ -6,6 +6,7 @@ using Codalus.Markup.Host.Json;
 using Codalus.Markup.Host.Xml;
 using Codalus.Markup.Host.Yaml;
 using Codalus.Rpc;
+using Codalus.Workbench.Localization.Internal;
 
 namespace Codalus.Markup.Host;
 
@@ -99,6 +100,15 @@ internal sealed class MarkupServer
         if (options is not { ValueKind: JsonValueKind.Object } o)
         {
             return;
+        }
+
+        // The language of its messages (#688): every open document's diagnostics in the new one.
+        if (HostLocalization.Apply(o))
+        {
+            foreach (var document in _documents.All)
+            {
+                Schedule(document, TimeSpan.Zero);
+            }
         }
 
         if (o.TryGetProperty("xmlSchemas", out var xmlSchemas) && xmlSchemas.ValueKind == JsonValueKind.Array)

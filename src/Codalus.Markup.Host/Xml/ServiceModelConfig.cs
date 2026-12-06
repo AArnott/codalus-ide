@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Schema;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 
 namespace Codalus.Markup.Host.Xml;
 
@@ -31,12 +32,17 @@ internal sealed partial class ServiceModelConfig
                    || name.EndsWith(".exe.config", StringComparison.Ordinal) || name.EndsWith(".dll.config", StringComparison.Ordinal)));
     }
 
+    /// <summary>The bundled schema, or why it couldn't be read: .NET's message, or null when it isn't bundled (said in the display language where it's shown).</summary>
     private static (XmlSchemaSet? Set, string? Error) Load()
     {
         try
         {
-            using var stream = typeof(ServiceModelConfig).Assembly.GetManifestResourceStream("Schemas.system.serviceModel.xsd")
-                               ?? throw new InvalidOperationException("The system.serviceModel schema isn't bundled.");
+            using var stream = typeof(ServiceModelConfig).Assembly.GetManifestResourceStream("Schemas.system.serviceModel.xsd");
+            if (stream is null)
+            {
+                return (null, null);
+            }
+
             using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
             var set = new XmlSchemaSet { XmlResolver = null };
             set.Add(null, reader);
@@ -64,7 +70,7 @@ internal sealed partial class ServiceModelConfig
 
         if (s_schema.Value.Set is not { } set)
         {
-            return [new Diagnostic(document.RangeOf(0, Math.Min(1, document.Text.Length)), DiagnosticSeverity.Warning, "xml.serviceModelSchema", "xml", $"The system.serviceModel schema couldn't be read: {s_schema.Value.Error}")];
+            return [new Diagnostic(document.RangeOf(0, Math.Min(1, document.Text.Length)), DiagnosticSeverity.Warning, "xml.serviceModelSchema", "xml", Localizer.Format("xml.serviceModel.diagnostic.schemaLoad", "The system.serviceModel schema couldn't be read: {0}", s_schema.Value.Error ?? Localizer.Get("xml.serviceModel.diagnostic.schemaNotBundled", "The system.serviceModel schema isn't bundled.")))];
         }
 
         var diagnostics = new List<Diagnostic>();
@@ -203,15 +209,15 @@ internal sealed partial class ServiceModelConfig
             var path = at >= 0 ? context.Elements.Skip(at + 1).Append(name).ToList() : name == Section ? [] : null;
             if (path is not null && Find(root, path) is { } element)
             {
-                (title, documentation) = ($"**{name}** (element)", Documentation(element));
+                (title, documentation) = (Localizer.Format("xml.serviceModel.hover.element", "**{0}** (element)", name), Documentation(element));
             }
         }
         else if (context.Kind == XmlContextKind.AttributeName && context.Element is not null && at >= 0 && Find(root, Path(context, at)) is { } owner
                  && Attributes(owner).FirstOrDefault(a => a.Name == name) is { } attribute)
         {
             var values = Values(attribute.AttributeSchemaType);
-            documentation = string.Join("\n\n", new[] { Documentation(attribute), values.Count > 0 ? "Values: " + string.Join(", ", values.Select(v => "`" + v + "`")) : null }.OfType<string>());
-            title = $"**{name}** (attribute)";
+            documentation = string.Join("\n\n", new[] { Documentation(attribute), values.Count > 0 ? Localizer.Format("xml.serviceModel.hover.values", "Values: {0}", string.Join(", ", values.Select(v => "`" + v + "`"))) : null }.OfType<string>());
+            title = Localizer.Format("xml.serviceModel.hover.attribute", "**{0}** (attribute)", name);
         }
 
         return title is null ? null : new Hover(MarkupContent.Markdown(documentation is { Length: > 0 } ? title + "\n\n" + documentation : title), document.RangeOf(start, end));

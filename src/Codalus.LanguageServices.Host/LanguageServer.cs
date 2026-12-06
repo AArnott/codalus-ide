@@ -3,6 +3,7 @@ using System.Text.Json.Serialization.Metadata;
 using Codalus.LanguageServices.Host.Features;
 using Codalus.LanguageServices.Protocol;
 using Codalus.Rpc;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 
 namespace Codalus.LanguageServices.Host;
@@ -345,7 +346,7 @@ internal sealed class LanguageServer : IAsyncDisposable
         _connection.OnRequest(Methods.WinFormsRead, json.WinFormsReadParams, json.WinFormsReadResult, (p, ct) =>
             DocumentUris.ToPath(p.TextDocument.Uri) is { } path
                 ? WinForms.WinFormsFeature.ReadAsync(_workspace.CurrentSolution, path, _workspace.OpenText, ct, p.ResourceFiles)
-                : Task.FromResult(new WinFormsReadResult(null, null, false, null, "The designer opens files on disk.", null)));
+                : Task.FromResult(new WinFormsReadResult(null, null, false, null, Localizer.Get("winforms.designer.filesOnDisk", "The designer opens files on disk."), null)));
         _connection.OnRequest(Methods.WinFormsEdit, json.WinFormsEditParams, json.WinFormsEditResult, (p, ct) =>
             WinForms.WinFormsFeature.EditAsync(_workspace.CurrentSolution, p, _workspace.OpenText, _workspace.Version, ct));
         _connection.OnRequest(Methods.WinFormsToolbox, json.WinFormsToolboxParams, json.WinFormsToolboxResult, (p, ct) =>
@@ -371,6 +372,18 @@ internal sealed class LanguageServer : IAsyncDisposable
         if (settings.TryGetProperty("sourceLink", out var sourceLink))
         {
             PdbSources.AllowSourceLink = sourceLink.ValueKind == JsonValueKind.True || sourceLink.GetString() == "true";
+        }
+
+        // The language of code messages (#688): the open documents' diagnostics in the new one, and the background
+        // pass's (whose results are kept per language); lightbulbs, hovers and completion use it from their next request.
+        if (HostLocalization.Apply(settings))
+        {
+            foreach (var path in _workspace.OpenPaths)
+            {
+                _diagnostics.DocumentChanged(path);
+            }
+
+            _xamlDiagnostics.OthersChanged();
         }
     }
 

@@ -57,8 +57,11 @@ public sealed partial class ShellHost : IEditorServices
 
     public EditorOptions EditorOptions { get; private set; } = null!;
 
-    /// <summary>The active editor tab, if the active document is one.</summary>
-    public CodeEditorDocument? ActiveEditor => Layout.ActiveDocument as CodeEditorDocument;
+    /// <summary>
+    /// The active editor: the active document when it is an editor tab, or the side a diff the user is typing in owns
+    /// (ADR 0008), whose editor is the file's own buffer, so the editor's commands act on it as on a tab.
+    /// </summary>
+    public CodeEditorDocument? ActiveEditor => Layout.ActiveDocument as CodeEditorDocument ?? ActiveDiffEditor;
 
     public IEnumerable<CodeEditorDocument> Editors => Layout.Documents.OfType<CodeEditorDocument>();
 
@@ -168,12 +171,26 @@ public sealed partial class ShellHost : IEditorServices
             ["schemaDownload"] = Workbench.Settings.GetBoolean(SchemaDownloadSetting, true),
             ["schemaCache"] = Path.Combine(Paths.Cache, "schemas"),
             ["xmlSchemas"] = associations,
+            [MessagesLanguageKey] = MessagesLocale,
         };
         using var document = System.Text.Json.JsonDocument.Parse(options.ToJsonString());
         return document.RootElement.Clone();
     }
 
     public const string SchemaDownloadSetting = "json.schemaDownload";
+
+    /// <summary>
+    /// The language of code messages (#688): <c>display</c> (the display language) or <c>en</c>. The language hosts get
+    /// the language itself (<see cref="MessagesLocale"/>) as the server setting <see cref="MessagesLanguageKey"/>, and
+    /// builds as <c>PreferredUILang</c>.
+    /// </summary>
+    public const string MessagesLanguageSetting = "languageServices.messagesLanguage";
+
+    /// <summary>The server setting the language hosts read it from (their <c>HostLocalization.SettingName</c>).</summary>
+    private const string MessagesLanguageKey = "messagesLanguage";
+
+    /// <summary>The language code messages are in: English, or the display language (a pseudo-language included: the hosts translate their own text only).</summary>
+    internal string MessagesLocale => Workbench.Settings.GetString(MessagesLanguageSetting, "display") == "en" ? "en" : Localizer.Locale;
 
     public const string XmlSchemasSetting = "xml.schemas";
 
@@ -275,6 +292,7 @@ public sealed partial class ShellHost : IEditorServices
                 ["analysisScope"] = scope,
                 ["analysisProject"] = _analysisProject ?? string.Empty,
                 ["sourceLink"] = Workbench.Settings.GetBoolean("navigation.sourceLink") ? "true" : "false",
+                [MessagesLanguageKey] = MessagesLocale,
             },
             Docking.ShellJsonContext.Default.DictionaryStringString));
     }
@@ -686,7 +704,7 @@ public sealed partial class ShellHost : IEditorServices
     private CodeEditorDocument CreateView(CodeDocument model, bool primary)
     {
         var id = primary && !Layout.Documents.Any(d => d.Id == "file:" + model.Uri) ? "file:" + model.Uri : $"file:{model.Uri}#{_nextViewId++}";
-        var view = new CodeEditorDocument(model, id, m => Editors.Count(e => e.Model == m), this, EditorFont);
+        var view = new CodeEditorDocument(model, id, ViewsOf, this, EditorFont);
         view.CloseRequested += (_, _) => _ = ConfirmCloseAsync(view);
         view.ControllerAttached += (_, _) =>
         {
@@ -701,6 +719,7 @@ public sealed partial class ShellHost : IEditorServices
     private void Track(CodeDocument model)
     {
         _models[model.Path] = model;
+        model.EditedWhileFileReadOnly += (_, _) => OnEditedWhileFileReadOnly(model);
         model.LanguageId = Languages.LanguageIdOf(model.Path);
         lock (_snapshots)
         {
@@ -1193,9 +1212,10 @@ public sealed partial class ShellHost : IEditorServices
 
     public async Task SaveAllAsync()
     {
-        foreach (var model in _models.Values.Where(m => m.IsModified).ToList())
+        // Read-only files first, so their source control is asked about them all at once (one check-out).
+        foreach (var model in await PrepareReadOnlySavesAsync([.. _models.Values.Where(m => m.IsModified)]).ConfigureAwait(true))
         {
-            await SaveAsync(model).ConfigureAwait(true);
+            await SaveAsync(model, readOnlyChecked: true).ConfigureAwait(true);
         }
 
         foreach (var document in Layout.Documents.Where(d => d.IsModified && d is Views.ISavableDocument).ToList())
@@ -1204,10 +1224,16 @@ public sealed partial class ShellHost : IEditorServices
         }
     }
 
-    private async Task<bool> SaveAsync(CodeDocument model)
+    private async Task<bool> SaveAsync(CodeDocument model, bool readOnlyChecked = false)
     {
         try
         {
+            if (!readOnlyChecked && !model.IsReadOnly && await PrepareReadOnlySavesAsync([model]).ConfigureAwait(true) is [])
+            {
+                // Cancelled, or saved as another file (its editors closed then): true when the changes went somewhere.
+                return !Layout.Documents.OfType<CodeEditorDocument>().Any(d => d.Model == model);
+            }
+
             await BeforeSaveAsync(model).ConfigureAwait(true);
             await model.SaveAsync(CancellationToken.None).ConfigureAwait(true);
             AfterSave(model);

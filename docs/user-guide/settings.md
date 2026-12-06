@@ -43,6 +43,7 @@ Settings you may want first:
 | Text Editor → Format on Type | Formats statements and blocks as you type `;` and `}`, and in C# puts an empty block's opening brace where `.editorconfig` says when you press Enter between its braces. |
 | Text Editor → Completion: Commit on Space | On (the default): Space inserts the completion list's selected item, as `(`, `.` and `;` do. Off: Space just types a space ([IntelliSense](editing.md#intellisense)). |
 | Language Services → Analysis Scope | `openDocuments` (default), `currentProject` or `solution` (also runs analyzers on closed files). Also in the Error List's toolbar. |
+| Language Services → Compiler Messages Language | `display` (default): compiler and analyzer messages, code fixes, refactorings and the language services' hovers in the display language; `en`: in English ([compiler messages language](#compiler-messages-language)). |
 | Projects → Restore on Open | Restore packages when a trusted solution opens. |
 | Build and Run → Save All Before Build, Run Console Apps in an External Console | |
 | Debugging → Just My Code | Step and break only in your own code. |
@@ -168,9 +169,17 @@ Settings Sync keeps your settings, keyboard shortcuts, snippets and saved window
 
 Environment → Display Language (`workbench.locale`) chooses the language of menus, commands, settings and windows. It's English unless you choose another: Codalus IDE never picks one from your operating system. Each language is listed by its own name (Italiano, Deutsch). The [first-run setup](getting-started.md#the-first-run-setup)'s welcome page asks too, also when Help → Set Up Codalus IDE runs it again. A change applies when Codalus IDE starts again, so a notification offers **Restart** (File → Restart does the same). `--locale <name>` overrides it for one run.
 
-Codalus IDE comes in English, Deutsch (German), Ελληνικά (Greek), Français (French) and Italiano (Italian). The four translations are first versions made by machine translation, to be corrected by native speakers; [Translating](../translating.md) explains how to help, and how to add a language. Notifications, dialogs, quick picks, the status bar, progress lines and the labels windows build in code are translated too. Log lines and output, product names and a few labels that are also values (Find in Files' Look in choices, Add New Item's categories) are still in English, as is any string a translation doesn't have yet. Two pseudo-languages are for checking translations. Display Language doesn't list them: start Codalus IDE with `--locale <name>` (or set `CODALUS_LOCALE`) to use one.
+Codalus IDE comes in English, Deutsch (German), Ελληνικά (Greek), Français (French) and Italiano (Italian). The four translations are first versions made by machine translation, to be corrected by native speakers; [Translating](../translating.md) explains how to help, and how to add a language. Notifications, dialogs, quick picks, the status bar, progress lines and the labels windows build in code are translated too, and so are [code messages](#compiler-messages-language): compiler and analyzer messages, code fixes and refactorings, and the language services' hovers and completion descriptions. Log lines and output, product names and a few labels that are also values (Find in Files' Look in choices, Add New Item's categories) are still in English, as is any string a translation doesn't have yet. Two pseudo-languages are for checking translations. Display Language doesn't list them: start Codalus IDE with `--locale <name>` (or set `CODALUS_LOCALE`) to use one.
 - `qps-ploc` shows every translatable string accented and longer, so untranslated or clipped text stands out.
 - `qps-plocm` does the same and lays the window out right to left, as Arabic or Hebrew would.
+
+### Compiler messages language
+
+Language Services → **Compiler Messages Language** (`languageServices.messagesLanguage`) chooses the language of code messages: compiler and analyzer messages in the editor and the Error List, the lightbulb's code fixes and refactorings, Quick Info, completion's descriptions, and the C#, XAML, JSON, XML, MSBuild, YAML and `.editorconfig` services' own diagnostics and hovers. **Display language** (the default) follows Display Language; **English** keeps them in English whatever the display language, which some prefer for searching an error's text on the web (its code, `CS0168`, reads the same in every language). It applies at once: the open files' diagnostics come again in the new language, and the next lightbulb, hover and build use it. The compiler errors of a build (the Error List's Build entries and the Build output) follow it too, so a build's errors and the editor's read alike; MSBuild's, NuGet's and the SDK's own messages (`MSB…`, `NU…`, `NETSDK…`) stay English.
+- The compiler's and Roslyn's messages come in German, French and Italian. Roslyn has no Greek: in Greek, Codalus IDE's own lightbulb titles, XAML diagnostics and hovers are translated, and the compiler's and Roslyn's messages, code fixes and refactorings stay English.
+- Localized IntelliSense (an assembly's documentation in a language folder next to it, `de/`, `it/`) follows it too, for a solution opened after the change.
+- AI Chat and the AI actions read the messages in the same language as you do.
+- The EditorConfig page describes the `.editorconfig` options in the display language, as the rest of Options does; the same descriptions in an `.editorconfig` file's completion and hover follow this setting.
 
 ## Plugins
 
@@ -188,9 +197,18 @@ Codalus IDE comes in English, Deutsch (German), Ελληνικά (Greek), Franç
 
 ## Components
 
-Some tools are downloaded the first time a feature needs them: Node.js, the web language servers, the F# language service (FsAutoComplete and Fantomas), the browser debugger, the Codalus debugger's other builds (for x64 programs on Apple silicon, and for 32-bit .NET Framework programs on Windows), netcoredbg for remote machines, and converted icon themes. **Tools → Components…** lists them with their version, size and licence. **Download Now** gets one ahead of time, and **Remove** frees its space; it comes back when a feature needs it.
+Some tools are downloaded the first time a feature needs them: Node.js, the web language servers, the F# language service (FsAutoComplete and Fantomas), the browser debugger, netcoredbg for remote machines, and converted icon themes. **Tools → Components…** lists them with their version, size and licence. **Download Now** gets one ahead of time, and **Remove** frees its space; it comes back when a feature needs it.
+
+The parts of Codalus IDE that only some features use aren't in the package either. They come from the release of your version, checked against the checksum your package lists:
+- the **remote server** for Linux x64 and Arm64, and the build, C#, markup and plugin **hosts for other platforms**, for a [remote window](remote.md#the-server);
+- the **Codalus debugger** for remote Linux machines, Android devices and emulators, and iPhones and iPads;
+- the Codalus debugger's other builds for this machine: for x64 programs on Apple silicon, and for 32-bit .NET Framework programs on Windows.
+
+The first feature that needs some of them asks once for all of them, with their size: **Download**, **Always Download** (sets `components.download` to `always`) or **Cancel**. The setting **Download Components** (`components.download`, Environment → Components) is `ask`, `always` or `never`. An update downloads the new version's builds of the ones you have before it offers to restart, so the updated IDE has them too.
 
 **Offline layout**: on a machine with internet access, **Export Offline Layout…** copies the downloaded components to a folder. On a machine without it, **Import Offline Layout…** copies them in, so no feature tries to download anything. The .NET SDK has its own offline installer, and the layout doesn't include it.
+
+**Import Downloaded Component…** installs one of the parts above from a file downloaded by hand from your version's release page (`codalus-server-…`, `codalus-hosts-…`, `codalus-debugger-…`): it's recognized by its checksum, whatever the file is called, and another version's is refused. An administrator can also point `CODALUS_COMPONENTS_SOURCE` at a shared folder of them.
 
 ## Keyboard shortcuts
 

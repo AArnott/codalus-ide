@@ -57,7 +57,7 @@ The other IDEs named in the benchmarks are performance comparisons, measured fro
   - commit and amend
   - branches: create, switch, merge
   - fetch, pull and push
-  - side-by-side and inline diffs, gutter change markers, and blame
+  - side-by-side and inline diffs, editable on the working tree's side, gutter change markers, and blame
 - **Terminal and C# Interactive**: an integrated terminal (your shells, splits, shell integration with clickable `file:line` links, `vim`-capable emulation) that can also run your console apps, and a C# REPL with `#r "nuget:"`, Send to Interactive and Initialize Interactive with Project.
 - **Navigation and inline information**: Peek Definition, Go to Base, Call and Type Hierarchy, Find All References with read/write classification, the Document Outline, a Code Definition window, a navigation bar and sticky scroll; inlay hints, CodeLens, an inheritance margin, bracket pair colors and an overview ruler; library code shown from its embedded source or Source Link before decompiling.
 - **Editing and analysis**: snippets (VS Code's format, the classic IDE's imported, contributed by plugins), Insert Snippet and Surround With, duplicate and move lines, Expand Selection, a clipboard ring, Paste JSON as Classes, Code Cleanup and format on save, refactorings with options (Generate Constructor, Equals and GetHashCode, Overrides, Extract Interface, Change Signature), configuring severities in `.editorconfig`, AutoRecover and local history, bookmarks, the Task List, Code Metrics, a Syntax Visualizer, Compare Files and an image viewer.
@@ -137,7 +137,7 @@ More commands, including publishing the shell and running the benchmarks, are in
 
 ## Translating
 
-Codalus IDE is in English, German, Greek, French and Italian, and its text is ready for more languages: every menu, command, setting and window reads from a JSON catalogue per language, and a language you choose (Tools → Options → Environment → Display Language, or the first-run setup) shows after a restart. A string that isn't translated yet shows in English, so a partial translation already helps.
+Codalus IDE is in English, German, Greek, French and Italian, and its text is ready for more languages: every menu, command, setting and window reads from a JSON catalogue per language, as do the language services' own diagnostics, lightbulb titles and hovers (the compiler's messages come in Roslyn's translations), and a language you choose (Tools → Options → Environment → Display Language, or the first-run setup) shows after a restart. A string that isn't translated yet shows in English, so a partial translation already helps.
 
 To translate, see [Translating Codalus IDE](docs/translating.md). A translation is a pull request into `develop`:
 

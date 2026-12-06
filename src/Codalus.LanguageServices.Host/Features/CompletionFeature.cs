@@ -1,8 +1,10 @@
 using System.Collections.Immutable;
+using System.Resources;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Completion;
 using Microsoft.CodeAnalysis.Tags;
@@ -306,6 +308,52 @@ internal sealed class CompletionFeature
         };
     }
 
+    private static readonly ResourceManager s_featuresResources = new("Microsoft.CodeAnalysis.FeaturesResources", typeof(CompletionService).Assembly);
+    private static readonly ResourceManager s_workspacesResources = new("Microsoft.CodeAnalysis.WorkspacesResources", typeof(Workspace).Assembly);
+
+    /// <summary>
+    /// The section a heading Roslyn wrote starts: its own resources' heading in the language of messages (#688: Roslyn
+    /// writes them in it), or the English one.
+    /// </summary>
+    internal static string HeadingKind(string heading)
+    {
+        foreach (var (name, english, kind) in s_headings)
+        {
+            if (heading == english || heading == Roslyn(s_featuresResources, name) || heading == Roslyn(s_workspacesResources, name))
+            {
+                return kind;
+            }
+        }
+
+        return DescriptionSectionKinds.Other;
+
+        static string? Roslyn(ResourceManager resources, string? name)
+        {
+            if (name is null)
+            {
+                return null;
+            }
+
+            try
+            {
+                return resources.GetString(name, HostLocalization.Culture);
+            }
+            catch (MissingManifestResourceException)
+            {
+                return null;
+            }
+        }
+    }
+
+    private static readonly (string? Resource, string English, string Kind)[] s_headings =
+    [
+        ("Returns_colon", "Returns:", DescriptionSectionKinds.Returns),
+        ("Value_colon", "Value:", DescriptionSectionKinds.Value),
+        ("Exceptions_colon", "Exceptions:", DescriptionSectionKinds.Exceptions),
+        ("Remarks_colon", "Remarks:", DescriptionSectionKinds.Remarks),
+        (null, "Usage:", DescriptionSectionKinds.Usage),
+    ];
+
     /// <summary>
     /// A completion description (the signature and its overload count on the first line, then the documentation's
     /// paragraphs, some under a heading such as "Exceptions:") as classified text.
@@ -327,15 +375,7 @@ internal sealed class CompletionFeature
             var heading = string.Concat(paragraph[0].Select(r => r.Text)).Trim();
             if (paragraph.Count > 1 && paragraph[0].All(r => r.Kind == ClassifiedRun.PlainText) && heading.EndsWith(':'))
             {
-                kind = heading switch
-                {
-                    "Returns:" => DescriptionSectionKinds.Returns,
-                    "Value:" => DescriptionSectionKinds.Value,
-                    "Exceptions:" => DescriptionSectionKinds.Exceptions,
-                    "Remarks:" => DescriptionSectionKinds.Remarks,
-                    "Usage:" => DescriptionSectionKinds.Usage,
-                    _ => DescriptionSectionKinds.Other,
-                };
+                kind = HeadingKind(heading);
                 if (kind != DescriptionSectionKinds.Other)
                 {
                     paragraph.RemoveAt(0);
