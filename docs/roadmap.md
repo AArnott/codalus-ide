@@ -1183,7 +1183,7 @@ The maintainer added this phase on 2026-10-10 and put it next, after M16b and be
   - After a stable release, the workflow commits the next minor version (`0.3.0`) to `develop`. A new major version or a patch is a manual edit of the file.
   - Local builds keep the `-dev` suffix and never update themselves (M32).
   - Versions stay 0.x until the maintainer says otherwise, even after the repository goes public (D14).
-- **Builds** (D27): Windows x64, macOS on Apple silicon, Linux x64 and Linux ARM64. The Linux ARM64 packages use GitHub's ARM64 Linux runners.
+- **Builds** (D27): Windows x64 and ARM64, macOS on Apple silicon, Linux x64 and Linux ARM64. The Linux ARM64 packages use GitHub's ARM64 Linux runners; Windows ARM64 uses `windows-11-arm`.
 - **Workflows:**
   - **Nightlies**: once a night (`pipeline.yml`'s schedule, 00:17 UTC, since 2026-11-14), `develop`'s head is published as a nightly when its run passes and it has none yet. From 2026-10-14 to 2026-11-13 every push to `develop` whose run passed was one; before that `release.yml` with kind `nightly`, and `nightly.yml` until 2026-10-13. A push to `develop` starts no run: its pull request ran CI.
     - It builds the installers on three OSes and smoke-tests the installed packages.
@@ -3079,7 +3079,7 @@ The terminal (M10), merge editor (M13), profiler views (M18) and previewer (M19)
 
 ### Platforms
 
-- **Builds** (D27): Windows x64, macOS on Apple silicon, Linux x64 and Linux ARM64.
+- **Builds** (D27): Windows x64 and ARM64, macOS on Apple silicon, Linux x64 and Linux ARM64.
   - Windows ARM64 waits for a netcoredbg build. Intel Macs aren't supported.
   - Linux runs on X11, and on Wayland through XWayland. It moves to Avalonia's native Wayland backend once that is stable. Until then, a fractional scale is sharp where the desktop lets X11 apps scale themselves, and `workbench.uiScale` scales the window over what the desktop says ([ADR 0111](adr/0111-the-ui-s-text-font-and-scale.md)).
   - Each milestone lists any OS-specific behaviour.
@@ -3597,7 +3597,7 @@ These are the maintainer decisions this plan depends on. Update the status colum
 | D24 | Icon sets | M34 | Fluent UI System Icons (MIT) for commands, and Material Icon Theme (MIT) for file types | decided 2026-10-10: as recommended. Check both licences again at M34. |
 | D25 | What "polished" means | M34 | A written checklist per surface, and a screenshot gallery that the maintainer approves | decided 2026-10-10: as recommended. Every milestone reviews its own panels against the checklist until M34. |
 | D26 | Supported OS versions | M30 | Windows 10 22H2 and Windows 11; macOS and Linux as the .NET that Codalus runs on supports | decided 2026-10-10: Windows 11 only. That changed the same day from "Windows 10 22H2 and 11", because .NET 10 supports Windows 10 only in its LTSC and IoT editions. macOS and Linux follow what the .NET that Codalus runs on supports: macOS 15 or newer today, which `Info.plist` requires. |
-| D27 | Which builds ship: architectures and Wayland | M31 | Add Linux ARM64. Windows ARM64 waits for a netcoredbg build | decided 2026-10-10: Windows x64, macOS on Apple silicon, Linux x64 and Linux ARM64. There are no Windows ARM64 or Intel Mac builds for now. Linux runs on X11 and on Wayland through XWayland, and moves to Avalonia's native Wayland backend once it is stable (the Wayland part settled without a separate question). |
+| D27 | Which builds ship: architectures and Wayland | M31 | Add Linux ARM64. Windows ARM64 waits for a netcoredbg build | decided 2026-10-10: Windows x64, macOS on Apple silicon, Linux x64 and Linux ARM64. There are no Windows ARM64 or Intel Mac builds for now. Linux runs on X11 and on Wayland through XWayland, and moves to Avalonia's native Wayland backend once it is stable (the Wayland part settled without a separate question). Amended 2026-12-06: Windows ARM64 ships (`win-arm64` on `windows-11-arm`); the Codalus debugger is the default, so Samsung's missing Windows ARM64 netcoredbg no longer blocks it. Intel Mac builds stay out. |
 | D28 | Approving the proposed budgets, and the Rider comparison of ADR 0002 | Now | Approve them, and the maintainer measures Rider once | decided 2026-10-10: the budgets proposed at M8–M16 are approved as gates, and budget 4 is final as it stands. Rider is no longer a reference. Where a milestone says "compare with Rider", it sets an absolute target instead. |
 | D29 | When the repository goes public | M32 | After M32 | decided 2026-10-10: after M32's checkpoint, through the go-public checklist. Changing the visibility stays the maintainer's action. Done 2026-10-11. |
 | D30 | The unscheduled candidates | After M36 | Review them after the last milestone | decided 2026-10-10: as recommended. Managed settings for organizations (from M23) and the instrumentation profiler (from M18) join the candidates. |

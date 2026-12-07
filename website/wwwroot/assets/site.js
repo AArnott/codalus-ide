@@ -13,6 +13,18 @@
     return null;
   };
 
+  // Windows arm64 when the browser says (userAgentData's architecture, or ARM in the user agent); otherwise x64.
+  const detectWindowsArm64 = async () => {
+    const data = navigator.userAgentData;
+    if (data && data.getHighEntropyValues) {
+      try {
+        const { architecture } = await data.getHighEntropyValues(["architecture"]);
+        if (architecture) return /arm/i.test(architecture);
+      } catch { /* fall through */ }
+    }
+    return /arm64|aarch64/i.test(navigator.userAgent || "");
+  };
+
   // The visitor's Linux distribution, when the browser says: Ubuntu's and Fedora's builds of Firefox name it in their
   // user agent ("X11; Ubuntu; Linux x86_64"). Other browsers don't, and the Download page shows its first.
   const detectDistro = () => {
@@ -145,15 +157,20 @@
 
   // "Download for <OS>" on the home page: the visitor's recommended file from the release (data-<os>, set when the
   // site knows a release), else the Download page at that OS's tab. Linux has no file: its tab asks for the distribution.
+  // Windows arm64 prefers data-windows-arm64 when the browser names that architecture.
   const os = detectOs();
   const osNames = { windows: "Windows", macos: "macOS", linux: "Linux" };
-  for (const link of document.querySelectorAll("[data-download-os]")) {
-    if (!os) continue;
-    const file = link.dataset[os];
-    link.href = file || link.href.split("#")[0] + "#" + os;
-    const label = link.querySelector("[data-label]");
-    if (label) label.textContent = "Download for " + osNames[os];
-  }
+  const applyDownloadOs = (arm64) => {
+    for (const link of document.querySelectorAll("[data-download-os]")) {
+      if (!os) continue;
+      const file = (os === "windows" && arm64 && link.dataset.windowsArm64) || link.dataset[os];
+      link.href = file || link.href.split("#")[0] + "#" + os;
+      const label = link.querySelector("[data-label]");
+      if (label) label.textContent = "Download for " + osNames[os];
+    }
+  };
+  if (os === "windows") detectWindowsArm64().then(applyDownloadOs);
+  else applyDownloadOs(false);
 
   // Copy buttons on command blocks.
   if (navigator.clipboard) {

@@ -99,6 +99,7 @@
       under runtimes/, which the deps.json resolves.
     -->
     <PackageReference Include="Microsoft.Diagnostics.DbgShim.win-x64" />
+    <PackageReference Include="Microsoft.Diagnostics.DbgShim.win-arm64" />
     <PackageReference Include="Microsoft.Diagnostics.DbgShim.linux-x64" />
     <PackageReference Include="Microsoft.Diagnostics.DbgShim.linux-arm64" />
     <PackageReference Include="Microsoft.Diagnostics.DbgShim.osx-arm64" />

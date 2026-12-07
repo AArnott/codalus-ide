@@ -2,6 +2,11 @@
 
 Hand-written notes for each release. The release pages add the list of changes, grouped by milestone, from the commits.
 
+## 1.4.0
+
+**New since 1.3.0:**
+- **Windows on Arm** ([installing](docs/user-guide/getting-started.md#installing)): a native `win-arm64` installer and portable zip ship with every release and nightly, beside `win-x64`, with their own update channel and winget architecture entry. Prefer them on Windows on Arm; the Codalus debugger is included (Samsung's netcoredbg has no Windows ARM64 build).
+
 ## 1.3.0
 
 **New since 1.2.0:**

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the release packages for this machine's OS and architecture (M31, ADR 0028):
-#   Windows: a Velopack Setup.exe (per user, no administrator rights) and the portable .zip, plus winget manifests
+#   Windows (win-x64, win-arm64): a Velopack Setup.exe (per user, no administrator rights) and the portable .zip,
+#                                plus winget manifests for this RID (publish-release merges every Windows RID)
 #   macOS:   a Velopack .pkg and a zip of Codalus IDE.app
 #   Linux:   a Velopack AppImage, a .deb, an .rpm (when rpmbuild is available) and the .tar.gz
 # and, for the self-updating installs (M32), the Velopack update feed and packages of the channel `<rid>-<kind>`.
@@ -86,7 +87,7 @@ fi
 own=()
 case "$rid" in
   osx-arm64) own=(debugger-osx-x64 debugger-ios-arm64) ;;
-  win-x64) own=(debugger-win-x86) ;;
+  win-x64 | win-arm64) own=(debugger-win-x86) ;;
 esac
 rm -f "$out"/codalus-debugger-*.tar.gz "$out/components.jsonl"
 if [ "$kind" = stable ] || [ "$kind" = nightly ]; then
@@ -160,10 +161,15 @@ case "$rid" in
     rm -f "$feed/$packid-$channel-Portable.zip" # the plain zip above is the portable build
 
     sha="$(sha256 "$out/$name-setup.exe")"
+    case "$rid" in
+      win-arm64) winget_arch=arm64 ;;
+      *) winget_arch=x64 ;;
+    esac
     manifests="$out/winget-$version"
     mkdir -p "$manifests"
     for template in "$repo/eng/packaging/winget/"*.yaml; do
-      sed -e "s/{{VERSION}}/$version/g" -e "s/{{SHA256}}/$sha/g" -e "s/{{FILE}}/$name-setup.exe/g" "$template" > "$manifests/$(basename "$template")"
+      sed -e "s/{{VERSION}}/$version/g" -e "s/{{SHA256}}/$sha/g" -e "s/{{FILE}}/$name-setup.exe/g" \
+        -e "s/{{ARCHITECTURE}}/$winget_arch/g" "$template" > "$manifests/$(basename "$template")"
     done
     ;;
   osx-*)

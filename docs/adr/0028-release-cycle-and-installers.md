@@ -1,6 +1,6 @@
 # 0028. Release cycle and installers
 
-- **Status:** accepted (M31, 2026-10-11; the maintainer's go-ahead to complete every milestone), amended 2026-10-13, 2026-10-14 and 2026-10-20 (the workflows: one `pipeline.yml` and `pages.yml`, and how a run stops and caches; see the updates under **Workflows**) and 2026-10-18 (the packages download from the releases; see the update under **apt and dnf repositories**) and 2026-10-21 (releases through `release/X.Y.Z` branches; see the update under **Workflows**) and 2026-10-26 (one required `ci` check; see the update under **Workflows**) and 2026-11-13 and 2026-12-02 (what a pull request tests, and how fast; see the updates under **Workflows**). It replaces ADR 0009's packaging table; ADR 0009's crash reports and performance gates stand.
+- **Status:** accepted (M31, 2026-10-11; the maintainer's go-ahead to complete every milestone), amended 2026-10-13, 2026-10-14 and 2026-10-20 (the workflows: one `pipeline.yml` and `pages.yml`, and how a run stops and caches; see the updates under **Workflows**) and 2026-10-18 (the packages download from the releases; see the update under **apt and dnf repositories**) and 2026-10-21 (releases through `release/X.Y.Z` branches; see the update under **Workflows**) and 2026-10-26 (one required `ci` check; see the update under **Workflows**) and 2026-11-13 and 2026-12-02 (what a pull request tests, and how fast; see the updates under **Workflows**) and 2026-12-06 (Windows ARM64 packages; see the update under **Installers**). It replaces ADR 0009's packaging table; ADR 0009's crash reports and performance gates stand.
 - **Date:** 2026-10-11
 - **Deciders:** maintainer (D16–D21, D27 in the roadmap's decision register)
 
@@ -29,7 +29,7 @@ M7 shipped hand-run packages (ADR 0009): a portable zip, a `.dmg`, a `.tar.gz`, 
 
 | Platform | Packages | Notes |
 |---|---|---|
-| Windows x64 | Velopack `Setup.exe`; the portable zip; winget manifests | Per user in `%LocalAppData%\DaedalusStudio`, no administrator rights, a Start menu entry and an uninstall entry. The `daedalus` command: see below. |
+| Windows x64 and arm64 | Velopack `Setup.exe`; the portable zip; winget manifests | Per user in `%LocalAppData%\DaedalusStudio`, no administrator rights, a Start menu entry and an uninstall entry. The `daedalus` command: see below. Windows arm64 is a native build on GitHub's `windows-11-arm` runners (`win-arm64`); the winget installer manifest lists both architectures. |
 | macOS arm64 | Velopack `.pkg`; a zip of `Daedalus Studio.app` | The `.app` is built by vpk from the publish folder, with our `Info.plist` (bundle versions are the numeric `X.Y.Z`). The `.pkg` replaces the `.dmg`. |
 | Linux x64 and arm64 | Velopack AppImage; `.deb`; `.rpm`; `.tar.gz` | The AppImage updates itself (M32). The `.deb` and `.rpm` (`/opt/daedalus-studio`, `/usr/bin/daedalus`) update with the system. |
 
@@ -74,10 +74,12 @@ M7 shipped hand-run packages (ADR 0009): a portable zip, a `.dmg`, a `.tar.gz`, 
 
 *Update 2026-11-12:* macOS signing is wired up. With the `CODALUS_CODESIGN_IDENTITY` secret set, the package job's keychain step (`eng/macos-signing.sh`) imports the Developer ID Application and Installer certificates and an App Store Connect API key into a throwaway keychain; vpk signs the app deeply with the hardened runtime and `eng/packaging/macos/Codalus.entitlements` and notarizes it, and `eng/package.sh` signs, notarizes and staples the `.pkg`. The entitlements are vpk's default from the .NET notarization guide (JIT, and no library validation, since the hosts run on the user's .NET install and load native libraries from plugins and packages) plus `com.apple.security.cs.debugger` for netcoredbg and the debug host. A half-set configuration fails the job instead of shipping a package Gatekeeper refuses. Velopack puts the app in `Contents/MacOS`, where codesign takes any folder with a dot in its name for a nested bundle and refuses the app, so no folder there has one: the built-in plugins are in `plugins/codalus-<name>/` (their ids stay `codalus.<name>`, read from `codalus-plugin.json`), the .NET test plugin's older collector in `coverage/collector-netstandard`, and the macOS package leaves out Coverlet's Windows-only `runtimes/win` assemblies; `eng/package.sh` fails on any dotted folder. Windows signing is still to come.
 
+*Update 2026-12-06:* Windows ARM64 joins the package and self-update matrices (`windows-11-arm`, `win-arm64`), with the same Velopack Setup.exe, portable zip and update channel shape as `win-x64`. The Codalus debugger ships through `Microsoft.Diagnostics.DbgShim.win-arm64`; Samsung's netcoredbg has no Windows ARM64 build, so that fallback isn't in the package (the Codalus debugger is the default). `eng/publish-release.sh` merges each Windows RID's winget installer entry into one manifest. D27's "no Windows ARM64" line is superseded; Intel Mac builds stay out.
+
 ## Consequences
 
 - A release is a dispatch (while private) or a merge into `master` (once public); nothing is uploaded by hand.
 - The installed Windows app runs from `current\`, which Velopack replaces on every update: nothing may be written next to the executable. User data was already in the platform folders (`AppPaths` in `Codalus.Platform`).
 - The `daedalus` command from a terminal on Windows goes through `cmd`, which gives a GUI program no output handles to capture: `daedalus --version` prints to the console window, not to a pipe. Waiting and the exit code work, which is what `--wait` and `merge` need.
 - The previous dmg and appimagetool are gone; vpk brings its own AppImage runtime (THIRD-PARTY-NOTICES).
-- `TODO(issue)`: Flatpak (the manifest stays in `eng/packaging/flatpak`); Windows ARM64 and Intel Mac builds (D27); code signing when the repository goes public (D19); the winget submission to `microsoft/winget-pkgs` after the first public release.
+- `TODO(issue)`: Flatpak (the manifest stays in `eng/packaging/flatpak`); Intel Mac builds (D27); code signing when the repository goes public (D19); the winget submission to `microsoft/winget-pkgs` after the first public release.

@@ -18,7 +18,44 @@ mkdir -p "$assets"
 # components.jsonl is the components job's index for the packages (ADR 0119), already inside each package.
 find "$downloaded" -type f ! -path '*/winget-*' ! -name 'SHA256SUMS-*' ! -name '*.jsonl' -exec cp {} "$assets/" \;
 cat "$downloaded"/*/SHA256SUMS-*.txt | sort -k2 > "$assets/SHA256SUMS.txt"
-if [ "$kind" = stable ] && winget="$(ls -d "$downloaded"/*/winget-* 2> /dev/null | head -n 1)" && [ -n "$winget" ]; then
+# winget: one installer manifest with every Windows architecture's Setup.exe (eng/package.sh writes one folder
+# per RID). Locale and version manifests are the same across them; the Installers list is the union.
+if [ "$kind" = stable ] && mapfile -t winget_dirs < <(ls -d "$downloaded"/*/winget-* 2> /dev/null) && [ "${#winget_dirs[@]}" -gt 0 ]; then
+  winget="$work/winget"
+  mkdir -p "$winget"
+  cp "${winget_dirs[0]}"/*.yaml "$winget/"
+  if [ "${#winget_dirs[@]}" -gt 1 ]; then
+    python3 - "$winget/Codalus.Codalus.installer.yaml" "${winget_dirs[@]}" <<'PY'
+import pathlib, re, sys
+out = pathlib.Path(sys.argv[1])
+installers = []
+header = None
+for folder in sys.argv[2:]:
+    text = pathlib.Path(folder, "Codalus.Codalus.installer.yaml").read_text(encoding="utf-8")
+    before, _, rest = text.partition("Installers:\n")
+    if header is None:
+        header = before + "Installers:\n"
+    body, _, _ = rest.partition("ManifestType:")
+    for block in re.split(r"(?=\n  - Architecture:)", "\n" + body):
+        block = block.strip("\n")
+        if block.startswith("  - Architecture:"):
+            installers.append(block if block.endswith("\n") else block + "\n")
+# x64 first, then arm64, then anything else: winget picks the matching Architecture.
+order = {"x64": 0, "arm64": 1}
+def key(block):
+    m = re.search(r"Architecture:\s*(\S+)", block)
+    return (order.get(m.group(1), 99), m.group(1) if m else "")
+seen = set()
+ordered = []
+for block in sorted(installers, key=key):
+    arch = re.search(r"Architecture:\s*(\S+)", block).group(1)
+    if arch in seen:
+        continue
+    seen.add(arch)
+    ordered.append(block)
+out.write_text(header + "".join(ordered) + "ManifestType: installer\nManifestVersion: 1.6.0\n", encoding="utf-8")
+PY
+  fi
   (cd "$winget" && zip -q "$assets/winget-manifests-$version.zip" ./*.yaml)
 fi
 # The AUR package (PKGBUILD and .SRCINFO) of a stable release with both Linux builds: pipeline.yml pushes it to the

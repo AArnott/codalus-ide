@@ -89,6 +89,7 @@ public sealed class WebsiteTests : IDisposable
         var html = await Get(Options(stable: "v0.1.0", nightly: "v0.2.0-nightly.20261020.1"), "download/");
 
         Assert.Contains("https://github.com/codalus-dev/codalus-ide/releases/download/v0.1.0/codalus-0.1.0-win-x64-setup.exe", html, StringComparison.Ordinal);
+        Assert.Contains("releases/download/v0.1.0/codalus-0.1.0-win-arm64-setup.exe", html, StringComparison.Ordinal);
         Assert.Contains("releases/download/v0.1.0/codalus-0.1.0-linux-arm64.AppImage", html, StringComparison.Ordinal);
         Assert.Contains("releases/tag/v0.2.0-nightly.20261020.1", html, StringComparison.Ordinal);
         Assert.DoesNotContain("No stable release yet", html, StringComparison.Ordinal);
@@ -101,6 +102,7 @@ public sealed class WebsiteTests : IDisposable
 
         // site.js points the buttons at the visitor's file; without script they lead to the Download page.
         Assert.Contains("data-windows=\"https://github.com/codalus-dev/codalus-ide/releases/download/v0.2.0/codalus-0.2.0-win-x64-setup.exe\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-windows-arm64=\"https://github.com/codalus-dev/codalus-ide/releases/download/v0.2.0/codalus-0.2.0-win-arm64-setup.exe\"", html, StringComparison.Ordinal);
         Assert.Contains("data-macos=\"https://github.com/codalus-dev/codalus-ide/releases/download/v0.2.0/codalus-0.2.0-osx-arm64.pkg\"", html, StringComparison.Ordinal);
         Assert.Contains("href=\"download/\" data-download-os", html, StringComparison.Ordinal);
 

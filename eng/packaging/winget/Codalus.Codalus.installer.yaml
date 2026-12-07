@@ -19,7 +19,7 @@ Dependencies:
     - PackageIdentifier: Microsoft.DotNet.SDK.11
     - PackageIdentifier: Git.Git
 Installers:
-  - Architecture: x64
+  - Architecture: {{ARCHITECTURE}}
     InstallerUrl: https://github.com/codalus-dev/codalus-ide/releases/download/v{{VERSION}}/{{FILE}}
     InstallerSha256: {{SHA256}}
 ManifestType: installer
