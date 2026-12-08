@@ -649,6 +649,7 @@ public sealed class DiffView : UserControl, IPaneView
         AutomationProperties.SetName(editor, name);
 
         DiffPaneView? owner = null;
+        _ = RowsUnderLines.Attach(editor.TextArea); // Up and Down over the CodeLens rows; for the pane's life
         editor.TextArea.TextView.ElementGenerators.Add(new DiffLensGenerator(
             editor.TextArea.TextView,
             index => owner is null ? null : LensAbove(owner, index),

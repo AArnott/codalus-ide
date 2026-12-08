@@ -653,11 +653,12 @@ internal sealed class DiffLensGenerator(TextView view, Func<int, DiffLensRow?> r
 /// <summary>
 /// The rows a diff pane's line carries besides its text: the rows the other side needs (a live pane's alignment gaps,
 /// and the inline view's removed lines) above the line that follows, the first line's own CodeLens titles at its end,
-/// and the next line's CodeLens row. None of it is part of the text and no caret stops in it. A row is a zero-width
-/// space in the code's font, so it is exactly as tall as a line of code; the CodeLens titles are smaller, in the UI's
-/// font.
+/// and the next line's CodeLens row. None of it is part of the text, and the caret is never drawn in it: its one caret
+/// stop is the line's start, after the rows above the first line, or its end, before the rest (the caret was drawn after
+/// the CodeLens titles: issue 694). A row is a zero-width space in the code's font, so it is exactly as tall as a line
+/// of code; the CodeLens titles are smaller, in the UI's font.
 /// </summary>
-internal sealed class DiffLensRowElement : VisualLineElement
+internal sealed class DiffLensRowElement : VisualLineElement, Editor.IRowsUnderLine
 {
     private const string ZeroWidthSpace = "​";
     private readonly TextView _view;
@@ -665,6 +666,8 @@ internal sealed class DiffLensRowElement : VisualLineElement
     private readonly DiffLensRow? _below;
     private readonly int _opening;
     private readonly List<(string Text, IBrush? Brush, bool Small, bool Ui, bool Break)> _runs;
+    private readonly int _stop;
+    private readonly int _break;
 
     public DiffLensRowElement(
         TextView view,
@@ -686,7 +689,29 @@ internal sealed class DiffLensRowElement : VisualLineElement
         _below = below;
         _opening = opening;
         _runs = runs;
+
+        // The line's text sits after the opening rows' breaks; a break after it starts the rows under the line.
+        var column = 0;
+        var breaks = 0;
+        _break = -1;
+        foreach (var run in runs)
+        {
+            if (run.Break && breaks++ >= opening)
+            {
+                _break = column;
+                break;
+            }
+
+            column += run.Break ? 1 : run.Text.Length;
+            if (breaks == opening && run.Break)
+            {
+                _stop = column;
+            }
+        }
     }
+
+    /// <summary>The visual column of the line break after the line's text (and the first line's titles), or -1.</summary>
+    public int BreakColumn => _break < 0 ? -1 : VisualColumn + _break;
 
     /// <summary>The runs the element draws, in order: a break starts the next row.</summary>
     private static List<(string Text, IBrush? Brush, bool Small, bool Ui, bool Break)> Runs(
@@ -800,7 +825,12 @@ internal sealed class DiffLensRowElement : VisualLineElement
         return new Avalonia.Media.TextFormatting.TextCharacters(text, properties);
     }
 
-    public override int GetNextCaretPosition(int visualColumn, LogicalDirection direction, CaretPositioningMode mode) => -1;
+    public override bool HandlesLineBorders => true;
+
+    public override int GetVisualColumn(int relativeTextOffset) => VisualColumn + _stop;
+
+    public override int GetNextCaretPosition(int visualColumn, LogicalDirection direction, CaretPositioningMode mode) =>
+        Editor.RowsUnderLines.StopAt(VisualColumn + _stop, visualColumn, direction);
 
     public override bool IsWhitespace(int visualColumn) => false;
 

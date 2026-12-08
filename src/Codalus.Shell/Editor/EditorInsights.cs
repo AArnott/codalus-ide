@@ -85,6 +85,7 @@ public sealed class EditorInsights : IDisposable
     private CancellationTokenSource? _hintCts;
     private CancellationTokenSource? _lensCts;
     private CancellationTokenSource? _runLensCts;
+    private readonly IDisposable _rowsUnderLines;
     private bool _disposed;
 
     public EditorInsights(TextEditor editor, Func<CodeDocument> model, Func<LanguageHostClient?> client, IEditorServices services, bool lenses = true)
@@ -125,6 +126,7 @@ public sealed class EditorInsights : IDisposable
         view.VisualLinesChanged += OnVisualLinesChanged;
         document.Changed += OnDocumentChanged;
         editor.TextArea.AddHandler(InputElement.KeyDownEvent, OnKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        _rowsUnderLines = RowsUnderLines.Attach(editor.TextArea);
         services.Options.PropertyChanged += OnOptionsChanged;
         services.ThemeChanged += OnThemeChanged;
         _reviews = new TextSegmentCollection<ReviewSegment>(document);
@@ -1308,6 +1310,7 @@ public sealed class EditorInsights : IDisposable
 
         var view = _editor.TextArea.TextView;
         view.ElementGenerators.Remove(_generator);
+        _rowsUnderLines.Dispose();
         view.BackgroundRenderers.Remove(_guides);
         view.LineTransformers.Remove(_brackets);
         view.ScrollOffsetChanged -= OnScrolled;
@@ -1507,7 +1510,7 @@ public sealed class EditorInsights : IDisposable
                 : null;
             if (below is null && room is null)
             {
-                return new InlineTextElement(text, color, null, click);
+                return new InlineTextElement(text, color, null, click, endOfLine: true);
             }
 
             return new LensRowElement(owner, text, color, click, below, room, CurrentContext.TextView.DefaultBaseline);
@@ -1536,7 +1539,7 @@ public sealed class EditorInsights : IDisposable
     /// a title runs that title's lens. A row without titles yet holds a space in the titles' font, so it is exactly as tall
     /// as the row they fill.
     /// </summary>
-    private sealed class LensRowElement : VisualLineElement
+    private sealed class LensRowElement : VisualLineElement, IRowsUnderLine
     {
         private readonly EditorInsights _owner;
         private readonly string _text;
@@ -1571,6 +1574,9 @@ public sealed class EditorInsights : IDisposable
 
         /// <summary>The visual column where the CodeLens row's titles start.</summary>
         public int TitlesColumn => VisualColumn + _text.Length + 1 + (_room is null ? 0 : 2) + (_row?.Indent.Length ?? 0);
+
+        /// <summary>The visual column of the line break after the line's own text (and its end-of-line text).</summary>
+        public int BreakColumn => VisualColumn + _text.Length;
 
         public override TextRun CreateTextRun(int startVisualColumn, ITextRunConstructionContext context)
         {
@@ -1624,7 +1630,14 @@ public sealed class EditorInsights : IDisposable
             return new TextCharacters(text, properties);
         }
 
-        public override int GetNextCaretPosition(int visualColumn, AvaloniaEdit.Document.LogicalDirection direction, CaretPositioningMode mode) => -1;
+        // The line's end, before the element, is its one caret stop and the line's own: the caret is never drawn after the
+        // end-of-line text or on the rows under the line (it was after the CodeLens row's titles: issues 693 and 694).
+        public override bool HandlesLineBorders => true;
+
+        public override int GetVisualColumn(int relativeTextOffset) => VisualColumn;
+
+        public override int GetNextCaretPosition(int visualColumn, AvaloniaEdit.Document.LogicalDirection direction, CaretPositioningMode mode) =>
+            RowsUnderLines.StopAt(VisualColumn, visualColumn, direction);
 
         public override bool IsWhitespace(int visualColumn) => false;
 
@@ -1686,9 +1699,16 @@ public sealed class EditorInsights : IDisposable
         }
     }
 
-    /// <summary>Text that isn't part of the document: no caret stops, smaller and muted, optionally clickable.</summary>
-    private sealed class InlineTextElement(string text, IBrush foreground, IBrush? background, Action? click) : FormattedTextElement(text, 0)
+    /// <summary>
+    /// Text that isn't part of the document: no caret stops, smaller and muted, optionally clickable. At the end of a line
+    /// (<paramref name="endOfLine"/>), the line's end is before it, as on a line with text: on an empty line too.
+    /// </summary>
+    private sealed class InlineTextElement(string text, IBrush foreground, IBrush? background, Action? click, bool endOfLine = false) : FormattedTextElement(text, 0)
     {
+        public override bool HandlesLineBorders => endOfLine;
+
+        public override int GetVisualColumn(int relativeTextOffset) => endOfLine ? VisualColumn : base.GetVisualColumn(relativeTextOffset);
+
         public override TextRun CreateTextRun(int startVisualColumn, ITextRunConstructionContext context)
         {
             TextRunProperties.SetForegroundBrush(foreground);
@@ -1701,7 +1721,8 @@ public sealed class EditorInsights : IDisposable
             return base.CreateTextRun(startVisualColumn, context);
         }
 
-        public override int GetNextCaretPosition(int visualColumn, AvaloniaEdit.Document.LogicalDirection direction, CaretPositioningMode mode) => -1;
+        public override int GetNextCaretPosition(int visualColumn, AvaloniaEdit.Document.LogicalDirection direction, CaretPositioningMode mode) =>
+            endOfLine ? RowsUnderLines.StopAt(VisualColumn, visualColumn, direction) : -1;
 
         protected override void OnQueryCursor(PointerEventArgs e)
         {

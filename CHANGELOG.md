@@ -5,6 +5,7 @@ Hand-written notes for each release. The release pages add the list of changes, 
 ## 1.4.0
 
 **Fixed and changed since 1.3.0:**
+- **Fixed: the caret could be drawn after a CodeLens row, and `///` above an indented member started at the line's first column** ([user guide](docs/user-guide/editing.md#editing-commands), [#694](https://github.com/codalus-dev/codalus-ide/issues/694), [#693](https://github.com/codalus-dev/codalus-ide/issues/693)): the end of the line above a member's CodeLens row was drawn after the row's titles (`0 usages | 0 implementations`), so `Up` onto an empty line above a property, or `End` on a documentation comment's last line, showed the caret there, and `Down` stopped on it before the member's line. The caret now stays on the line's own text, and `Up` and `Down` step over the row in one press, keeping their column. The documentation comment template now lines up with its member wherever the `///` was typed, as the classic IDE's does.
 - **Newer external agents** ([user guide](docs/user-guide/ai.md#connecting-one)): the templates connect Claude 0.115.1 (it was 0.115.0), Gemini CLI 0.72.1 (it was 0.72.0) and GitHub Copilot 1.0.122 (it was 1.0.121), the ACP registry's versions on 2026-12-08, and goose is tested with 1.62.0 (it was 1.61.1).
 
 ## 1.3.0
