@@ -2,6 +2,11 @@
 
 Hand-written notes for each release. The release pages add the list of changes, grouped by milestone, from the commits.
 
+## 1.4.0
+
+**Fixed and changed since 1.3.0:**
+- **Newer external agents** ([user guide](docs/user-guide/ai.md#connecting-one)): the templates connect Claude 0.115.1 (it was 0.115.0), Gemini CLI 0.72.1 (it was 0.72.0) and GitHub Copilot 1.0.122 (it was 1.0.121), the ACP registry's versions on 2026-12-08, and goose is tested with 1.62.0 (it was 1.61.1).
+
 ## 1.3.0
 
 **New since 1.2.0:**
