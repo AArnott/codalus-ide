@@ -222,6 +222,122 @@ public class EditingDepthTests
     }
 
     [AvaloniaFact]
+    public async Task Snippets_turned_off_in_the_manager_are_offered_nowhere_until_turned_on_again()
+    {
+        await using var f = ShellFixture.Create();
+        var settingsFile = f.Shell.Workbench.Paths.SettingsFile;
+        string Settings() => File.Exists(settingsFile) ? File.ReadAllText(settingsFile) : string.Empty;
+        var manager = f.Shell.OpenSnippetsManager();
+        await manager.LoadAsync();
+        Assert.True(manager.SnippetSuggestions);
+
+        // Clearing a row's check box turns the snippet off: still listed (dimmed), gone from what's offered, in the settings.
+        var exception = Assert.Single(manager.Snippets, s => s.Name == "exception");
+        Assert.True(exception.IsEnabled);
+        exception.IsEnabled = false;
+        Assert.DoesNotContain(f.Shell.Workbench.Snippets.For("csharp"), s => s.Name == "exception");
+        Assert.Contains(f.Shell.Workbench.Snippets.For("csharp", includeDisabled: true), s => s.Name == "exception");
+        await ShellFixture.PumpUntil(() => Settings().Contains("\"csharp/exception\"", StringComparison.Ordinal), describe: Settings);
+        Assert.Equal(["csharp/exception"], f.Shell.Workbench.Settings.GetStrings(ShellHost.DisabledSnippetsSetting));
+        ShellFixture.Pump();
+        exception = Assert.Single(manager.Snippets, s => s.Name == "exception");
+        Assert.False(exception.IsEnabled);
+        Assert.Contains("off", exception.AccessibleName, StringComparison.Ordinal);
+        Assert.Contains("1 turned off", manager.Status, StringComparison.Ordinal);
+
+        // Space on its row turns it on again; the setting goes.
+        manager.Selected = exception;
+        manager.ToggleSelected();
+        Assert.True(exception.IsEnabled);
+        Assert.Contains(f.Shell.Workbench.Snippets.For("csharp"), s => s.Name == "exception");
+        await ShellFixture.PumpUntil(() => !Settings().Contains(ShellHost.DisabledSnippetsSetting, StringComparison.Ordinal), describe: Settings);
+
+        // The setting written elsewhere (by hand, Settings Sync) turns them off too, the row with it; yours of the same name as well.
+        manager.Selected = manager.Snippets.Single(s => s.Name == "prop");
+        manager.CopyToUser();
+        ShellFixture.Pump();
+        await f.Shell.Workbench.Settings.SetAsync(ShellHost.DisabledSnippetsSetting, System.Text.Json.JsonElement.Parse("[\"csharp/prop\"]"), Workbench.Settings.SettingScope.User, CancellationToken.None);
+        await ShellFixture.PumpUntil(() => !Assert.Single(manager.Snippets, s => s.Name == "prop").IsEnabled);
+        Assert.True(Assert.Single(manager.Snippets, s => s.Name == "prop").IsUser);
+        Assert.DoesNotContain(f.Shell.Workbench.Snippets.For("csharp"), s => s.Name == "prop");
+
+        // The check box above the list turns the completion list's snippets off (editor.snippetSuggestions: none) and on.
+        manager.SnippetSuggestions = false;
+        await ShellFixture.PumpUntil(() => !f.Shell.SnippetSuggestions && !manager.SnippetSuggestions);
+        Assert.Contains("\"editor.snippetSuggestions\": \"none\"", Settings(), StringComparison.Ordinal);
+        await ShellFixture.PumpUntil(() => !f.Shell.EditorOptions.For("csharp").SnippetSuggestions);
+        manager.SnippetSuggestions = true;
+        await ShellFixture.PumpUntil(() => f.Shell.SnippetSuggestions && f.Shell.EditorOptions.For("csharp").SnippetSuggestions);
+        Assert.DoesNotContain("editor.snippetSuggestions", Settings(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, "source.js", "comment.line.double-slash.js")]
+    [InlineData(true, "source.js", "comment.block.documentation.js", "punctuation.definition.comment.begin.js")]
+    [InlineData(true, "source.ts", "string.quoted.double.ts")]
+    [InlineData(true, "text.html.basic", "meta.tag.html", "string.quoted.double.html")]
+    [InlineData(true, "source.ts", "string.template.ts", "punctuation.definition.string.template.begin.ts")]
+    [InlineData(false, "source.ts", "string.template.ts", "meta.template.expression.ts", "punctuation.definition.template-expression.begin.ts")]
+    [InlineData(false, "source.ts", "string.template.ts", "meta.embedded.line.ts")]
+    [InlineData(false, "source.cs", "string.quoted.double.cs", "meta.interpolation.cs", "variable.other.cs")]
+    [InlineData(false, "source.js", "string.quoted.double.js", "punctuation.definition.string.end.js")]
+    [InlineData(false, "text.html.basic", "string.quoted.double.html", "source.js")]
+    [InlineData(false, "source.js", "meta.function.js", "entity.name.function.js")]
+    [InlineData(false, "source.js")]
+    public void A_grammars_innermost_comment_or_string_scope_decides_where_snippets_are_left_out(bool expected, params string[] scopes) =>
+        Assert.Equal(expected, CodeEditorController.InCommentOrString(scopes));
+
+    [AvaloniaFact]
+    public async Task Completion_offers_no_snippets_in_documentation_comments_nor_when_they_are_turned_off()
+    {
+        await using var f = ShellFixture.Create();
+        var folder = await f.OpenLanguageFeaturesAsync();
+        var editor = await OpenAsync(f, Path.Combine(folder, "src", "Lib", "Shapes.cs"));
+        var text = editor.Model.Text;
+        bool OurSnippet(CompletionData d) => d.Item is { Kind: LanguageServices.Protocol.CompletionItemKind.Snippet, Data: null };
+        string Describe() => $"window {(editor.CompletionWindow is { } window ? string.Join(", ", window.CompletionList.CompletionData.OfType<CompletionData>().Take(20).Select(d => $"{d.Text} ({d.Item.Kind})")) : "none")}; log:\n"
+            + f.Shell.Workbench.Output.GetOrCreate("codalus.languages", "Language Services").GetText();
+
+        async Task<IReadOnlyList<CompletionData>> CompleteAsync(string line, string expected)
+        {
+            editor.CompletionWindow?.Close();
+            var at = text.GetLineByOffset(text.Text.IndexOf("public static double Scale(IShape", StringComparison.Ordinal)).Offset;
+            text.Insert(at, line + "\n");
+            editor.Editor.CaretOffset = at + line.Length;
+            editor.Editor.TextArea.Focus();
+            editor.ShowCompletion();
+            await ShellFixture.PumpUntil(() => editor.CompletionWindow?.CompletionList.CompletionData.Any(d => d.Text.StartsWith(expected, StringComparison.Ordinal)) == true, seconds: 90, describe: Describe);
+            var items = editor.CompletionWindow!.CompletionList.CompletionData.OfType<CompletionData>().ToList();
+            editor.CompletionWindow.Close();
+            text.Remove(at, line.Length + 1);
+            return items;
+        }
+
+        // In code the snippet comes after the C# service's items (Exception, the class); in a documentation comment, the
+        // service's <exception> tag only (#692).
+        Assert.Contains(await CompleteAsync("    exc", "Exception"), d => OurSnippet(d) && d.Text == "exception");
+        Assert.DoesNotContain(await CompleteAsync("    /// <exc", "exception"), OurSnippet);
+
+        // In a comment the service has nothing, and the snippets that would have come alone don't either.
+        var log = f.Shell.Workbench.Output.GetOrCreate("codalus.languages", "Language Services");
+        int NotShown() => log.GetText().Split('\n').Count(l => l.Contains("completion not shown (0 items, 0 snippets (in a comment or string)", StringComparison.Ordinal));
+        var before = NotShown();
+        var comment = "    // a comment about exc";
+        var at = text.GetLineByOffset(text.Text.IndexOf("public static double Scale(IShape", StringComparison.Ordinal)).Offset;
+        text.Insert(at, comment + "\n");
+        editor.Editor.CaretOffset = at + comment.Length;
+        editor.ShowCompletion();
+        await ShellFixture.PumpUntil(() => NotShown() > before, seconds: 90, describe: Describe);
+        Assert.Null(editor.CompletionWindow);
+        text.Remove(at, comment.Length + 1);
+
+        // editor.snippetSuggestions: none leaves them out in code too.
+        await f.Shell.Workbench.Settings.SetAsync(EditorOptions.SnippetSuggestionsKey, EditorOptions.SnippetSuggestionsNone, Workbench.Settings.SettingScope.User, CancellationToken.None);
+        await ShellFixture.PumpUntil(() => !f.Shell.EditorOptions.For("csharp").SnippetSuggestions);
+        Assert.DoesNotContain(await CompleteAsync("    exc", "Exception"), d => d.Item.Kind == LanguageServices.Protocol.CompletionItemKind.Snippet);
+    }
+
+    [AvaloniaFact]
     public async Task Snippet_fields_follow_their_numbers_and_offer_their_choices()
     {
         await using var f = ShellFixture.Create();
