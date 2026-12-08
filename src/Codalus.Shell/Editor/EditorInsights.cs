@@ -1624,7 +1624,17 @@ public sealed class EditorInsights : IDisposable
             return new TextCharacters(text, properties);
         }
 
-        public override int GetNextCaretPosition(int visualColumn, AvaloniaEdit.Document.LogicalDirection direction, CaretPositioningMode mode) => -1;
+        /// <summary>
+        /// The element's one caret stop is its start, the line's end: the line's end as AvaloniaEdit has it is the end of
+        /// the visual line, after these rows, so End (and the caret after any move that lands at the line's end) went to the
+        /// end of the CodeLens row under the line (issue 693).
+        /// </summary>
+        public override bool HandlesLineBorders => true;
+
+        public override int GetNextCaretPosition(int visualColumn, AvaloniaEdit.Document.LogicalDirection direction, CaretPositioningMode mode) =>
+            direction == AvaloniaEdit.Document.LogicalDirection.Forward
+                ? visualColumn < VisualColumn ? VisualColumn : -1
+                : visualColumn > VisualColumn ? VisualColumn : -1;
 
         public override bool IsWhitespace(int visualColumn) => false;
 
