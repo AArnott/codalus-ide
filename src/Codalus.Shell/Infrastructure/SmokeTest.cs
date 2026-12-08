@@ -582,6 +582,10 @@ internal sealed partial class SmokeTest(Window window, ShellHost shell, string s
                     shell.Layout.CloseDocument(snippets);
                 }
 
+                // The Syntax Visualizer follows the active editor, and closing the manager activates the next tab, not
+                // necessarily Greeter's (Linux CI, PR #707's run 48173416182).
+                greeter = await OpenAsync(Greeter).ConfigureAwait(true);
+                Check(shell.ActiveEditor?.Controller == greeter, $"Greeter's editor is active again after the Code Snippets Manager closes, not {ShellHost.TitleName(shell.Layout.ActiveDocument) ?? "nothing"}");
                 MoveCaret(greeter, "Greet(string", 2);
                 shell.ShowSyntaxVisualizer();
                 await WaitAsync(() => shell.SyntaxVisualizer.Selected?.Item.Text == "Greet", "the Syntax Visualizer shows the identifier at the caret", 60).ConfigureAwait(true);
