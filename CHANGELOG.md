@@ -5,6 +5,7 @@ Hand-written notes for each release. The release pages add the list of changes, 
 ## 1.4.0
 
 **Fixed and changed since 1.3.0:**
+- **Fixed: `End` on the line above a CodeLens row moved the caret to the end of the row** ([user guide](docs/user-guide/editing.md#inline-information), [#693](https://github.com/codalus-dev/codalus-ide/issues/693)): on the line just before a declaration with CodeLens, such as the last line of its `///` documentation comment, `End` (and `Shift+End`) put the caret after the row's last count, as if the row were part of the line. It now stops after the line's own text, in the editor and in a diff's panes.
 - **Newer external agents** ([user guide](docs/user-guide/ai.md#connecting-one)): the templates connect Claude 0.115.1 (it was 0.115.0), Gemini CLI 0.72.1 (it was 0.72.0) and GitHub Copilot 1.0.122 (it was 1.0.121), the ACP registry's versions on 2026-12-08, and goose is tested with 1.62.0 (it was 1.61.1).
 
 ## 1.3.0

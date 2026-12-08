@@ -665,6 +665,7 @@ internal sealed class DiffLensRowElement : VisualLineElement
     private readonly DiffLensRow? _below;
     private readonly int _opening;
     private readonly List<(string Text, IBrush? Brush, bool Small, bool Ui, bool Break)> _runs;
+    private readonly int _lead;
 
     public DiffLensRowElement(
         TextView view,
@@ -676,6 +677,8 @@ internal sealed class DiffLensRowElement : VisualLineElement
         Func<DiffAbove, IReadOnlyList<(int Start, int Length, IBrush Brush)>>? colors)
         : this(view, atEnd, below, opening.Count, Runs(opening, atEnd, above, below, brush, colors))
     {
+        // The opening rows' columns: each row's text (a gap's zero-width space) and its break.
+        _lead = opening.Sum(row => Math.Max(1, row.Text.Length) + 1);
     }
 
     private DiffLensRowElement(TextView view, DiffLensRow? atEnd, DiffLensRow? below, int opening, List<(string Text, IBrush? Brush, bool Small, bool Ui, bool Break)> runs)
@@ -800,7 +803,18 @@ internal sealed class DiffLensRowElement : VisualLineElement
         return new Avalonia.Media.TextFormatting.TextCharacters(text, properties);
     }
 
-    public override int GetNextCaretPosition(int visualColumn, LogicalDirection direction, CaretPositioningMode mode) => -1;
+    /// <summary>
+    /// The element's one caret stop is the line's own: after the rows that open the first line, else the element's start
+    /// (the line's end). Without it, the line's end was the end of the visual line, after the rows under it: End went to
+    /// the end of the next line's CodeLens row (issue 693).
+    /// </summary>
+    public override bool HandlesLineBorders => true;
+
+    public override int GetNextCaretPosition(int visualColumn, LogicalDirection direction, CaretPositioningMode mode)
+    {
+        var stop = VisualColumn + _lead;
+        return direction == LogicalDirection.Forward ? (visualColumn < stop ? stop : -1) : (visualColumn > stop ? stop : -1);
+    }
 
     public override bool IsWhitespace(int visualColumn) => false;
 
