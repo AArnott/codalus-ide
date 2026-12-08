@@ -1630,14 +1630,21 @@ public sealed class EditorInsights : IDisposable
             return new TextCharacters(text, properties);
         }
 
-        // The line's end, before the element, is its one caret stop and the line's own: the caret is never drawn after the
-        // end-of-line text or on the rows under the line (it was after the CodeLens row's titles: issues 693 and 694).
+        /// <summary>
+        /// The element's one caret stop is its start, the line's end: the line's end as AvaloniaEdit has it is the end of
+        /// the visual line, after these rows, so End (and the caret after any move that lands at the line's end) went to the
+        /// end of the CodeLens row under the line (issue 693).
+        /// </summary>
         public override bool HandlesLineBorders => true;
 
+        // The line's end offset's column is that stop too, so the caret is drawn there, not after the rows: on an empty line
+        // AvaloniaEdit put it after the element, so Up onto one showed the caret after the CodeLens titles (issue 694).
         public override int GetVisualColumn(int relativeTextOffset) => VisualColumn;
 
         public override int GetNextCaretPosition(int visualColumn, AvaloniaEdit.Document.LogicalDirection direction, CaretPositioningMode mode) =>
-            RowsUnderLines.StopAt(VisualColumn, visualColumn, direction);
+            direction == AvaloniaEdit.Document.LogicalDirection.Forward
+                ? visualColumn < VisualColumn ? VisualColumn : -1
+                : visualColumn > VisualColumn ? VisualColumn : -1;
 
         public override bool IsWhitespace(int visualColumn) => false;
 

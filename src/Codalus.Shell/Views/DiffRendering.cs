@@ -653,10 +653,9 @@ internal sealed class DiffLensGenerator(TextView view, Func<int, DiffLensRow?> r
 /// <summary>
 /// The rows a diff pane's line carries besides its text: the rows the other side needs (a live pane's alignment gaps,
 /// and the inline view's removed lines) above the line that follows, the first line's own CodeLens titles at its end,
-/// and the next line's CodeLens row. None of it is part of the text, and the caret is never drawn in it: its one caret
-/// stop is the line's start, after the rows above the first line, or its end, before the rest (the caret was drawn after
-/// the CodeLens titles: issue 694). A row is a zero-width space in the code's font, so it is exactly as tall as a line
-/// of code; the CodeLens titles are smaller, in the UI's font.
+/// and the next line's CodeLens row. None of it is part of the text and no caret stops in it. A row is a zero-width
+/// space in the code's font, so it is exactly as tall as a line of code; the CodeLens titles are smaller, in the UI's
+/// font.
 /// </summary>
 internal sealed class DiffLensRowElement : VisualLineElement, Editor.IRowsUnderLine
 {
@@ -666,7 +665,7 @@ internal sealed class DiffLensRowElement : VisualLineElement, Editor.IRowsUnderL
     private readonly DiffLensRow? _below;
     private readonly int _opening;
     private readonly List<(string Text, IBrush? Brush, bool Small, bool Ui, bool Break)> _runs;
-    private readonly int _stop;
+    private readonly int _lead;
     private readonly int _break;
 
     public DiffLensRowElement(
@@ -679,6 +678,8 @@ internal sealed class DiffLensRowElement : VisualLineElement, Editor.IRowsUnderL
         Func<DiffAbove, IReadOnlyList<(int Start, int Length, IBrush Brush)>>? colors)
         : this(view, atEnd, below, opening.Count, Runs(opening, atEnd, above, below, brush, colors))
     {
+        // The opening rows' columns: each row's text (a gap's zero-width space) and its break.
+        _lead = opening.Sum(row => Math.Max(1, row.Text.Length) + 1);
     }
 
     private DiffLensRowElement(TextView view, DiffLensRow? atEnd, DiffLensRow? below, int opening, List<(string Text, IBrush? Brush, bool Small, bool Ui, bool Break)> runs)
@@ -703,10 +704,6 @@ internal sealed class DiffLensRowElement : VisualLineElement, Editor.IRowsUnderL
             }
 
             column += run.Break ? 1 : run.Text.Length;
-            if (breaks == opening && run.Break)
-            {
-                _stop = column;
-            }
         }
     }
 
@@ -825,12 +822,21 @@ internal sealed class DiffLensRowElement : VisualLineElement, Editor.IRowsUnderL
         return new Avalonia.Media.TextFormatting.TextCharacters(text, properties);
     }
 
+    /// <summary>
+    /// The element's one caret stop is the line's own: after the rows that open the first line, else the element's start
+    /// (the line's end). Without it, the line's end was the end of the visual line, after the rows under it: End went to
+    /// the end of the next line's CodeLens row (issue 693).
+    /// </summary>
     public override bool HandlesLineBorders => true;
 
-    public override int GetVisualColumn(int relativeTextOffset) => VisualColumn + _stop;
+    // The line's start or end offset's column is that stop too, so the caret is drawn there, not after the rows (issue 694).
+    public override int GetVisualColumn(int relativeTextOffset) => VisualColumn + _lead;
 
-    public override int GetNextCaretPosition(int visualColumn, LogicalDirection direction, CaretPositioningMode mode) =>
-        Editor.RowsUnderLines.StopAt(VisualColumn + _stop, visualColumn, direction);
+    public override int GetNextCaretPosition(int visualColumn, LogicalDirection direction, CaretPositioningMode mode)
+    {
+        var stop = VisualColumn + _lead;
+        return direction == LogicalDirection.Forward ? (visualColumn < stop ? stop : -1) : (visualColumn > stop ? stop : -1);
+    }
 
     public override bool IsWhitespace(int visualColumn) => false;
 
