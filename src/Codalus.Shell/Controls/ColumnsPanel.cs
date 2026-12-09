@@ -4,15 +4,16 @@ using Avalonia.Controls;
 namespace Codalus.Shell.Controls;
 
 /// <summary>
-/// A row of columns whose widths are shared by every row and the header (the References window, 0.6): set
-/// <see cref="WidthsProperty"/> once on the list and each row's panel inherits it. The first column takes the width the
-/// others leave (down to <see cref="MinFirstWidth"/>); the others are the widths given, in pixels, so dragging a
-/// header's splitter resizes a column in every row at once. A child sits in <see cref="ColumnProperty"/> and spans
+/// A row of columns whose widths are shared by every row and the header (the References window, 0.6; every table since
+/// 1.4 through <see cref="TableHeader"/>): set <see cref="WidthsProperty"/> once on the list and each row's panel inherits
+/// it. The fill column, the one whose width is <see cref="double.NaN"/> (else the first), takes the width the others
+/// leave (down to <see cref="MinFirstWidth"/>); the others are the widths given, in pixels, so dragging a header's
+/// splitter resizes a column in every row at once. A child sits in <see cref="ColumnProperty"/> and spans
 /// <see cref="ColumnSpanProperty"/> columns.
 /// </summary>
 public sealed class ColumnsPanel : Panel
 {
-    /// <summary>The narrowest the first column gets.</summary>
+    /// <summary>The narrowest the fill column gets.</summary>
     public const double MinFirstWidth = 120;
 
     public static readonly AttachedProperty<IReadOnlyList<double>?> WidthsProperty =
@@ -42,15 +43,36 @@ public sealed class ColumnsPanel : Panel
 
     public static void SetColumnSpan(Control control, int value) => control.SetValue(ColumnSpanProperty, value);
 
+    /// <summary>The column that takes the width the others leave: the first whose width is NaN, else the first.</summary>
+    public static int FillColumn(IReadOnlyList<double> widths)
+    {
+        for (var i = 0; i < widths.Count; i++)
+        {
+            if (double.IsNaN(widths[i]))
+            {
+                return i;
+            }
+        }
+
+        return 0;
+    }
+
     /// <summary>The columns' left edges and widths for a row <paramref name="width"/> wide.</summary>
     public static (double Left, double Width)[] Layout(IReadOnlyList<double> widths, double width)
     {
         var columns = new (double Left, double Width)[widths.Count];
-        var others = widths.Skip(1).Sum();
-        var first = double.IsInfinity(width) ? Math.Max(MinFirstWidth, widths.Count > 0 ? widths[0] : 0) : Math.Max(MinFirstWidth, width - others);
+        var fill = FillColumn(widths);
+        var others = 0.0;
+        for (var i = 0; i < widths.Count; i++)
+        {
+            others += i == fill || double.IsNaN(widths[i]) ? 0 : widths[i];
+        }
 
-        // Too narrow for every column: the first keeps its minimum (or 40% of a row narrower still) and the others share
-        // the rest in proportion, as the classic IDE squeezes its columns, so none runs past the row's edge.
+        var own = widths.Count > 0 && !double.IsNaN(widths[fill]) ? widths[fill] : 0;
+        var first = double.IsInfinity(width) ? Math.Max(MinFirstWidth, own) : Math.Max(MinFirstWidth, width - others);
+
+        // Too narrow for every column: the fill column keeps its minimum (or 40% of a row narrower still) and the others
+        // share the rest in proportion, as the classic IDE squeezes its columns, so none runs past the row's edge.
         var scale = 1.0;
         if (!double.IsInfinity(width) && first + others > width)
         {
@@ -61,7 +83,7 @@ public sealed class ColumnsPanel : Panel
         var left = 0.0;
         for (var i = 0; i < widths.Count; i++)
         {
-            columns[i] = (left, i == 0 ? first : widths[i] * scale);
+            columns[i] = (left, i == fill ? first : double.IsNaN(widths[i]) ? 0 : widths[i] * scale);
             left += columns[i].Width;
         }
 
