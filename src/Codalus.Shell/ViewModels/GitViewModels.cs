@@ -544,11 +544,34 @@ public sealed partial class GitChangesViewModel : ObservableObject, ITreeRowsOwn
     /// <summary>The list view's order: by Path (then name) or by Name.</summary>
     public bool SortByPath => _sortByPath;
 
-    public bool SortDescending => _sortDescending;
+    /// <summary>The list view's sort column, as its header gives it: <c>name</c> (also for none) or <c>path</c> (1.4).</summary>
+    public string? SortKey
+    {
+        get => _sortByPath ? "path" : "name";
+        set
+        {
+            var byPath = value == "path";
+            if (byPath != _sortByPath)
+            {
+                _sortByPath = byPath;
+                OnPropertyChanged(nameof(SortByPath));
+                OnPropertyChanged();
+                Refresh();
+            }
+        }
+    }
 
-    public string NameSortGlyph => _sortByPath ? string.Empty : _sortDescending ? "▼" : "▲";
-
-    public string PathSortGlyph => _sortByPath ? _sortDescending ? "▼" : "▲" : string.Empty;
+    public bool SortDescending
+    {
+        get => _sortDescending;
+        set
+        {
+            if (SetField(ref _sortDescending, value))
+            {
+                Refresh();
+            }
+        }
+    }
 
     /// <summary>Sorts the list by a column (<c>name</c> or <c>path</c>); the same column again reverses the order.</summary>
     public void SortBy(string column)
@@ -556,7 +579,7 @@ public sealed partial class GitChangesViewModel : ObservableObject, ITreeRowsOwn
         var byPath = column == "path";
         _sortDescending = byPath == _sortByPath && !_sortDescending;
         _sortByPath = byPath;
-        foreach (var name in new[] { nameof(SortByPath), nameof(SortDescending), nameof(NameSortGlyph), nameof(PathSortGlyph) })
+        foreach (var name in new[] { nameof(SortByPath), nameof(SortKey), nameof(SortDescending) })
         {
             OnPropertyChanged(name);
         }

@@ -254,4 +254,7 @@ public sealed record ShellState
 
     /// <summary>Find's histories, options and the find box's width, shared by the find boxes and Find and Replace.</summary>
     public ViewModels.FindStateSnapshot? Find { get; init; }
+
+    /// <summary>The tables' column widths and sorts, by window kind (<see cref="Controls.TableStates"/>).</summary>
+    public Dictionary<string, Controls.TableState>? Tables { get; init; }
 }

@@ -1312,7 +1312,7 @@ public sealed partial class ProfilingReportViewModel : ObservableObject, ILoadab
 // ------------------------------------------------------------------ live windows
 
 /// <summary>A counter's latest value.</summary>
-public sealed class CounterRowViewModel(CounterKey key) : ObservableObject
+public sealed class CounterRowViewModel(CounterKey key) : ObservableObject, Controls.ISortableRow
 {
     private string _value = "—";
     private string _name = key.Name;
@@ -1342,10 +1342,23 @@ public sealed class CounterRowViewModel(CounterKey key) : ObservableObject
 
     public string AccessibleName => $"{Provider} {Name}: {Value} {Unit}";
 
+    /// <summary>The latest value as a number, which the Value column sorts by.</summary>
+    public double? Latest { get; internal set; }
+
+    public object? SortValue(string key) => key switch
+    {
+        "provider" => Provider,
+        "counter" => Name,
+        "value" => Latest,
+        "unit" => Unit,
+        _ => null,
+    };
+
     internal void Update(CounterSeries series)
     {
         Name = series.DisplayName + (series.Key.Tags is null ? string.Empty : $" [{series.Key.Tags}]");
         Unit = series.Unit;
+        Latest = series.Last?.Value;
         Value = series.Last is { } last ? Controls.TimeSeriesChart.Format(last.Value) : "—";
         OnPropertyChanged(nameof(AccessibleName));
     }
