@@ -90,7 +90,7 @@ public sealed partial class GitHistoryView : UserControl, IPaneView
     {
         if (ViewModel is { } vm && Header.Widths.Count > GraphColumn && Math.Max(44, vm.GraphWidth) is var width && Header.Widths[GraphColumn] != width)
         {
-            Header.Resize(GraphColumn, width - Header.Widths[GraphColumn]);
+            Header.SetWidth(GraphColumn, width);
         }
     }
 

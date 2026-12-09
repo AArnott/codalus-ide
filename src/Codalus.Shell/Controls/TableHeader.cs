@@ -166,10 +166,12 @@ public sealed class TableHeader : Border
         }
 
         Follow(Target);
+        s_widthsChanged += OnWidthsShared;
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        s_widthsChanged -= OnWidthsShared;
         Follow(null);
         base.OnDetachedFromVisualTree(e);
     }
@@ -182,12 +184,13 @@ public sealed class TableHeader : Border
             if (change.OldValue is Control old)
             {
                 old.ClearValue(ColumnsPanel.WidthsProperty);
+                old.ClearValue(ColumnsPanel.FixedProperty);
             }
 
             if (_built)
             {
                 Follow(Target);
-                Apply(_widths);
+                Apply(_widths, share: false);
             }
 
             ShowItems();
@@ -317,7 +320,7 @@ public sealed class TableHeader : Border
             _panel.Children.Add(host);
         }
 
-        Apply(DefaultWidths(Columns));
+        Apply(DefaultWidths(Columns), share: false);
         UpdateGlyphs();
     }
 
@@ -346,16 +349,48 @@ public sealed class TableHeader : Border
         }
     }
 
-    private void Apply(IReadOnlyList<double> widths)
+    private void Apply(IReadOnlyList<double> widths, bool share = true)
     {
         _widths = widths;
+        IReadOnlyList<bool> fixedColumns = [.. Columns.Select(c => c.IsFixed)];
         ColumnsPanel.SetWidths(_panel, widths);
+        ColumnsPanel.SetFixed(_panel, fixedColumns);
         if (Target is { } target)
         {
             ColumnsPanel.SetWidths(target, widths);
+            ColumnsPanel.SetFixed(target, fixedColumns);
         }
 
         TableWidth = widths.Where(w => !double.IsNaN(w)).Sum() + (widths.Any(double.IsNaN) ? MinFillWidth : 0);
+        if (share && _built && Id.Length > 0)
+        {
+            s_widthsChanged?.Invoke(this, widths);
+        }
+    }
+
+    /// <summary>
+    /// The headers shown with the same <see cref="Id"/> (Git Changes' staged and unstaged lists, two References
+    /// windows) take each other's widths as a splitter moves.
+    /// </summary>
+    private static event Action<TableHeader, IReadOnlyList<double>>? s_widthsChanged;
+
+    private void OnWidthsShared(TableHeader from, IReadOnlyList<double> widths)
+    {
+        if (from != this && from.Id == Id && widths.Count == Columns.Count)
+        {
+            Apply(widths, share: false);
+        }
+    }
+
+    /// <summary>Sets <paramref name="column"/>'s width (not the fill column's), down to its minimum, as its splitter would.</summary>
+    public void SetWidth(int column, double width)
+    {
+        if (column >= 0 && column < _widths.Count && !double.IsNaN(_widths[column]))
+        {
+            var widths = _widths.ToArray();
+            widths[column] = Math.Max(Columns[column].MinWidth, width);
+            Apply(widths);
+        }
     }
 
     private void Restore(TableState? state)
@@ -376,7 +411,7 @@ public sealed class TableHeader : Border
                 }
             }
 
-            Apply(widths);
+            Apply(widths, share: false);
         }
 
         if (state.Sort is { } sort && Columns.Any(c => c.SortKey == sort))

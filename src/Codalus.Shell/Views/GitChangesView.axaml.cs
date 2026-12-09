@@ -42,10 +42,8 @@ public sealed partial class GitChangesView : UserControl, IPaneView
             }, RoutingStrategies.Tunnel);
         }
 
-        // The two lists' headers are one table (gitChanges): a splitter moved in one moves in the other, and the
-        // conflicts' list, which has no header, takes their widths too.
-        StagedHeader.AddHandler(Thumb.DragDeltaEvent, (_, _) => MatchWidths(StagedHeader, ChangesHeader), handledEventsToo: true);
-        ChangesHeader.AddHandler(Thumb.DragDeltaEvent, (_, _) => MatchWidths(ChangesHeader, StagedHeader), handledEventsToo: true);
+        // The two lists' headers are one table (gitChanges): a splitter moved in one moves in the other (headers with
+        // the same Id share their widths), and the conflicts' list, which has no header, takes their widths too.
         ChangesHeader.PropertyChanged += (_, e) =>
         {
             if (e.Property == TableHeader.TableWidthProperty)
@@ -497,18 +495,6 @@ public sealed partial class GitChangesView : UserControl, IPaneView
 
     /// <summary>The drop-down's content (tests and the smoke test).</summary>
     internal GitBranchPickerView BranchPickerView => BranchPicker;
-
-    /// <summary>Gives <paramref name="to"/> the widths <paramref name="from"/>'s splitter left.</summary>
-    internal static void MatchWidths(TableHeader from, TableHeader to)
-    {
-        for (var i = 0; i < Math.Min(from.Widths.Count, to.Widths.Count); i++)
-        {
-            if (!double.IsNaN(from.Widths[i]) && !double.IsNaN(to.Widths[i]) && from.Widths[i] != to.Widths[i])
-            {
-                to.Resize(i, from.Widths[i] - to.Widths[i]);
-            }
-        }
-    }
 
     private void OnViewOption(object? sender, RoutedEventArgs e)
     {
