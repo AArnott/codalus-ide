@@ -1641,9 +1641,19 @@ public sealed partial class CodeEditorController : IDisposable
                 _services.Log($"{Model.Name}: completion took {slow.TotalSeconds:0.0} s");
             }
 
+            // Snippets: none in comments and strings, nor any (the server's either) when they're turned off (#692).
+            var offerSnippets = Options.SnippetSuggestions;
+            if (!offerSnippets && list.Items.Any(i => i.Kind == CompletionItemKind.Snippet))
+            {
+                list = list with { Items = [.. list.Items.Where(i => i.Kind != CompletionItemKind.Snippet)] };
+            }
+
+            var inCommentOrString = offerSnippets && InCommentOrString(requestedAt, list.InCommentOrString);
+            List<LanguageServices.Protocol.CompletionItem> snippetItems = offerSnippets && !inCommentOrString ? [.. SnippetItems(triggerCharacter)] : [];
+
             // Snippets whose prefix starts with the typed word count too: they show even when the server has nothing.
             var typed = WordBeforeCaret();
-            var snippets = SnippetItems(triggerCharacter).Where(s => typed.Length == 0 || s.Label.StartsWith(typed, StringComparison.OrdinalIgnoreCase)).ToList();
+            var snippets = snippetItems.Where(s => typed.Length == 0 || s.Label.StartsWith(typed, StringComparison.OrdinalIgnoreCase)).ToList();
             if (list.Items.Length == 0 && snippets.Count == 0 && !list.IsIncomplete && triggerCharacter is null && Model.LanguageId != ShellHost.CSharpLanguageId)
             {
                 _noCompletionWordStart = WordStart(requestedAt);
@@ -1660,7 +1670,7 @@ public sealed partial class CodeEditorController : IDisposable
 
             if (cancellationToken.IsCancellationRequested || _disposed || (list.Items.Length == 0 && snippets.Count == 0) || _completion is not null)
             {
-                _services.Log($"{Model.Name}: completion not shown ({list.Items.Length} items, cancelled {cancellationToken.IsCancellationRequested}, open {_completion is not null})");
+                _services.Log($"{Model.Name}: completion not shown ({list.Items.Length} items, {snippets.Count} snippets{(!offerSnippets ? " (turned off)" : inCommentOrString ? " (in a comment or string)" : string.Empty)}, cancelled {cancellationToken.IsCancellationRequested}, open {_completion is not null})");
                 return;
             }
 
@@ -1685,7 +1695,7 @@ public sealed partial class CodeEditorController : IDisposable
             // Commit characters: the item's, else the server's for every item (LSP); none for our snippets, nor for the
             // embedded HTML server's items unless they name theirs.
             var allCommitCharacters = CommitCharacterSet(client.Capabilities?.CompletionProvider?.AllCommitCharacters);
-            foreach (var item in list.Items.OrderBy(i => i.SortText ?? i.Label, StringComparer.Ordinal).Concat(SnippetItems(triggerCharacter)))
+            foreach (var item in list.Items.OrderBy(i => i.SortText ?? i.Label, StringComparer.Ordinal).Concat(snippetItems))
             {
                 var ours = item.Data is null && item.Kind == CompletionItemKind.Snippet && item.InsertTextFormat == InsertTextFormat.Snippet;
                 var fromEmbedded = embedded is not null && embeddedItems.Contains(item);
@@ -1769,6 +1779,72 @@ public sealed partial class CodeEditorController : IDisposable
             _services.Log($"{Model.Name}: embedded completion failed ({ex.Message})");
             return (null, null);
         }
+    }
+
+    /// <summary>
+    /// Whether the word completion was asked for at <paramref name="offset"/> is in a comment or a string, where the
+    /// list offers no snippets (#692): as the language service says (<paramref name="server"/>, C# and Visual Basic),
+    /// else as the TextMate grammar's scopes before the word say, else whether the line has a line comment before it.
+    /// The editor's own tokens can't tell: an edit drops its line's until the service sends them again.
+    /// </summary>
+    internal bool InCommentOrString(int offset, bool? server)
+    {
+        if (server is { } known)
+        {
+            return known;
+        }
+
+        var start = WordStart(offset);
+        var line = Model.Text.GetLineByOffset(start);
+        var column = start - line.Offset;
+        IReadOnlyList<string>? scopes = null;
+        if (_grammar is { } grammar)
+        {
+            // The scopes of the character before the word, which typing the word didn't change (the line keeps its last
+            // tokens until it's tokenized again); at a line's start, the end of the line before.
+            scopes = column > 0 ? grammar.ScopesAt(line.LineNumber - 1, column - 1)
+                : line.PreviousLine is { Length: > 0 } previous ? grammar.ScopesAt(previous.LineNumber - 1, previous.Length - 1)
+                : null;
+        }
+
+        if (scopes is not null)
+        {
+            return InCommentOrString(scopes);
+        }
+
+        return Configuration?.LineComment is { Length: > 0 } comment
+            && Model.Text.GetText(line.Offset, column).Contains(comment, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Whether TextMate scopes (outermost first) are a comment's or a string's: the innermost of them decides, so code
+    /// embedded in a string (an interpolation, a template's expression, <c>meta.embedded</c>, <c>source.*</c>) isn't,
+    /// nor a closing quote.
+    /// </summary>
+    internal static bool InCommentOrString(IReadOnlyList<string> scopes)
+    {
+        for (var i = scopes.Count - 1; i >= 0; i--)
+        {
+            var scope = scopes[i];
+            if (scope.StartsWith("punctuation.definition.string.end", StringComparison.Ordinal)
+                || scope.StartsWith("punctuation.definition.comment.end", StringComparison.Ordinal)
+                || scope.StartsWith("meta.interpolation", StringComparison.Ordinal)
+                || scope.StartsWith("meta.embedded", StringComparison.Ordinal)
+                || scope.StartsWith("meta.template.expression", StringComparison.Ordinal)
+                || scope.StartsWith("punctuation.definition.interpolation", StringComparison.Ordinal)
+                || scope.StartsWith("punctuation.section.embedded", StringComparison.Ordinal)
+                || (i > 0 && scope.StartsWith("source.", StringComparison.Ordinal)))
+            {
+                return false;
+            }
+
+            if (scope.StartsWith("comment", StringComparison.Ordinal) || scope.StartsWith("string", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The language's snippets as completion items (not after a trigger character such as <c>.</c>).</summary>

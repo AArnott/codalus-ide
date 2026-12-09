@@ -4,6 +4,9 @@ Hand-written notes for each release. The release pages add the list of changes, 
 
 ## 1.4.0
 
+**New since 1.3.0:**
+- **Turn snippets off, and no snippets in comments and strings** ([user guide](docs/user-guide/editing.md#snippets), [#692](https://github.com/codalus-dev/codalus-ide/issues/692)): completion no longer offers snippets in comments, documentation comments and a string's text, so typing `exception` in a `///` comment completes the `<exception>` tag rather than the `exception` snippet. In the Code Snippets Manager, each snippet has a check box: clear it (or press `Space` on its row) to stop offering that snippet in completion, Insert Snippet and Surround With, built-in and plugins' snippets included (the setting `editor.snippets.disabled`, which profiles and Settings Sync carry). **Offer snippets in completion** above the list turns completion's snippets off altogether (**Text Editor → Completion: Snippets**, `editor.snippetSuggestions`: `"bottom"` or `"none"`, as in VS Code); Insert Snippet and Surround With still offer them.
+
 **Fixed and changed since 1.3.0:**
 - **Fixed: `End` on the line above a CodeLens row moved the caret to the end of the row** ([user guide](docs/user-guide/editing.md#inline-information), [#693](https://github.com/codalus-dev/codalus-ide/issues/693)): on the line just before a declaration with CodeLens, such as the last line of its `///` documentation comment, `End` (and `Shift+End`) put the caret after the row's last count, as if the row were part of the line. It now stops after the line's own text, in the editor and in a diff's panes.
 - **Newer external agents** ([user guide](docs/user-guide/ai.md#connecting-one)): the templates connect Claude 0.115.1 (it was 0.115.0), Gemini CLI 0.72.1 (it was 0.72.0) and GitHub Copilot 1.0.122 (it was 1.0.121), the ACP registry's versions on 2026-12-08, and goose is tested with 1.62.0 (it was 1.61.1).

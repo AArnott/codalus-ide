@@ -41,7 +41,7 @@ Shapes narrowed from LSP's unions (documented on the C# types): `documentation` 
 
 ### Classified text (IntelliSense)
 
-The C# service adds properties to three LSP results so the editor draws signatures and documentation in its own syntax colors, and to completion items for commit characters and target type matches ([ADR 0081](adr/0081-intellisense-popups.md)). Other clients ignore them and use the standard fields; other servers don't send them, and the editor then falls back to the label and Markdown.
+The C# service adds properties to three LSP results so the editor draws signatures and documentation in its own syntax colors, to completion items for commit characters and target type matches, and to the completion list for where it is ([ADR 0081](adr/0081-intellisense-popups.md)). Other clients ignore them and use the standard fields; other servers don't send them, and the editor then falls back to the label and Markdown.
 
 | Property | On | Shape |
 |---|---|---|
@@ -53,6 +53,7 @@ The C# service adds properties to three LSP results so the editor draws signatur
 | `codalusEnterKeyRule` | `CompletionItem` (in the list) | `always` or `afterFullyTypedWord`: whether Enter, after committing the item, also starts a new line (Roslyn's `EnterKeyRule`: the item's, else the language's, which is never for C# and always for Visual Basic). Absent: never. |
 | `codalusCommitCharacter` | `CompletionItem` sent to `completionItem/resolve` | The character typed to commit the item. The server computes the edit for it (Roslyn's `GetChangeAsync(…, commitCharacter)`) and leaves out the description. Since M56 the editor doesn't send it: a commit never waits for the server, so the edit for the character would come after it (`TODO(issue)`: apply it late, as the item's own resolve is). The C# host still answers it. |
 | `codalusIncludesCommitCharacter` | resolved `CompletionItem` | `true` when the edit already inserts the commit character, so the editor doesn't type it again. |
+| `codalusInCommentOrString` | `CompletionList` | `true` when the position is in a comment, a documentation comment or a string's text (not an interpolation's code), `false` elsewhere, from the syntax; sent with every C# and Visual Basic list, even an empty one. The editor offers no snippets where it's `true` ([#692](https://github.com/codalus-dev/codalus-ide/issues/692)). Absent (other servers): the editor asks the document's TextMate grammar. |
 
 The C# service's list sets `commitCharacters` on an item only when Roslyn's `CommitCharacterRules` change the defaults (`allCommitCharacters`), and to `[]` on every item in suggestion mode (a new name, a lambda's parameter), where typing commits nothing.
 

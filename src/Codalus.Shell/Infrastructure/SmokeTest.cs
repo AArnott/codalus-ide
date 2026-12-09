@@ -543,7 +543,7 @@ internal sealed partial class SmokeTest(Window window, ShellHost shell, string s
         // M34a: the menus as trees with icons, Ctrl+Space through the keyboard, output that follows.
         await UxPassStepsAsync().ConfigureAwait(true);
 
-        await StepAsync("editor.editing", "M12", "Snippets, Duplicate Line, Expand Selection, the Syntax Visualizer and Code Metrics", async () =>
+        await StepAsync("editor.editing", "M12", "Snippets (and turning one off), Duplicate Line, Expand Selection, the Syntax Visualizer and Code Metrics", async () =>
         {
             var greeter = await OpenAsync(Greeter).ConfigureAwait(true);
             var original = greeter.Model.Text.Text;
@@ -566,6 +566,26 @@ internal sealed partial class SmokeTest(Window window, ShellHost shell, string s
                 greeter.InsertSnippet("// ${1:snippet} works$0", surround: false);
                 Check(greeter.Model.Text.Text.Contains("// snippet works", StringComparison.Ordinal), "a snippet expands with its placeholder");
 
+                // #692: a snippet turned off in the Code Snippets Manager is offered nowhere, until it's turned on again.
+                var manager = shell.OpenSnippetsManager();
+                await manager.LoadAsync().ConfigureAwait(true);
+                var exception = manager.Snippets.FirstOrDefault(s => s.Name == "exception");
+                Check(exception is { IsEnabled: true }, "the Code Snippets Manager lists the exception snippet, on");
+                exception!.IsEnabled = false;
+                Check(!shell.Workbench.Snippets.For("csharp").Any(s => s.Name == "exception"), "a snippet turned off isn't offered");
+                await WaitAsync(() => shell.Workbench.Settings.GetStrings(ShellHost.DisabledSnippetsSetting).Contains("csharp/exception"), "turning a snippet off writes editor.snippets.disabled", 30).ConfigureAwait(true);
+                exception.IsEnabled = true;
+                await WaitAsync(() => shell.Workbench.Settings.GetStrings(ShellHost.DisabledSnippetsSetting).Count == 0, "turning it on again removes it from editor.snippets.disabled", 30).ConfigureAwait(true);
+                Check(shell.Workbench.Snippets.For("csharp").Any(s => s.Name == "exception"), "a snippet turned on again is offered");
+                if (shell.Layout.FindDocument<ViewModels.PageDocument>("snippets") is { } snippets)
+                {
+                    shell.Layout.CloseDocument(snippets);
+                }
+
+                // The Syntax Visualizer follows the active editor, and closing the manager activates the next tab, not
+                // necessarily Greeter's (Linux CI, PR #707's run 48173416182).
+                greeter = await OpenAsync(Greeter).ConfigureAwait(true);
+                Check(shell.ActiveEditor?.Controller == greeter, $"Greeter's editor is active again after the Code Snippets Manager closes, not {ShellHost.TitleName(shell.Layout.ActiveDocument) ?? "nothing"}");
                 MoveCaret(greeter, "Greet(string", 2);
                 shell.ShowSyntaxVisualizer();
                 await WaitAsync(() => shell.SyntaxVisualizer.Selected?.Item.Text == "Greet", "the Syntax Visualizer shows the identifier at the caret", 60).ConfigureAwait(true);

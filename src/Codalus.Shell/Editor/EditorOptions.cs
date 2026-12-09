@@ -23,6 +23,9 @@ public sealed class EditorOptions : ObservableObject
     public const string HighlightCurrentLineKey = "editor.highlightCurrentLine";
     public const string FormatOnTypeKey = "editor.formatOnType";
     public const string CommitOnSpaceKey = "editor.completion.commitOnSpace";
+    public const string SnippetSuggestionsKey = "editor.snippetSuggestions";
+    public const string SnippetSuggestionsBottom = "bottom";
+    public const string SnippetSuggestionsNone = "none";
     public const string AutoClosingBracketsKey = "editor.autoClosingBrackets";
     public const string InlayParameterNamesKey = "editor.inlayHints.parameterNames";
     public const string InlayTypesKey = "editor.inlayHints.types";
@@ -121,6 +124,12 @@ public sealed class EditorOptions : ObservableObject
     /// <summary>Space commits the completion list's selected item, as the other commit characters do (a classic IDE's default).</summary>
     public bool CommitOnSpace { get; private set; } = true;
 
+    /// <summary>
+    /// The completion list offers snippets (<c>editor.snippetSuggestions</c> isn't <c>none</c>, #692): ours and the language
+    /// service's. Insert Snippet and Surround With offer them either way.
+    /// </summary>
+    public bool SnippetSuggestions { get; private set; } = true;
+
     /// <summary>Insert the closing bracket or quote of the language's pairs (ADR 0016).</summary>
     public bool AutoClosingBrackets { get; private set; }
 
@@ -191,6 +200,7 @@ public sealed class EditorOptions : ObservableObject
         HighlightCurrentLine = settings.GetBoolean(HighlightCurrentLineKey, true);
         FormatOnType = settings.GetBoolean(FormatOnTypeKey, true);
         CommitOnSpace = settings.GetBoolean(CommitOnSpaceKey, true);
+        SnippetSuggestions = settings.GetString(SnippetSuggestionsKey, SnippetSuggestionsBottom) != SnippetSuggestionsNone;
         AutoClosingBrackets = settings.GetBoolean(AutoClosingBracketsKey, true);
         Rulers = [.. settings.GetStrings(RulersKey).Select(r => int.TryParse(r, NumberStyles.Integer, CultureInfo.InvariantCulture, out var column) ? column : 0).Where(c => c > 0)];
     }
