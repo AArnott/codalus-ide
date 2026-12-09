@@ -842,19 +842,17 @@
     <Setter Property="Height" Value="24" />
   </Style>
   <Style Selector="Border.tableHeader Button.tableColumn">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="CornerRadius" Value="0" />
-    <Setter Property="Padding" Value="4,0" />
-    <Setter Property="MinHeight" Value="0" />
-    <Setter Property="MinWidth" Value="0" />
-    <Setter Property="HorizontalAlignment" Value="Stretch" />
-    <Setter Property="VerticalAlignment" Value="Stretch" />
-    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
   </Style>
-  <Style Selector="Border.tableHeader Button.tableColumn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+  <Style Selector="Border.tableHeader Button.tableColumn /template/ ContentPresenter#Cell">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Border.tableHeader Button.tableColumn:pointerover /template/ ContentPresenter#Cell">
     <Setter Property="Background" Value="{DynamicResource Shell.Hover}" />
+  </Style>
+  <Style Selector="Border.tableHeader Button.tableColumn:focus-visible /template/ ContentPresenter#Cell">
+    <Setter Property="BorderBrush" Value="{DynamicResource Shell.Accent}" />
+    <Setter Property="BorderThickness" Value="1" />
   </Style>
   <Style Selector="Border.tableHeader Border.tableColumn">
     <Setter Property="Padding" Value="4,0" />

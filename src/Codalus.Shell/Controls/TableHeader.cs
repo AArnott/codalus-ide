@@ -69,6 +69,19 @@ public sealed class TableHeader : Border
     /// <summary>The narrowest the fill column gets before the table, in a scroll viewer, scrolls sideways.</summary>
     public const double MinFillWidth = 200;
 
+    /// <summary>
+    /// A sorting title's look: flat on the header, whatever the theme's buttons look like (their raised face and
+    /// borders took the theme's style over the header's); <c>Cell</c> takes the pointer-over and pressed tints.
+    /// </summary>
+    private static readonly Avalonia.Controls.Templates.FuncControlTemplate<Button> s_columnTemplate = new((button, _) => new Avalonia.Controls.Presenters.ContentPresenter
+    {
+        Name = "Cell",
+        [!Avalonia.Controls.Presenters.ContentPresenter.ContentProperty] = button[!ContentControl.ContentProperty],
+        [!Avalonia.Controls.Presenters.ContentPresenter.PaddingProperty] = button[!PaddingProperty],
+        [!Avalonia.Controls.Presenters.ContentPresenter.HorizontalContentAlignmentProperty] = button[!ContentControl.HorizontalContentAlignmentProperty],
+        [!Avalonia.Controls.Presenters.ContentPresenter.VerticalContentAlignmentProperty] = button[!ContentControl.VerticalContentAlignmentProperty],
+    });
+
     private readonly ColumnsPanel _panel = new();
     private readonly List<TextBlock> _glyphs = [];
     private IReadOnlyList<double> _widths = [];
@@ -243,7 +256,12 @@ public sealed class TableHeader : Border
         for (var i = 0; i < Columns.Count; i++)
         {
             var column = Columns[i];
-            var title = new TextBlock { Text = column.Header };
+            var title = new TextBlock
+            {
+                Text = column.Header,
+                HorizontalAlignment = column.AlignRight ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis,
+            };
             var glyph = new TextBlock { Classes = { "sortGlyph" }, Tag = column.SortKey };
             DockPanel.SetDock(glyph, column.AlignRight ? Avalonia.Controls.Dock.Left : Avalonia.Controls.Dock.Right);
             _glyphs.Add(glyph);
@@ -257,7 +275,19 @@ public sealed class TableHeader : Border
             var name = column.ToolTip ?? column.Header;
             if (column.SortKey is { } key)
             {
-                var button = new Button { Classes = { "tableColumn" }, Content = content };
+                var button = new Button
+                {
+                    Classes = { "tableColumn" },
+                    Content = content,
+                    Template = s_columnTemplate,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    VerticalAlignment = VerticalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    VerticalContentAlignment = VerticalAlignment.Center,
+                    MinHeight = 0,
+                    MinWidth = 0,
+                    Padding = new Thickness(4, 0), // as a row's cell insets its text (TextBlock.tableCell)
+                };
                 button.Click += (_, e) =>
                 {
                     SortBy(key);
