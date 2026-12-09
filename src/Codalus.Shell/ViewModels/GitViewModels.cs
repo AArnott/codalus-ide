@@ -45,6 +45,12 @@ public sealed class GitFileRow(GitFileStatus status, bool staged, GitLfsStatus? 
     /// <summary>Deleted (in the index or the working tree): there's no file to open.</summary>
     public bool IsDeleted => (Staged ? Status.Index : Status.WorkTree) == 'D';
 
+    /// <summary>
+    /// New: untracked, or added (a staged row's file isn't in HEAD; an unstaged one's, added with intent to add, has no
+    /// lines in the index). Its changes are the whole file, compared with nothing, so it opens as a file.
+    /// </summary>
+    public bool IsAdded => Status.IsUntracked || (Staged ? Status.Index : Status.WorkTree) == 'A';
+
     public string Folder => System.IO.Path.GetDirectoryName(Status.RelativePath)?.Replace('\\', '/') ?? string.Empty;
 
     /// <summary>One letter: M(odified), A(dded), D(eleted), R(enamed), U(ntracked or conflicted).</summary>
@@ -564,9 +570,12 @@ public sealed partial class GitChangesViewModel : ObservableObject, ITreeRowsOwn
     /// </summary>
     public Func<string, bool, Task>? OpenFile { get; set; }
 
-    /// <summary>The default action of a file: its changes, or the file itself with <see cref="OpenFileAsDefault"/>.</summary>
+    /// <summary>
+    /// The default action of a file: its changes, or the file itself with <see cref="OpenFileAsDefault"/> and for a new
+    /// file, which has nothing to compare with.
+    /// </summary>
     public Task OpenAsync(GitFileRow row) =>
-        OpenFileAsDefault && !row.IsDeleted && OpenFile is { } open ? open(row.Status.Path, row.Staged) : OpenDiffAsync(row);
+        (OpenFileAsDefault || row.IsAdded) && !row.IsDeleted && OpenFile is { } open ? open(row.Status.Path, row.Staged) : OpenDiffAsync(row);
 
     public Task OpenFileAsync(GitFileRow row) => OpenFile is { } open && !row.IsDeleted ? open(row.Status.Path, row.Staged) : Task.CompletedTask;
 
