@@ -657,7 +657,7 @@ internal sealed class DiffLensGenerator(TextView view, Func<int, DiffLensRow?> r
 /// space in the code's font, so it is exactly as tall as a line of code; the CodeLens titles are smaller, in the UI's
 /// font.
 /// </summary>
-internal sealed class DiffLensRowElement : VisualLineElement
+internal sealed class DiffLensRowElement : VisualLineElement, Editor.IRowsUnderLine
 {
     private const string ZeroWidthSpace = "​";
     private readonly TextView _view;
@@ -666,6 +666,7 @@ internal sealed class DiffLensRowElement : VisualLineElement
     private readonly int _opening;
     private readonly List<(string Text, IBrush? Brush, bool Small, bool Ui, bool Break)> _runs;
     private readonly int _lead;
+    private readonly int _break;
 
     public DiffLensRowElement(
         TextView view,
@@ -689,7 +690,25 @@ internal sealed class DiffLensRowElement : VisualLineElement
         _below = below;
         _opening = opening;
         _runs = runs;
+
+        // The line's text sits after the opening rows' breaks; a break after it starts the rows under the line.
+        var column = 0;
+        var breaks = 0;
+        _break = -1;
+        foreach (var run in runs)
+        {
+            if (run.Break && breaks++ >= opening)
+            {
+                _break = column;
+                break;
+            }
+
+            column += run.Break ? 1 : run.Text.Length;
+        }
     }
+
+    /// <summary>The visual column of the line break after the line's text (and the first line's titles), or -1.</summary>
+    public int BreakColumn => _break < 0 ? -1 : VisualColumn + _break;
 
     /// <summary>The runs the element draws, in order: a break starts the next row.</summary>
     private static List<(string Text, IBrush? Brush, bool Small, bool Ui, bool Break)> Runs(
@@ -809,6 +828,9 @@ internal sealed class DiffLensRowElement : VisualLineElement
     /// the end of the next line's CodeLens row (issue 693).
     /// </summary>
     public override bool HandlesLineBorders => true;
+
+    // The line's start or end offset's column is that stop too, so the caret is drawn there, not after the rows (issue 694).
+    public override int GetVisualColumn(int relativeTextOffset) => VisualColumn + _lead;
 
     public override int GetNextCaretPosition(int visualColumn, LogicalDirection direction, CaretPositioningMode mode)
     {
