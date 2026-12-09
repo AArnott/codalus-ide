@@ -834,6 +834,54 @@
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="TextTrimming" Value="CharacterEllipsis" />
   </Style>
+  <!--
+    A sortable, resizable table's header (controls:TableHeader, 1.4): its titles flat on the header, a title that sorts
+    showing the pointer over it, the ▲ or ▼ of the column sorted by after its title, and a splitter at each right edge.
+  -->
+  <Style Selector="Border.tableHeader">
+    <Setter Property="Height" Value="24" />
+  </Style>
+  <Style Selector="Border.tableHeader Button.tableColumn">
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Border.tableHeader Button.tableColumn /template/ ContentPresenter#Cell">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Border.tableHeader Button.tableColumn:pointerover /template/ ContentPresenter#Cell">
+    <Setter Property="Background" Value="{DynamicResource Shell.Hover}" />
+  </Style>
+  <Style Selector="Border.tableHeader Button.tableColumn:focus-visible /template/ ContentPresenter#Cell">
+    <Setter Property="BorderBrush" Value="{DynamicResource Shell.Accent}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.tableHeader Border.tableColumn">
+    <Setter Property="Padding" Value="4,0" />
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Border.tableHeader TextBlock.sortGlyph">
+    <Setter Property="FontSize" Value="{DynamicResource Shell.FontSize.Small}" />
+    <Setter Property="Margin" Value="4,0,2,0" />
+  </Style>
+  <!-- A table row's cell (in a ColumnsPanel): its text inset as the header's title above it. -->
+  <Style Selector="TextBlock.tableCell">
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Margin" Value="4,0" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+  <!-- A column's splitter: a rule at its right edge, wider to grab (the References window's and every table's). -->
+  <Style Selector="Thumb.columnSplitter">
+    <Setter Property="Width" Value="6" />
+    <Setter Property="Margin" Value="0,0,-3,0" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+    <Setter Property="Cursor" Value="SizeWestEast" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="Transparent">
+          <Border Width="1" HorizontalAlignment="Center" Margin="0,4" Background="{DynamicResource Shell.Grid.Rule}" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <Style Selector="Border.chip">
     <Setter Property="Height" Value="20" />
     <Setter Property="Padding" Value="7,0" />
