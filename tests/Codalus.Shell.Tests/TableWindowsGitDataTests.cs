@@ -45,7 +45,7 @@ public sealed class TableWindowsGitDataTests
     /// </summary>
     private static void AssertCell(TableHeader header, ColumnsPanel row, int column)
     {
-        var expected = ColumnsPanel.Layout(header.Widths, row.Bounds.Width)[column].Width;
+        var expected = ColumnsPanel.Layout(header.Widths, row.Bounds.Width, ColumnsPanel.GetFixed(row))[column].Width;
         Assert.InRange(CellWidth(row, column), expected - 1, expected + 1);
     }
 

@@ -39,6 +39,30 @@ public sealed class TableHeaderTests
         Assert.Equal((118.0, 1000 - 28 - 90 - 140.0), columns[2]);
         Assert.Equal(1000 - 140.0, columns[3].Left);
         Assert.Equal(0, ColumnsPanel.FillColumn([0, 140, 48])); // the References window's: the first
+
+        // Too narrow: a fixed column (an icon's) keeps its width, the others shrink.
+        var narrow = ColumnsPanel.Layout(widths, 300, [true, false, false, false]);
+        Assert.Equal(28, narrow[0].Width);
+        Assert.Equal(300, narrow[^1].Left + narrow[^1].Width, 3);
+        Assert.Equal(90.0 / 140, narrow[1].Width / narrow[3].Width, 3);
+    }
+
+    [AvaloniaFact]
+    public void Headers_of_one_kind_take_each_others_widths_as_a_splitter_moves()
+    {
+        TableStates.Restore(null);
+        TableHeader Header(string id) => new() { Id = id, Columns = { new TableColumn { Header = "Name" }, new TableColumn { Header = "Size", Width = 60 } } };
+        var (one, two, other) = (Header("test.shared"), Header("test.shared"), Header("test.other"));
+        var window = new Window { Content = new StackPanel { Children = { one, two, other } } };
+        window.Show();
+
+        one.Resize(1, 40);
+        Assert.Equal(100, two.Widths[1]);
+        Assert.Equal(60, other.Widths[1]); // another kind's keeps its own
+        two.SetWidth(1, 10);
+        Assert.Equal(24, one.Widths[1]); // down to the column's minimum
+        window.Close();
+        TableStates.Restore(null);
     }
 
     [AvaloniaFact]
