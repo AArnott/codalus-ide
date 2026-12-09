@@ -139,13 +139,19 @@ internal sealed class DiffRenderer(Control owner, Func<DiffPaneMap> pane, Func<i
         var width = textView.Bounds.Width;
         var outline = outlined?.Invoke();
         var outlinePen = outline is { Count: > 0 } && Brush("Shell.Accent") is { } accent ? new Pen(accent, 1) : null;
+        var scale = TopLevel.GetTopLevel(textView)?.RenderScaling ?? 1;
         foreach (var visual in textView.VisualLines)
         {
             DiffPaneRows.Collect(textView, visual, current, _rows);
             foreach (var row in _rows)
             {
                 var kind = row.Line.Kind;
-                var rect = new Rect(0, row.Top - textView.VerticalOffset, width, row.Height);
+
+                // Edges on whole device pixels: a line height that isn't one (a font's, a display's scaling) put each
+                // fill's edge part way into a pixel, so two rows' fills each half covered the one they share and a
+                // faint line of the background showed between them.
+                var edge = Snap(row.Top - textView.VerticalOffset);
+                var rect = new Rect(0, edge, width, Snap(row.Top + row.Height - textView.VerticalOffset) - edge);
                 Fill(kind, rect, row.Top);
                 if (row.IsText && kind is '-' or '+')
                 {
@@ -196,6 +202,8 @@ internal sealed class DiffRenderer(Control owner, Func<DiffPaneMap> pane, Func<i
                 }
             }
         }
+
+        double Snap(double y) => Math.Round(y * scale) / scale;
 
         // The row drawn before (-1) or after (1) a row of the pane's own text; a row above a line has none of its own.
         DiffPaneLine? Neighbour(DiffDrawnRow row, int direction) => !row.IsText ? null

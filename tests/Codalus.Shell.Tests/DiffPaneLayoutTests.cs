@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -5,6 +6,9 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.VisualTree;
 using Codalus.Shell.ViewModels;
 using Codalus.Shell.Views;
@@ -65,7 +69,27 @@ public sealed class DiffPaneLayoutTests
                     Assert.True(Math.Abs(gap) < 0.01, $"{side}: {gap} px between the added rows {added[i - 1]} and {added[i]}.");
                 }
             }
+
+            // As drawn: every pixel down the run, right of its short lines, is the added lines' fill, the rows'
+            // edges included (a line height of no whole pixels left a faint line of the background between rows).
+            var fill = ((ISolidColorBrush)Application.Current!.FindResource(f.Window.ActualThemeVariant, "Shell.Diff.Added.Line")!).Color;
+            using var frame = f.Window.CaptureRenderedFrame()!;
+            var x = textView.Bounds.Width - 40;
+            for (var y = Math.Ceiling(bands[0].Top); y < Math.Floor(bands[^1].Top + bands[^1].Height); y++)
+            {
+                var color = PixelAt(frame, textView, x, y);
+                Assert.True(color == fill, $"{side}: the pixel at y {y} in the run of added rows (from {bands[0].Top} to {bands[^1].Top + bands[^1].Height}) is {color}, not the fill {fill}.");
+            }
         }
+    }
+
+    private static Color PixelAt(WriteableBitmap frame, Visual view, double x, double y)
+    {
+        var point = view.TranslatePoint(new Point(x, y), TopLevel.GetTopLevel(view)!)!.Value;
+        using var buffer = frame.Lock();
+        var offset = ((int)point.Y * buffer.RowBytes) + ((int)point.X * 4);
+        var (b0, b1, b2, b3) = (Marshal.ReadByte(buffer.Address, offset), Marshal.ReadByte(buffer.Address, offset + 1), Marshal.ReadByte(buffer.Address, offset + 2), Marshal.ReadByte(buffer.Address, offset + 3));
+        return buffer.Format == PixelFormat.Rgba8888 ? Color.FromArgb(b3, b0, b1, b2) : Color.FromArgb(b3, b2, b1, b0);
     }
 
     /// <summary>
