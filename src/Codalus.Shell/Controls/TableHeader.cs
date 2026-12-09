@@ -105,6 +105,9 @@ public sealed class TableHeader : Border
         _panel.AddHandler(Thumb.DragCompletedEvent, (_, _) => Save());
     }
 
+    /// <summary>Styled as a Border: <c>Border.gridHeader</c> and <c>Border.tableHeader</c> match only that type, not a subclass.</summary>
+    protected override Type StyleKeyOverride => typeof(Border);
+
     /// <summary>The key widths and the sort are kept by, the window's kind (<c>errorList</c>, <c>modules</c>…).</summary>
     public string Id { get; set; } = string.Empty;
 
