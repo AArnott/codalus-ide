@@ -152,7 +152,7 @@ internal sealed class DiffRenderer(Control owner, Func<DiffPaneMap> pane, Func<i
                 // faint line of the background showed between them.
                 var edge = Snap(row.Top - textView.VerticalOffset);
                 var rect = new Rect(0, edge, width, Snap(row.Top + row.Height - textView.VerticalOffset) - edge);
-                Fill(kind, rect, row.Top);
+                Fill(kind, rect, rect.Top + textView.VerticalOffset); // the hatching anchored where the fill is drawn
                 if (row.IsText && kind is '-' or '+')
                 {
                     foreach (var (start, length) in words(row.Index))
