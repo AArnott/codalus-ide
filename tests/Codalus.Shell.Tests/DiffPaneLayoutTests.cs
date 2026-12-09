@@ -83,6 +83,65 @@ public sealed class DiffPaneLayoutTests
         }
     }
 
+    /// <summary>
+    /// A CodeLens row takes the fill of the line under it but is none of the pane's lines: no number and no sign of its
+    /// own (they showed twice, on the row and on its line), side by side and inline.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task A_codelens_row_has_no_line_number_or_sign()
+    {
+        const string original = "namespace Contoso.Web;\n\npublic class Greeter\n{\n    public string Greet() => \"hi\";\n}\n";
+        var changed = original.Replace(
+            "    public string Greet() => \"hi\";\n",
+            "    public string Greet() => \"hi\";\n\n    public string Wave() => \"o/\";\n\n    public int Count { get; set; }\n",
+            StringComparison.Ordinal);
+        var (f, _, file) = await DiffDocumentTests.RepositoryAsync(original);
+        await using var fixture = f;
+        f.Window.Width = 1500;
+        await File.WriteAllTextAsync(file, changed, TestContext.Current.CancellationToken);
+        await f.Shell.Git.RefreshAsync(TestContext.Current.CancellationToken);
+        var document = await f.Shell.OpenDiffAsync(file, staged: false);
+        Assert.NotNull(document);
+        var vm = document.ViewModel;
+        await ShellFixture.PumpUntil(() => f.Window.GetVisualDescendants().OfType<DiffView>().Any() && vm.State == DiffState.Lines);
+        var view = f.Window.GetVisualDescendants().OfType<DiffView>().Single();
+        var lines = changed.Split('\n');
+        var wave = Array.FindIndex(lines, l => l.Contains("Wave()", StringComparison.Ordinal)) + 1;
+        var count = Array.FindIndex(lines, l => l.Contains("Count {", StringComparison.Ordinal)) + 1;
+        var added = vm.Rows.Count(r => r.Kind == '+');
+
+        foreach (var inline in new[] { false, true })
+        {
+            vm.SideBySide = !inline;
+            var side = inline ? DiffPaneSide.Inline : DiffPaneSide.New;
+            var textView = view.EditorOf(side).TextArea.TextView;
+            int PaneLine(string contains) => Array.FindIndex(view.EditorOf(side).Text.Split('\n'), l => l.Contains(contains, StringComparison.Ordinal)) + 1;
+            await ShellFixture.PumpUntil(
+                () =>
+                {
+                    ShellFixture.RenderFrame(f.Window);
+                    return view.LensRowAbove(side, PaneLine("Wave()")) is not null && view.LensRowAbove(side, PaneLine("Count {")) is not null;
+                },
+                seconds: 60,
+                describe: () => $"{side}: CodeLens rows above Wave '{view.LensRowAbove(side, PaneLine("Wave()"))}' and Count '{view.LensRowAbove(side, PaneLine("Count {"))}'");
+
+            // Each line's number once, on its own row: the row under its CodeLens row.
+            var numbers = view.DrawnNumbersOf(side);
+            var news = numbers.Where(n => n.New > 0).Select(n => n.New).ToList();
+            Assert.True(news.Count == news.Distinct().Count(), $"{side}: the new numbers drawn are {string.Join(", ", news)}.");
+            foreach (var (contains, line) in new[] { ("Wave()", wave), ("Count {", count) })
+            {
+                var top = textView.GetVisualTopByDocumentLine(PaneLine(contains)) - textView.VerticalOffset;
+                var drawn = Assert.Single(numbers, n => n.New == line);
+                Assert.True(drawn.Top >= top - 0.01, $"{side}: line {line}'s number is drawn at {drawn.Top}, above its line's top {top} (on its CodeLens row).");
+            }
+
+            // A sign for each added line, none for a CodeLens row.
+            var signs = view.DrawnSignsOf(side);
+            Assert.Equal(added, signs.Count(s => s.Sign == '+'));
+        }
+    }
+
     private static Color PixelAt(WriteableBitmap frame, Visual view, double x, double y)
     {
         var point = view.TranslatePoint(new Point(x, y), TopLevel.GetTopLevel(view)!)!.Value;
