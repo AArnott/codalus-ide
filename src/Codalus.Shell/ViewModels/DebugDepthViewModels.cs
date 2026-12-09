@@ -572,9 +572,17 @@ public sealed class ModulesViewModel : ObservableObject, IShownAware
 }
 
 /// <summary>A type in the Exception Settings window.</summary>
-public sealed class ExceptionTypeRow(string type, bool breaks, ExceptionSettings settings) : ObservableObject
+public sealed class ExceptionTypeRow(string type, bool breaks, ExceptionSettings settings) : ObservableObject, Codalus.Shell.Controls.ISortableRow
 {
     private bool _breaks = breaks;
+
+    /// <summary>The row's value in a column of the table, to sort by (1.4): the type's name, or its module condition.</summary>
+    public object? SortValue(string key) => key switch
+    {
+        "type" => Type,
+        "condition" => Condition,
+        _ => null,
+    };
 
     public string Type { get; } = type;
 
