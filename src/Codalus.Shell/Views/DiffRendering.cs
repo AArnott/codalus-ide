@@ -25,7 +25,7 @@ internal readonly record struct DiffDrawnRow(double Top, double Height, DiffPane
 internal static class DiffPaneRows
 {
     /// <summary>The rows <paramref name="visual"/> draws, top to bottom, into <paramref name="into"/>.</summary>
-    public static void Collect(VisualLine visual, DiffPaneMap pane, List<DiffDrawnRow> into)
+    public static void Collect(TextView view, VisualLine visual, DiffPaneMap pane, List<DiffDrawnRow> into)
     {
         into.Clear();
         var live = pane.Live;
@@ -72,7 +72,9 @@ internal static class DiffPaneRows
                 return;
             }
 
-            var height = texts[at++].Height;
+            // As tall as the text view lays the row out: a text line shorter than the editor's line height still takes
+            // a whole one, and a fill only as tall as the text left a gap between one line's and the next's.
+            var height = Math.Max(texts[at++].Height, view.DefaultLineHeight);
             into.Add(new DiffDrawnRow(top, height, line, index, text));
             top += height;
         }
@@ -139,7 +141,7 @@ internal sealed class DiffRenderer(Control owner, Func<DiffPaneMap> pane, Func<i
         var outlinePen = outline is { Count: > 0 } && Brush("Shell.Accent") is { } accent ? new Pen(accent, 1) : null;
         foreach (var visual in textView.VisualLines)
         {
-            DiffPaneRows.Collect(visual, current, _rows);
+            DiffPaneRows.Collect(textView, visual, current, _rows);
             foreach (var row in _rows)
             {
                 var kind = row.Line.Kind;
@@ -223,12 +225,6 @@ internal sealed class DiffRenderer(Control owner, Func<DiffPaneMap> pane, Func<i
     }
 
     private IBrush? Brush(string key) => owner.TryFindResource(key, owner.ActualThemeVariant, out var value) && value is IBrush brush ? brush : null;
-
-    /// <summary>
-    /// The height of a visual line's own text: its first text line when a CodeLens row of the next line follows it
-    /// (<see cref="DiffLensGenerator"/>), else all of it.
-    /// </summary>
-    public static double OwnHeight(VisualLine line) => line.TextLines.Count > 1 ? line.TextLines[0].Height : line.Height;
 }
 
 /// <summary>A "+" or "−" beside added and removed lines, so a diff doesn't rely on color alone.</summary>
@@ -269,7 +265,7 @@ internal sealed class DiffSignMargin(Func<DiffPaneMap> pane) : AvaloniaEdit.Edit
         var size = GetValue(Avalonia.Controls.Documents.TextElement.FontSizeProperty);
         foreach (var line in view.VisualLines)
         {
-            DiffPaneRows.Collect(line, current, _rows);
+            DiffPaneRows.Collect(view, line, current, _rows);
             foreach (var row in _rows)
             {
                 if (row.Line.Kind is '+' or '-')
@@ -368,7 +364,7 @@ internal sealed class DiffLineNumberMargin(Func<DiffPaneMap> pane, Func<DiffChan
         var columnWidth = (Digits() * _digitWidth) + 8;
         foreach (var visual in view.VisualLines)
         {
-            DiffPaneRows.Collect(visual, current, _rows);
+            DiffPaneRows.Collect(view, visual, current, _rows);
             foreach (var row in _rows)
             {
                 var top = row.Top - view.VerticalOffset;
@@ -525,7 +521,7 @@ internal sealed class DiffStagingMargin : Canvas, ITextViewConnect
             var pane = _pane();
             foreach (var visual in view.VisualLines)
             {
-                DiffPaneRows.Collect(visual, pane, _rows);
+                DiffPaneRows.Collect(view, visual, pane, _rows);
                 foreach (var row in _rows)
                 {
                     if (row.Line.Kind is not 'z')

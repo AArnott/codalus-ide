@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.Rendering;
 using Codalus.LanguageServices.Protocol;
@@ -1983,7 +1984,18 @@ public sealed class DiffView : UserControl, IPaneView
         _syncing = true;
         try
         {
-            ((IScrollable)to.Editor.TextArea.TextView).Offset = from.Editor.TextArea.TextView.ScrollOffset;
+            // Through the other side's scroll viewer, which keeps an offset of its own: set on the text view alone, the
+            // scroll viewer put its old one back at the next layout, and that came back here, so a side scrolled right
+            // past where the other one can go (an added file's empty old side) jumped back to its first column.
+            var offset = from.Editor.TextArea.TextView.ScrollOffset;
+            if (to.Editor.TextArea.TextView.FindAncestorOfType<ScrollViewer>() is { } scroll)
+            {
+                scroll.Offset = offset;
+            }
+            else
+            {
+                ((IScrollable)to.Editor.TextArea.TextView).Offset = offset;
+            }
         }
         finally
         {
@@ -2376,7 +2388,7 @@ public sealed class DiffView : UserControl, IPaneView
         var drawn = new List<DiffDrawnRow>();
         foreach (var visual in view.VisualLines)
         {
-            DiffPaneRows.Collect(visual, map, drawn);
+            DiffPaneRows.Collect(view, visual, map, drawn);
             foreach (var band in drawn)
             {
                 if (band.Line.Row == row)

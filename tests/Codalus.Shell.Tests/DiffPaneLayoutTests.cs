@@ -1,0 +1,137 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.VisualTree;
+using Codalus.Shell.ViewModels;
+using Codalus.Shell.Views;
+using Codalus.Workbench.Git;
+
+namespace Codalus.Shell.Tests;
+
+/// <summary>How a diff's panes lay their rows out and scroll.</summary>
+public sealed class DiffPaneLayoutTests
+{
+    /// <summary>
+    /// A run of added lines is one band of fill: each row's fill is as tall as the text view lays the row out, not
+    /// only as tall as its text (a font whose text is shorter than the editor's line height left a dark gap between
+    /// each added line and the next).
+    /// </summary>
+    [AvaloniaFact]
+    public async Task A_run_of_added_lines_has_no_gaps_between_its_rows()
+    {
+        var original = string.Concat(Enumerable.Range(1, 20).Select(i => $"line {i}\n"));
+        var changed = original.Replace("line 10\n", "line 10\nadded A\nadded B\nadded C\n", StringComparison.Ordinal);
+        var (f, _, file) = await DiffDocumentTests.RepositoryAsync(original);
+        await using var fixture = f;
+        f.Window.Width = 1500;
+        await File.WriteAllTextAsync(file, changed, TestContext.Current.CancellationToken);
+        await f.Shell.Git.RefreshAsync(TestContext.Current.CancellationToken);
+        var document = await f.Shell.OpenDiffAsync(file, staged: false);
+        Assert.NotNull(document);
+        var vm = document.ViewModel;
+        await ShellFixture.PumpUntil(() => f.Window.GetVisualDescendants().OfType<DiffView>().Any() && vm.State == DiffState.Lines && vm.Changes.Count == 1);
+        var view = f.Window.GetVisualDescendants().OfType<DiffView>().Single();
+        var added = Enumerable.Range(0, vm.Rows.Count).Where(i => vm.Rows[i].Kind == '+').ToList();
+        Assert.Equal(3, added.Count);
+
+        foreach (var inline in new[] { false, true })
+        {
+            vm.SideBySide = !inline;
+            var side = inline ? DiffPaneSide.Inline : DiffPaneSide.New;
+            var editor = view.EditorOf(side);
+
+            // A line height taller than the text, as some fonts lay out on some platforms.
+            editor.Options.LineHeightFactor = 1.6;
+            await ShellFixture.PumpUntil(() =>
+            {
+                ShellFixture.RenderFrame(f.Window);
+                return editor.IsEffectivelyVisible && view.RowBandOf(side, added[0]) is not null;
+            });
+
+            var textView = editor.TextArea.TextView;
+            var bands = added.Select(row => view.RowBandOf(side, row)!.Value).ToList();
+            for (var i = 0; i < bands.Count; i++)
+            {
+                Assert.True(
+                    Math.Abs(bands[i].Height - textView.DefaultLineHeight) < 0.01,
+                    $"{side}: the added row {added[i]}'s fill is {bands[i].Height} px tall; the line height is {textView.DefaultLineHeight}.");
+                if (i > 0)
+                {
+                    var gap = bands[i].Top - (bands[i - 1].Top + bands[i - 1].Height);
+                    Assert.True(Math.Abs(gap) < 0.01, $"{side}: {gap} px between the added rows {added[i - 1]} and {added[i]}.");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A side whose lines are longer than the other's scrolls right by its own scroll bar and stays there: the other
+    /// side, which can't go as far, took the new side back to its first column on the next layout (an added file's
+    /// empty old side kept the new side's horizontal scroll bar from working).
+    /// </summary>
+    [AvaloniaFact]
+    public async Task A_side_scrolls_further_right_than_the_other_can()
+    {
+        var original = string.Concat(Enumerable.Range(1, 40).Select(i => $"line {i}\n"));
+        var changed = string.Concat(Enumerable.Range(1, 40).Select(i => $"line {i} {new string('x', i == 20 ? 400 : 0)}\n"));
+        var (f, _, file) = await DiffDocumentTests.RepositoryAsync(original);
+        await using var fixture = f;
+        f.Window.Width = 1500;
+        await File.WriteAllTextAsync(file, changed, TestContext.Current.CancellationToken);
+        await f.Shell.Git.RefreshAsync(TestContext.Current.CancellationToken);
+        var document = await f.Shell.OpenDiffAsync(file, staged: false);
+        Assert.NotNull(document);
+        var vm = document.ViewModel;
+        await ShellFixture.PumpUntil(() => f.Window.GetVisualDescendants().OfType<DiffView>().Any() && vm.State == DiffState.Lines);
+        var view = f.Window.GetVisualDescendants().OfType<DiffView>().Single();
+        var oldSide = view.EditorOf(DiffPaneSide.Old);
+        var newSide = view.EditorOf(DiffPaneSide.New);
+        var scroll = newSide.GetVisualDescendants().OfType<ScrollViewer>().First();
+        await ShellFixture.PumpUntil(() =>
+        {
+            ShellFixture.RenderFrame(f.Window);
+            return scroll.Extent.Width > scroll.Viewport.Width + 1000;
+        });
+
+        // Drag the new side's horizontal scroll bar's thumb to the right.
+        var bar = scroll.GetVisualDescendants().OfType<ScrollBar>().Single(b => b.Orientation == Orientation.Horizontal);
+        var thumb = bar.GetVisualDescendants().OfType<Thumb>().Single();
+        var start = thumb.TranslatePoint(new Point(thumb.Bounds.Width / 2, thumb.Bounds.Height / 2), f.Window)!.Value;
+        f.Window.MouseDown(start, MouseButton.Left);
+        for (var step = 1; step <= 10; step++)
+        {
+            f.Window.MouseMove(start + new Point(step * 10, 0));
+            ShellFixture.RenderFrame(f.Window);
+        }
+
+        f.Window.MouseUp(start + new Point(100, 0), MouseButton.Left);
+        var dragged = newSide.TextArea.TextView.ScrollOffset.X;
+        Assert.True(dragged > 100, $"The drag scrolled the new side to {dragged}.");
+
+        // A layout later (both sides measured again), the new side is still where it was dragged to, its scroll bar
+        // with it; the old side, which has no column that far, is at its last one.
+        oldSide.TextArea.TextView.InvalidateMeasure();
+        newSide.TextArea.TextView.InvalidateMeasure();
+        for (var frame = 0; frame < 5; frame++)
+        {
+            ShellFixture.RenderFrame(f.Window);
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(dragged, newSide.TextArea.TextView.ScrollOffset.X, 3);
+        Assert.Equal(dragged, scroll.Offset.X, 3);
+        Assert.Equal(dragged, bar.Value, 3);
+        var oldScroll = oldSide.GetVisualDescendants().OfType<ScrollViewer>().First();
+        Assert.Equal(oldScroll.Offset.X, oldSide.TextArea.TextView.ScrollOffset.X, 3);
+
+        // The sides still scroll down together.
+        scroll.Offset = new Vector(scroll.Offset.X, 120);
+        ShellFixture.RenderFrame(f.Window);
+        Assert.Equal(120, oldSide.TextArea.TextView.ScrollOffset.Y, 3);
+        Assert.Equal(120, oldScroll.Offset.Y, 3);
+    }
+}
