@@ -20,7 +20,7 @@ case "$template" in
   claude) package="@agentclientprotocol/claude-agent-acp"; version="0.115.1"; args=() ;;
   codex) package="@agentclientprotocol/codex-acp"; version="2.13.0"; args=() ;;
   gemini) package="@google/gemini-cli"; version="0.72.1"; args=(--acp) ;;
-  copilot) package="@github/copilot"; version="1.0.122"; args=(--acp) ;;
+  copilot) package="@github/copilot"; version="1.0.123"; args=(--acp) ;;
   pi) package="pi-acp"; version="0.0.35"; args=() ;;
   *) echo "Unknown template: $template" >&2; exit 2 ;;
 esac

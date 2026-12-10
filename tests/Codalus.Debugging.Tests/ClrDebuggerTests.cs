@@ -245,8 +245,9 @@ public sealed class ClrDebuggerTests(DebuggeeFixture fixture) : IClassFixture<De
         var logs = Directory.CreateTempSubdirectory("codalus-clr-dap-").FullName;
         try
         {
-            await using (var adapter = await DebugAdapter.StartAsync(Adapter() with { Environment = new Dictionary<string, string> { ["CODALUS_CLR_DEBUGGER_LOG"] = logs } }, Ct))
+            await WithAdapterLogAsync(logs, async () =>
             {
+                await using var adapter = await DebugAdapter.StartAsync(Adapter() with { Environment = new Dictionary<string, string> { ["CODALUS_CLR_DEBUGGER_LOG"] = logs } }, Ct);
                 var events = new EventLog(adapter);
                 await adapter.LaunchAsync(new NetFxDebugArguments(DebuggeeFixture.DotnetHost, ["exec", fixture.Dll], fixture.Folder, Type: "coreclr"), s_json.NetFxDebugArguments, Ct);
                 await adapter.Initialized.WaitAsync(TimeSpan.FromSeconds(60), Ct);
@@ -254,7 +255,7 @@ public sealed class ClrDebuggerTests(DebuggeeFixture fixture) : IClassFixture<De
 
                 Assert.Equal(15, (await events.NextAsync(DapEvents.Exited)).Body.GetProperty("exitCode").GetInt32());
                 await events.NextAsync(DapEvents.Terminated);
-            }
+            });
 
             var log = await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(logs, "clr-dap-*.log")), Ct);
             Assert.True(log.Contains("[clr] continue after LoadModule", StringComparison.Ordinal)
@@ -281,6 +282,24 @@ public sealed class ClrDebuggerTests(DebuggeeFixture fixture) : IClassFixture<De
         finally
         {
             Directory.Delete(logs, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Runs a session whose adapter logs to <paramref name="logs"/>, and puts the adapter's log in the failure if the session
+    /// fails: the test deletes the folder, and the log is what says which continue raced the program's exit when the adapter
+    /// crashes in mscordbi's transport thread (macOS CI, PR 708's run 48427494414: "No 'exited' event", the adapter ended
+    /// by signal 11, and its log was gone with the folder).
+    /// </summary>
+    private static async Task WithAdapterLogAsync(string logs, Func<Task> session)
+    {
+        try
+        {
+            await session();
+        }
+        catch (Exception e) when (Directory.GetFiles(logs, "clr-dap-*.log") is [var file])
+        {
+            throw new Xunit.Sdk.XunitException($"{e.Message}\nThe adapter's log ({Path.GetFileName(file)}):\n{await File.ReadAllTextAsync(file)}", e);
         }
     }
 
