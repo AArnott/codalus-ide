@@ -365,6 +365,12 @@ WSL (20 cores, Release, their projects at once, 55 rounds) and the web rows' on 
 
 ## Not flakes, but red runs
 
+- **A new advisory against a resolved package** (48473258493, 48509388368, PR #715's 48516698356, 2026-12-10): each
+  run stopped a minute in, at the first Linux test job's `dotnet restore`: "error NU1903: Warning As Error: Package
+  'Microsoft.Bcl.Cryptography' 10.0.15 has a known high severity vulnerability" (GHSA-jhxf-6qff-p2jg, CVE-2026-128145,
+  published to GitHub's database that day), from the SQL Server client in the data host, and the job's first-failure
+  step cancelled the rest, which looked like a run cancelled by hand. Every run fails so until the package moves: fixed
+  by pinning Microsoft.Bcl.Cryptography 11.0.1 in the data host, as Pkcs is.
 - **The benchmark regression gate** (39953872764, 39979261891, 40423773696, 40461519855): one metric just past +10% on
   a hosted runner, once with VS Code, the reference app, moving as much in the same run. That is the gate's policy on
   noisy machines (ADR 0002), a decision for the maintainer, not a test to fix here.
