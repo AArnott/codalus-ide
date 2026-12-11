@@ -11,7 +11,7 @@ using Codalus.Workbench.Secrets;
 namespace Codalus.Workbench.Tests;
 
 /// <summary>
-/// Database connections through an SSH or Kubernetes tunnel (ADR 0119, #676): the connection string's server read and
+/// Database connections through an SSH or Kubernetes tunnel (ADR 0121, #676): the connection string's server read and
 /// pointed at the tunnel; the user's ssh and kubectl as stand-in scripts that record their arguments and print what the
 /// real tools print when they listen (or fail); and a connection through the real data host reaching a stand-in
 /// database, a listener that reads the client's first message. Nothing reaches an SSH host or a cluster.

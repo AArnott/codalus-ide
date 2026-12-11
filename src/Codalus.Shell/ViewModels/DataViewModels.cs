@@ -902,7 +902,7 @@ public sealed class ConnectionFormViewModel : ObservableObject
     private string _localPort = string.Empty;
     private readonly Func<ConnectionFormViewModel, Task>? _browseKubernetes;
 
-    /// <param name="browseKubernetes">Lists the cluster's services and pods to pick <see cref="KubeResource"/> from (ADR 0119).</param>
+    /// <param name="browseKubernetes">Lists the cluster's services and pods to pick <see cref="KubeResource"/> from (ADR 0121).</param>
     public ConnectionFormViewModel(string? id, Func<ConnectionFormViewModel, Task<string>> test, Func<ConnectionFormViewModel, Task> save, Func<ConnectionFormViewModel, Task>? browseKubernetes = null)
     {
         Id = id ?? Guid.NewGuid().ToString("N")[..12];
@@ -1028,7 +1028,7 @@ public sealed class ConnectionFormViewModel : ObservableObject
 
     public bool HasResult => _result is not null;
 
-    // ------------------------------------------------------------------ the tunnel (ADR 0119)
+    // ------------------------------------------------------------------ the tunnel (ADR 0121)
 
     /// <summary>"Directly", "Through an SSH host", "Through Kubernetes (kubectl port-forward)".</summary>
     public IReadOnlyList<string> TunnelKinds { get; }

@@ -13,7 +13,7 @@ using Codalus.Workbench.Debugging.Remote;
 namespace Codalus.Workbench.Data;
 
 /// <summary>
-/// How one of the user's connections reaches a database that isn't reachable from this machine (ADR 0119): through an
+/// How one of the user's connections reaches a database that isn't reachable from this machine (ADR 0121): through an
 /// SSH host (<see cref="Ssh"/>: the user's <c>ssh -L</c>, with <see cref="SshHost"/> as <c>user@host:port</c> or a
 /// <c>~/.ssh/config</c> name; the connection string's server is the database as that host sees it) or into a Kubernetes
 /// cluster (<see cref="Kubernetes"/>: the user's <c>kubectl port-forward</c> to <see cref="Resource"/>, such as
@@ -53,7 +53,7 @@ public sealed class DataTunnelException(string message) : InvalidOperationExcept
 
 /// <summary>
 /// Reads where a connection string's database is (its server and port, the engine's default port when it has none) and
-/// points it at a tunnel's end on this machine instead (ADR 0119). Only TCP addresses go through a tunnel: SQL Server's
+/// points it at a tunnel's end on this machine instead (ADR 0121). Only TCP addresses go through a tunnel: SQL Server's
 /// named instances without a port (they need the SQL Browser's UDP), sockets and pipes, and several hosts are refused.
 /// </summary>
 public static class DatabaseEndpoints
@@ -231,7 +231,7 @@ public static class DatabaseEndpoints
 public sealed record KubernetesTarget(string Resource, IReadOnlyList<int> Ports, string? Status = null);
 
 /// <summary>
-/// The tunnels of the database connections (ADR 0119): one process of the user's own <c>ssh</c> or <c>kubectl</c> per
+/// The tunnels of the database connections (ADR 0121): one process of the user's own <c>ssh</c> or <c>kubectl</c> per
 /// connected connection, started when it connects and ended (with its tree) when it disconnects, is removed, or the IDE
 /// exits. A tunnel is ready when the tool says it listens: ssh's <c>Local forwarding listening on</c> (its <c>-v</c>
 /// output), kubectl's <c>Forwarding from</c>. Neither is ever given a password: ssh signs in with the user's keys, agent

@@ -479,7 +479,7 @@ public sealed partial class ShellHost
         DbExplorer.Selected?.ConnectionId is { } id ? Data.Find(id) : null;
 
     /// <summary>
-    /// The Kubernetes form's Browse (ADR 0119): the services and pods of its namespace, from the user's kubectl, to pick
+    /// The Kubernetes form's Browse (ADR 0121): the services and pods of its namespace, from the user's kubectl, to pick
     /// the resource from; the port too when it is empty and the resource has one.
     /// </summary>
     private async Task BrowseKubernetesAsync(ConnectionFormViewModel form)

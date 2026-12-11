@@ -36,7 +36,7 @@ public static class DataHostLaunch
 /// A database connection. The user's own are kept in the state folder without their password (<see cref="SavePassword"/>:
 /// it is in the OS credential store); the solution's (<see cref="Source"/> set: an appsettings file, user secrets or an
 /// Aspire AppHost) are read from where they are each time and never stored. A user connection can go through a
-/// <see cref="Tunnel"/> (SSH or Kubernetes, ADR 0119).
+/// <see cref="Tunnel"/> (SSH or Kubernetes, ADR 0121).
 /// </summary>
 public sealed record DataConnection(string Id, string Name, string Engine, string ConnectionString, bool SavePassword = false, string? Source = null, string? Project = null, DataTunnel? Tunnel = null)
 {
@@ -108,7 +108,7 @@ public sealed class DataService : IAsyncDisposable
     /// <summary>A connected connection's tunnel ended by itself; the connection opens a new one when it is next used.</summary>
     public event EventHandler<DataTunnelClosedEventArgs>? TunnelClosed;
 
-    /// <summary>The tunnels of the connections that have one (ADR 0119).</summary>
+    /// <summary>The tunnels of the connections that have one (ADR 0121).</summary>
     public DataTunnels Tunnels { get; } = new();
 
     public bool IsAvailable => _launch() is not null;

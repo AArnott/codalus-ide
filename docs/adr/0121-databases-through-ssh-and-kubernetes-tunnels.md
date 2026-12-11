@@ -1,4 +1,4 @@
-# 0119. Databases through SSH and Kubernetes tunnels
+# 0121. Databases through SSH and Kubernetes tunnels
 
 - **Status:** accepted (2026-12-04; [#676](https://github.com/codalus-dev/codalus-ide/issues/676), and the maintainer's answers: both SSH and Kubernetes; ssh with the IDE's askpass for what it asks; a tunnel only on the user's own connections, with Copy to My Connections for the solution's; Kubernetes' resource typed or picked with Browse; after the issue's author answered (the explorer and query editor only, production databases, their own SSH config plus separate keys for some, `kubectl port-forward`; look at JetBrains' IDEs): a key file and a local port as JetBrains' data sources have them, and Reverse Engineer refused on a tunnelled connection)
 - **Date:** 2026-12-04
