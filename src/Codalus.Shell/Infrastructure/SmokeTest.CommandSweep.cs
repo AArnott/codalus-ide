@@ -578,7 +578,7 @@ internal sealed partial class SmokeTest
                     return true;
 
                 case SweepScenario.Debug:
-                    if (DebugAdapterLocator.Resolve() is null)
+                    if (!shell.Debugger.UsesCodalusAdapter && DebugAdapterLocator.Resolve() is null)
                     {
                         Console.Out.WriteLine("  [sweep] no netcoredbg: the debug scenario is skipped");
                         return false;

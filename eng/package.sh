@@ -67,12 +67,16 @@ dotnet publish "$repo/src/Codalus.Shell" -c Release -r "$rid" -o "$app" -p:Versi
 find "$app" -name '*.pdb' -delete
 find "$app" -name '*.dSYM' -type d -prune -exec rm -rf {} +
 
-echo "== Debugger (netcoredbg)"
-if "$repo/eng/get-netcoredbg.sh" "$stage/netcoredbg"; then
-  cp -R "$stage/netcoredbg" "$app/debugger"
-else
-  echo "netcoredbg is not available for $rid; the package has no debugger." >&2
-fi
+# Decided from the package's RID, not from the machine: Git Bash on Windows on Arm may be an x64 build that reports
+# x86_64. netcoredbg has no Windows ARM64 build; the package's own debugger is the Codalus debugger.
+case "$rid" in
+  win-arm64)
+    echo "== Debugger: netcoredbg has no build for $rid; the package has the Codalus debugger only" ;;
+  *)
+    echo "== Debugger (netcoredbg)"
+    "$repo/eng/get-netcoredbg.sh" --platform "$rid" "$stage/netcoredbg"
+    cp -R "$stage/netcoredbg" "$app/debugger" ;;
+esac
 # The x64 debugger, for the programs of .NET 5 and earlier that run as x64 under Rosetta 2 (M33, ADR 0030).
 if [ "$rid" = osx-arm64 ] && [ -d "$app/debugger" ] && "$repo/eng/get-netcoredbg.sh" --x64 "$stage/netcoredbg-x64"; then
   cp -R "$stage/netcoredbg-x64" "$app/debugger/x64"

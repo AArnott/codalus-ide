@@ -4909,12 +4909,27 @@ internal sealed partial class SmokeTest(Window window, ShellHost shell, string s
 
     // ------------------------------------------------------------------ steps
 
+    /// <summary>
+    /// Why this platform's package has no netcoredbg, the fallback debugger, so its steps under netcoredbg are skipped;
+    /// null where it ships one. Samsung builds none for Windows on Arm (eng/package.sh).
+    /// </summary>
+    private static string? NoNetcoredbgBuild =>
+        OperatingSystem.IsWindows() && System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64
+            ? "netcoredbg has no Windows ARM64 build; the package debugs with the Codalus debugger only."
+            : null;
+
     /// <param name="limit">The step's own time limit (the command sweep's); <see cref="s_stepLimit"/> otherwise.</param>
     private async Task StepAsync(string id, string milestone, string title, Func<Task> body, string? requires = null, TimeSpan? limit = null)
     {
         if (requires is not null && _results.FirstOrDefault(r => r.Id == requires) is { Outcome: not "passed" })
         {
             Report(id, milestone, title, "skipped", 0, $"Needs '{requires}', which did not pass.");
+            return;
+        }
+
+        if (id.EndsWith(".netcoredbg", StringComparison.Ordinal) && NoNetcoredbgBuild is { } noNetcoredbg)
+        {
+            Report(id, milestone, title, "skipped", 0, noNetcoredbg);
             return;
         }
 
