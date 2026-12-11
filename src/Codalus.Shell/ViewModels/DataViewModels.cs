@@ -986,8 +986,11 @@ public sealed class ConnectionFormViewModel : ObservableObject
 
     public string Password { get => _password; set => SetField(ref _password, value ?? string.Empty); }
 
-    /// <summary>Editing a connection: an empty password box keeps the password it has (saved, or given this session).</summary>
-    public string? PasswordPlaceholder => IsNew ? null : Localizer.Get("msg.data.passwordUnchangedWhenEmpty", "Unchanged when left empty");
+    /// <summary>
+    /// The edited connection's password is in <see cref="Password"/> (or it has none): an empty box then removes it.
+    /// Until then, and for a new connection, an empty box keeps whatever the connection has.
+    /// </summary>
+    public bool PasswordIsLoaded { get; set; }
 
     public bool SavePassword { get => _savePassword; set => SetField(ref _savePassword, value); }
 

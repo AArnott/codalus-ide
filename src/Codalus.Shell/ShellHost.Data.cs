@@ -412,11 +412,37 @@ public sealed partial class ShellHost
             form.LoadConnectionString(existing.ConnectionString);
             form.SavePassword = existing.SavePassword;
             form.SetTunnel(existing.Tunnel);
+            _ = LoadPasswordAsync(form);
         }
 
         var document = Layout.FindDocument<ConnectionFormDocument>("data.connection:" + form.Id) ?? new ConnectionFormDocument(form);
         Layout.OpenDocument(document, focus: true);
         return document;
+    }
+
+    /// <summary>
+    /// Shows an edited connection's password (saved, or given this session) in its masked box, for Test Connection and
+    /// Save to use as they are; one the credential store can't give stays out, and an empty box then keeps it.
+    /// </summary>
+    private async Task LoadPasswordAsync(ConnectionFormViewModel form)
+    {
+        string? password;
+        try
+        {
+            password = await Data.KnownPasswordAsync(form.Id, CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            DataLog.AppendLine($"The saved password of {form.Name} couldn't be read: {ex.Message}");
+            return;
+        }
+
+        if (form.Password.Length == 0)
+        {
+            form.Password = password ?? string.Empty;
+        }
+
+        form.PasswordIsLoaded = true;
     }
 
     private async Task<string> TestConnectionAsync(ConnectionFormViewModel form)
@@ -436,7 +462,8 @@ public sealed partial class ShellHost
     private async Task SaveConnectionAsync(ConnectionFormViewModel form)
     {
         var connection = new DataConnection(form.Id, form.DefaultName(), form.Engine, form.BuildConnectionString(), form.SavePassword, Tunnel: form.BuildTunnel());
-        await Data.SaveAsync(connection, form.Password.Length > 0 ? form.Password : null, CancellationToken.None).ConfigureAwait(true);
+        // An emptied box removes the password; before an edited one's password is loaded (or when it can't be), keeps it.
+        await Data.SaveAsync(connection, form.Password.Length > 0 ? form.Password : form.PasswordIsLoaded ? string.Empty : null, CancellationToken.None).ConfigureAwait(true);
         _treeConnections.Clear();
         SyncDataTree();
         if (Layout.FindDocument<ConnectionFormDocument>("data.connection:" + form.Id) is { } document)

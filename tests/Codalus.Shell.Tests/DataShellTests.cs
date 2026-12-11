@@ -213,11 +213,14 @@ public sealed class DataShellTests
         Assert.Equal(form.BuildTunnel(), saved.Tunnel);
         Assert.Contains("kubectl svc/postgres (shop)", Assert.Single(f.Shell.DbExplorer.Roots).Description, StringComparison.Ordinal);
 
-        // Editing it shows the tunnel again; an SSH host instead.
+        // Editing it shows the tunnel again, and the password given this session in its box; an SSH host instead.
+        f.Shell.Data.RememberPassword(saved.Id, "s3cret");
         f.Shell.DbExplorer.Selected = f.Shell.DbExplorer.Roots[0];
         Assert.Equal(false, f.Shell.Workbench.Context.GetValue("dataConnectionDiscovered"));
         f.Shell.EditConnection();
         var edit = Assert.IsType<ConnectionFormDocument>(f.Shell.Layout.ActiveDocument).ViewModel;
+        await ShellFixture.PumpUntil(() => edit.PasswordIsLoaded);
+        Assert.Equal("s3cret", edit.Password);
         Assert.Equal("svc/postgres", edit.KubeResource);
         Assert.Equal("shop", edit.KubeNamespace);
         Assert.Equal("25432", edit.LocalPort);
@@ -225,8 +228,7 @@ public sealed class DataShellTests
         Assert.False(edit.UseConnectionString);
         Assert.Equal(("localhost", "15432", "shop", "app"), (edit.Host, edit.Port, edit.Database, edit.User));
         Assert.Equal("Host=localhost;Port=15432;Database=shop;Username=app", edit.BuildConnectionString());
-        Assert.Equal("Unchanged when left empty", edit.PasswordPlaceholder);
-        Assert.Null(form.PasswordPlaceholder);
+        Assert.False(form.PasswordIsLoaded);
         edit.TunnelKindDisplay = edit.TunnelKinds[1];
         Assert.True(edit.IsSshTunnel);
         Assert.True(edit.ShowsServerName);
@@ -241,6 +243,17 @@ public sealed class DataShellTests
         NavigationDepthTests.Screenshot(f, "data-connection-ssh");
         await edit.SaveAsync();
         Assert.Equal(new DataTunnel(DataTunnel.Ssh, SshHost: "deploy@bastion.example.com", KeyFile: "~/.ssh/db_ed25519"), Assert.Single(f.Shell.Data.UserConnections).Tunnel);
+        Assert.Equal("s3cret", await f.Shell.Data.KnownPasswordAsync(saved.Id, TestContext.Current.CancellationToken));
+
+        // Emptying the box removes the password.
+        f.Shell.DbExplorer.Selected = f.Shell.DbExplorer.Roots[0];
+        f.Shell.EditConnection();
+        var again = Assert.IsType<ConnectionFormDocument>(f.Shell.Layout.ActiveDocument).ViewModel;
+        await ShellFixture.PumpUntil(() => again.PasswordIsLoaded);
+        Assert.Equal("s3cret", again.Password);
+        again.Password = string.Empty;
+        await again.SaveAsync();
+        Assert.Null(await f.Shell.Data.KnownPasswordAsync(saved.Id, TestContext.Current.CancellationToken));
 
         // dotnet ef connects by itself, so Reverse Engineer doesn't start on a tunnelled connection: it says why.
         f.Shell.DbExplorer.Selected = f.Shell.DbExplorer.Roots[0];

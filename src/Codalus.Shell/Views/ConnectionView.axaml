@@ -50,7 +50,7 @@
           <TextBlock Text="{l:T connection.user}" Classes="muted" VerticalAlignment="Center" Margin="0,0,12,0" />
           <TextBox Grid.Column="1" Text="{Binding User}" AutomationProperties.Name="{l:T connection.userName}" />
           <TextBlock Grid.Row="1" Text="{l:T connection.password}" Classes="muted" VerticalAlignment="Center" Margin="0,0,12,0" />
-          <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Password}" PasswordChar="●" PlaceholderText="{Binding PasswordPlaceholder}" AutomationProperties.Name="{l:T connection.password}" />
+          <TextBox Grid.Row="1" Grid.Column="1" Classes="revealPasswordButton" Text="{Binding Password}" PasswordChar="●" AutomationProperties.Name="{l:T connection.password}" />
         </Grid>
       </StackPanel>
       <Grid IsVisible="{Binding ShowsSavePassword}">

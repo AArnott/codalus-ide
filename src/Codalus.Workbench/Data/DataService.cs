@@ -151,11 +151,19 @@ public sealed class DataService : IAsyncDisposable
     /// <summary>
     /// Adds or replaces a user connection. The password is removed from the stored connection string; when
     /// <see cref="DataConnection.SavePassword"/> it goes to the OS credential store, else it is kept for the session.
+    /// <paramref name="password"/> null keeps the connection's password, and empty removes it (unless the connection
+    /// string has one).
     /// </summary>
     public async Task SaveAsync(DataConnection connection, string? password, CancellationToken cancellationToken)
     {
         var (stripped, embedded) = SplitPassword(connection.ConnectionString);
-        password ??= embedded;
+        password = password is { Length: > 0 } ? password : embedded ?? password;
+        if (password is { Length: 0 })
+        {
+            _sessionPasswords.TryRemove(connection.Id, out _);
+            await _secrets.DeleteAsync(SecretsOwner, "connection/" + connection.Id, cancellationToken).ConfigureAwait(false);
+        }
+
         var stored = connection with { ConnectionString = stripped };
         lock (_connections)
         {
@@ -198,6 +206,16 @@ public sealed class DataService : IAsyncDisposable
 
     /// <summary>A password the user typed, kept for the session only.</summary>
     public void RememberPassword(string id, string password) => _sessionPasswords[id] = password;
+
+    /// <summary>
+    /// The password of one of the user's connections that is known without asking: given this session, or saved in the
+    /// credential store when the connection saves it; null otherwise.
+    /// </summary>
+    public async Task<string?> KnownPasswordAsync(string id, CancellationToken cancellationToken) =>
+        _sessionPasswords.GetValueOrDefault(id)
+        ?? (Find(id) is { IsDiscovered: false, SavePassword: true }
+            ? await _secrets.GetAsync(SecretsOwner, "connection/" + id, cancellationToken).ConfigureAwait(false)
+            : null);
 
     /// <summary>
     /// The connection string with its password: the solution's as they are; the user's with the saved or remembered
