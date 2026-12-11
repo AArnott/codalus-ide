@@ -18,9 +18,11 @@ namespace Codalus.Workbench.Data;
 /// <c>~/.ssh/config</c> name; the connection string's server is the database as that host sees it) or into a Kubernetes
 /// cluster (<see cref="Kubernetes"/>: the user's <c>kubectl port-forward</c> to <see cref="Resource"/>, such as
 /// <c>svc/postgres</c>, in <see cref="Namespace"/> of <see cref="Context"/>, kubectl's current ones when empty; the
-/// connection string's port is the resource's).
+/// connection string's port is the resource's). As in JetBrains' data sources, an SSH tunnel can sign in with a
+/// <see cref="KeyFile"/> of its own (else ssh's config and agent), and either kind can listen on a fixed
+/// <see cref="LocalPort"/> (else a free one).
 /// </summary>
-public sealed record DataTunnel(string Kind, string? SshHost = null, string? Context = null, string? Namespace = null, string? Resource = null)
+public sealed record DataTunnel(string Kind, string? SshHost = null, string? Context = null, string? Namespace = null, string? Resource = null, string? KeyFile = null, int? LocalPort = null)
 {
     public const string Ssh = "ssh";
     public const string Kubernetes = "kubernetes";
@@ -33,6 +35,7 @@ public sealed record DataTunnel(string Kind, string? SshHost = null, string? Con
     /// <summary>What is missing or wrong, in a sentence; null when it can be opened.</summary>
     public string? Validate() => Kind switch
     {
+        _ when LocalPort is < 1 or > 65535 => "The local port must be a number from 1 to 65535.",
         Ssh when SshTarget.Parse(SshHost) is null => "Enter the SSH host: user@host, host:port or a name from your SSH config.",
         Kubernetes when Resource?.Trim() is not { Length: > 0 } resource || resource.Any(char.IsWhiteSpace) || resource.StartsWith('-') => "Enter the Kubernetes resource to forward to, such as svc/postgres or pod/db-0.",
         Kubernetes when Context?.Trim() is { Length: > 0 } c && (c.StartsWith('-') || c.Any(char.IsWhiteSpace)) => "The Kubernetes context isn't a valid name.",
@@ -306,9 +309,14 @@ public sealed partial class DataTunnels : IAsyncDisposable
                 started.Watch(this);
                 return port;
             }
-            catch (DataTunnelException ex) when (tunnel.Kind == DataTunnel.Ssh && attempt < 3 && started.PortWasTaken)
+            catch (DataTunnelException ex) when (tunnel.Kind == DataTunnel.Ssh && attempt < 3 && started.PortWasTaken && tunnel.LocalPort is null)
             {
                 Log?.Invoke(this, $"[tunnel] {ex.Message} Trying another port.");
+            }
+            catch (DataTunnelException ex) when (tunnel.LocalPort is { } fixedPort && (started.PortWasTaken || ex.Message.Contains("unable to listen", StringComparison.OrdinalIgnoreCase)))
+            {
+                started.Kill();
+                throw new DataTunnelException(string.Create(CultureInfo.InvariantCulture, $"The tunnel couldn't listen on local port {fixedPort}: choose another one, or leave the local port empty for any free one. ({ex.Message})"));
             }
             catch
             {
@@ -330,7 +338,11 @@ public sealed partial class DataTunnels : IAsyncDisposable
         return Task.CompletedTask;
     }
 
-    /// <summary>The ssh command line of a tunnel from <c>127.0.0.1:<paramref name="localPort"/></c> to <paramref name="target"/>.</summary>
+    /// <summary>
+    /// The ssh command line of a tunnel from <c>127.0.0.1:<paramref name="localPort"/></c> to <paramref name="target"/>.
+    /// With a key file, ssh offers only that key (<c>IdentitiesOnly</c>: an agent with many keys would otherwise use up
+    /// the server's tries first); its passphrase, if any, is asked through askpass.
+    /// </summary>
     public static IReadOnlyList<string> SshArguments(DataTunnel tunnel, DatabaseEndpoint target, int localPort)
     {
         var ssh = SshTarget.Parse(tunnel.SshHost) ?? throw new DataTunnelException(tunnel.Validate() ?? "The SSH host isn't valid.");
@@ -347,6 +359,11 @@ public sealed partial class DataTunnels : IAsyncDisposable
             "-o", "ControlPath=none",
             "-L", string.Create(CultureInfo.InvariantCulture, $"127.0.0.1:{localPort}:{host}:{target.Port}"),
         ];
+        if (tunnel.KeyFile?.Trim() is { Length: > 0 } key)
+        {
+            arguments.AddRange(["-i", ExpandHome(key), "-o", "IdentitiesOnly=yes"]);
+        }
+
         if (ssh.Port is { } port)
         {
             arguments.AddRange(["-p", port.ToString(CultureInfo.InvariantCulture)]);
@@ -356,13 +373,23 @@ public sealed partial class DataTunnels : IAsyncDisposable
         return arguments;
     }
 
-    /// <summary>The kubectl command line of a tunnel to <paramref name="remotePort"/> of the tunnel's resource; kubectl picks the local port.</summary>
+    /// <summary>
+    /// The kubectl command line of a tunnel to <paramref name="remotePort"/> of the tunnel's resource, from its local port,
+    /// or from one kubectl picks.
+    /// </summary>
     public static IReadOnlyList<string> KubectlArguments(DataTunnel tunnel, int remotePort)
     {
         var arguments = KubectlScope(tunnel.Context, tunnel.Namespace);
-        arguments.AddRange(["port-forward", "--address", "127.0.0.1", tunnel.Resource!.Trim(), ":" + remotePort.ToString(CultureInfo.InvariantCulture)]);
+        var local = tunnel.LocalPort?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+        arguments.AddRange(["port-forward", "--address", "127.0.0.1", tunnel.Resource!.Trim(), local + ":" + remotePort.ToString(CultureInfo.InvariantCulture)]);
         return arguments;
     }
+
+    /// <summary><c>~/.ssh/db_key</c> → the user's home folder's (ssh on Windows doesn't expand <c>~</c> itself).</summary>
+    public static string ExpandHome(string path) =>
+        path == "~" ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+        : path.StartsWith("~/", StringComparison.Ordinal) || path.StartsWith("~\\", StringComparison.Ordinal) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path[2..])
+        : path;
 
     private static List<string> KubectlScope(string? context, string? ns)
     {
@@ -463,7 +490,13 @@ public sealed partial class DataTunnels : IAsyncDisposable
 
     private Tunnel Start(string id, DataTunnel tunnel, DatabaseEndpoint target)
     {
-        var localPort = tunnel.Kind == DataTunnel.Ssh ? PickPort() : 0;
+        if (tunnel.Kind == DataTunnel.Ssh && tunnel.KeyFile?.Trim() is { Length: > 0 } key && !File.Exists(ExpandHome(key)))
+        {
+            throw new DataTunnelException($"The SSH key file {key} doesn't exist.");
+        }
+
+        var localPort = tunnel.LocalPort ?? (tunnel.Kind == DataTunnel.Ssh ? PickPort() : 0);
+
         var (program, arguments) = tunnel.Kind == DataTunnel.Ssh
             ? (SshProgram, SshArguments(tunnel, target, localPort))
             : (KubectlProgram, KubectlArguments(tunnel, target.Port));

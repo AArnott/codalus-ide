@@ -174,6 +174,11 @@ public sealed class DataShellTests
         form.EngineName = "PostgreSQL";
         Assert.Equal(3, form.TunnelKinds.Count);
         Assert.True(form.ShowsServerName);
+        Assert.False(form.UsesTunnel);
+        form.Host = "db.example.com";
+        form.Database = "shop";
+        form.User = "app";
+        NavigationDepthTests.Screenshot(f, "data-connection-direct");
         form.TunnelKindDisplay = form.TunnelKinds[2];
         Assert.Equal(DataTunnel.Kubernetes, form.TunnelKind);
         Assert.True(form.IsKubernetesTunnel);
@@ -196,6 +201,12 @@ public sealed class DataShellTests
         Assert.Equal("Host=localhost;Port=15432;Database=shop;Username=app", form.BuildConnectionString());
         Assert.Equal(new DataTunnel(DataTunnel.Kubernetes, Namespace: "shop", Resource: "svc/postgres"), form.BuildTunnel());
         Assert.Equal("shop on svc/postgres", form.DefaultName());
+        Assert.True(form.UsesTunnel);
+        form.LocalPort = "54321x";
+        await form.SaveAsync();
+        Assert.Contains("local port", form.Result, StringComparison.Ordinal);
+        form.LocalPort = "25432";
+        Assert.Equal(new DataTunnel(DataTunnel.Kubernetes, Namespace: "shop", Resource: "svc/postgres", LocalPort: 25432), form.BuildTunnel());
         NavigationDepthTests.Screenshot(f, "data-connection-kubernetes");
         await form.SaveAsync();
         var saved = Assert.Single(f.Shell.Data.UserConnections);
@@ -209,20 +220,38 @@ public sealed class DataShellTests
         var edit = Assert.IsType<ConnectionFormDocument>(f.Shell.Layout.ActiveDocument).ViewModel;
         Assert.Equal("svc/postgres", edit.KubeResource);
         Assert.Equal("shop", edit.KubeNamespace);
+        Assert.Equal("25432", edit.LocalPort);
         edit.TunnelKindDisplay = edit.TunnelKinds[1];
         Assert.True(edit.IsSshTunnel);
+        Assert.True(edit.ShowsServerName);
         edit.SshHost = "-oProxyCommand=x";
         await edit.SaveAsync();
         Assert.Contains("SSH host", edit.Result, StringComparison.Ordinal);
         edit.SshHost = "deploy@bastion.example.com";
+        edit.Host = "db.internal";
+        edit.SshKeyFile = "~/.ssh/db_ed25519";
+        edit.LocalPort = string.Empty;
+        await ShellFixture.PumpUntil(() => f.Window.GetVisualDescendants().OfType<ConnectionView>().Any(v => v.IsEffectivelyVisible && v.DataContext == edit));
+        NavigationDepthTests.Screenshot(f, "data-connection-ssh");
         await edit.SaveAsync();
-        Assert.Equal(new DataTunnel(DataTunnel.Ssh, SshHost: "deploy@bastion.example.com"), Assert.Single(f.Shell.Data.UserConnections).Tunnel);
+        Assert.Equal(new DataTunnel(DataTunnel.Ssh, SshHost: "deploy@bastion.example.com", KeyFile: "~/.ssh/db_ed25519"), Assert.Single(f.Shell.Data.UserConnections).Tunnel);
+
+        // dotnet ef connects by itself, so Reverse Engineer doesn't start on a tunnelled connection: it says why.
+        f.Shell.DbExplorer.Selected = f.Shell.DbExplorer.Roots[0];
+        var documents = f.Shell.Layout.Documents.Count();
+        await f.Shell.ReverseEngineerFromDatabaseAsync();
+        Assert.Contains(f.Shell.Workbench.Notifications.Items, n => n.Message.Contains("dotnet ef doesn't go through the connection's tunnel", StringComparison.Ordinal));
+        Assert.Equal(documents, f.Shell.Layout.Documents.Count());
 
         // A SQLite file never goes through a tunnel.
         var sqlite = f.Shell.OpenConnectionForm().ViewModel;
         sqlite.TunnelKind = DataTunnel.Ssh;
         sqlite.EngineName = "SQLite";
         Assert.False(sqlite.IsSshTunnel);
+        Assert.False(sqlite.ShowsServerName);
+        Assert.False(sqlite.ShowsSavePassword);
+        sqlite.UseConnectionString = true;
+        Assert.True(sqlite.ShowsSavePassword);
         Assert.Null(sqlite.BuildTunnel());
     }
 }

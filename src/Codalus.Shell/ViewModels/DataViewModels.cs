@@ -898,6 +898,8 @@ public sealed class ConnectionFormViewModel : ObservableObject
     private string _kubeContext = string.Empty;
     private string _kubeNamespace = string.Empty;
     private string _kubeResource = string.Empty;
+    private string _sshKeyFile = string.Empty;
+    private string _localPort = string.Empty;
     private readonly Func<ConnectionFormViewModel, Task>? _browseKubernetes;
 
     /// <param name="browseKubernetes">Lists the cluster's services and pods to pick <see cref="KubeResource"/> from (ADR 0119).</param>
@@ -934,6 +936,7 @@ public sealed class ConnectionFormViewModel : ObservableObject
                 OnPropertyChanged(nameof(IsServer));
                 OnPropertyChanged(nameof(IsSqlServer));
                 OnPropertyChanged(nameof(UsesPassword));
+                OnPropertyChanged(nameof(ShowsSavePassword));
                 OnTunnelChanged();
             }
         }
@@ -953,6 +956,9 @@ public sealed class ConnectionFormViewModel : ObservableObject
 
     public bool UsesPassword => IsServer && !(IsSqlServer && _integrated);
 
+    /// <summary>Save the password: for the password box, or a connection string's password.</summary>
+    public bool ShowsSavePassword => _useConnectionString || UsesPassword;
+
     public string Name { get => _name; set => SetField(ref _name, value ?? string.Empty); }
 
     public string Host { get => _host; set => SetField(ref _host, value ?? string.Empty); }
@@ -971,6 +977,7 @@ public sealed class ConnectionFormViewModel : ObservableObject
             if (SetField(ref _integrated, value))
             {
                 OnPropertyChanged(nameof(UsesPassword));
+                OnPropertyChanged(nameof(ShowsSavePassword));
             }
         }
     }
@@ -992,6 +999,7 @@ public sealed class ConnectionFormViewModel : ObservableObject
             if (SetField(ref _useConnectionString, value))
             {
                 OnPropertyChanged(nameof(UseFields));
+                OnPropertyChanged(nameof(ShowsSavePassword));
             }
         }
     }
@@ -1050,6 +1058,7 @@ public sealed class ConnectionFormViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsSshTunnel));
         OnPropertyChanged(nameof(IsKubernetesTunnel));
+        OnPropertyChanged(nameof(UsesTunnel));
         OnPropertyChanged(nameof(ShowsServerName));
         OnPropertyChanged(nameof(TunnelHint));
     }
@@ -1059,11 +1068,13 @@ public sealed class ConnectionFormViewModel : ObservableObject
 
     public bool IsKubernetesTunnel => IsServer && _tunnelKind == DataTunnel.Kubernetes;
 
-    /// <summary>The server box: a Kubernetes tunnel reaches its resource, so only the port counts.</summary>
-    public bool ShowsServerName => !IsKubernetesTunnel;
+    public bool UsesTunnel => IsSshTunnel || IsKubernetesTunnel;
+
+    /// <summary>The server row: a SQLite database is a file, and a Kubernetes tunnel reaches its resource (only the port counts).</summary>
+    public bool ShowsServerName => IsServer && !IsKubernetesTunnel;
 
     public string? TunnelHint => IsSshTunnel
-        ? Localizer.Get("msg.data.tunnelSshHint", "Your ssh signs in with its keys, agent and config; a passphrase or a new host key is asked here and never stored. The server and port above are the database's address as the SSH host sees it (localhost for one on that host).")
+        ? Localizer.Get("msg.data.tunnelSshHint", "Your ssh signs in with the key file, or else with its keys, agent and config; a passphrase or a new host key is asked here and never stored. The server and port above are the database's address as the SSH host sees it (localhost for one on that host).")
         : IsKubernetesTunnel
             ? Localizer.Get("msg.data.tunnelKubernetesHint", "Your kubectl and its kubeconfig are used; empty context and namespace mean kubectl's current ones. The port is the database's port in the service or pod.")
             : null;
@@ -1078,6 +1089,14 @@ public sealed class ConnectionFormViewModel : ObservableObject
     /// <summary><c>svc/postgres</c>, <c>pod/db-0</c>, <c>deployment/db</c>.</summary>
     public string KubeResource { get => _kubeResource; set => SetField(ref _kubeResource, value ?? string.Empty); }
 
+    /// <summary>A private key of the tunnel's own; empty: ssh's config and agent decide.</summary>
+    public string SshKeyFile { get => _sshKeyFile; set => SetField(ref _sshKeyFile, value ?? string.Empty); }
+
+    /// <summary>The tunnel's port on this machine; empty: any free one.</summary>
+    public string LocalPort { get => _localPort; set => SetField(ref _localPort, value ?? string.Empty); }
+
+    private int? ParsedLocalPort => int.TryParse(_localPort.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var port) ? port : null;
+
     public ICommand BrowseKubernetesCommand { get; }
 
     public bool CanBrowseKubernetes => _browseKubernetes is not null;
@@ -1085,8 +1104,8 @@ public sealed class ConnectionFormViewModel : ObservableObject
     /// <summary>The tunnel the connection goes through; null when it connects directly (or is a SQLite file).</summary>
     public DataTunnel? BuildTunnel() => !IsServer ? null : _tunnelKind switch
     {
-        DataTunnel.Ssh => new DataTunnel(DataTunnel.Ssh, SshHost: _sshHost.Trim()),
-        DataTunnel.Kubernetes => new DataTunnel(DataTunnel.Kubernetes, Context: Empty(_kubeContext), Namespace: Empty(_kubeNamespace), Resource: _kubeResource.Trim()),
+        DataTunnel.Ssh => new DataTunnel(DataTunnel.Ssh, SshHost: _sshHost.Trim(), KeyFile: Empty(_sshKeyFile), LocalPort: ParsedLocalPort),
+        DataTunnel.Kubernetes => new DataTunnel(DataTunnel.Kubernetes, Context: Empty(_kubeContext), Namespace: Empty(_kubeNamespace), Resource: _kubeResource.Trim(), LocalPort: ParsedLocalPort),
         _ => null,
     };
 
@@ -1100,6 +1119,8 @@ public sealed class ConnectionFormViewModel : ObservableObject
         KubeContext = tunnel?.Context ?? string.Empty;
         KubeNamespace = tunnel?.Namespace ?? string.Empty;
         KubeResource = tunnel?.Resource ?? string.Empty;
+        SshKeyFile = tunnel?.KeyFile ?? string.Empty;
+        LocalPort = tunnel?.LocalPort?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
     }
 
     private async Task BrowseKubernetesAsync()
@@ -1122,7 +1143,17 @@ public sealed class ConnectionFormViewModel : ObservableObject
 
     private string? ValidateTunnel()
     {
-        if (BuildTunnel() is not { } tunnel || tunnel.Validate() is null)
+        if (BuildTunnel() is not { } tunnel)
+        {
+            return null;
+        }
+
+        if (_localPort.Trim().Length > 0 && ParsedLocalPort is not (>= 1 and <= 65535))
+        {
+            return Localizer.Get("msg.data.localPortNumber", "The local port must be a number from 1 to 65535, or empty for any free port.");
+        }
+
+        if (tunnel.Validate() is null)
         {
             return null;
         }

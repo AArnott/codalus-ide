@@ -127,6 +127,22 @@ public sealed class DataTunnelTests : IAsyncLifetime
             DataTunnels.KubectlArguments(new DataTunnel(DataTunnel.Kubernetes, Context: "staging", Namespace: "shop", Resource: "svc/postgres"), 5432));
         Assert.Equal(["port-forward", "--address", "127.0.0.1", "pod/db-0", ":3306"], DataTunnels.KubectlArguments(new DataTunnel(DataTunnel.Kubernetes, Resource: "pod/db-0"), 3306));
 
+        // A key file of the tunnel's own, offered alone; a fixed local port.
+        var keyed = DataTunnels.SshArguments(new DataTunnel(DataTunnel.Ssh, SshHost: "bastion", KeyFile: "~/.ssh/db_ed25519"), new DatabaseEndpoint("localhost", 5432), 15432);
+        var i = keyed.ToList().IndexOf("-i");
+        Assert.Equal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh/db_ed25519"), keyed[i + 1]);
+        Assert.Equal(["-o", "IdentitiesOnly=yes"], keyed.Skip(i + 2).Take(2));
+        Assert.Equal("127.0.0.1:15432:localhost:5432", keyed[keyed.ToList().IndexOf("-L") + 1]);
+        Assert.DoesNotContain("-i", ssh);
+        Assert.Equal(["port-forward", "--address", "127.0.0.1", "svc/postgres", "15432:5432"],
+            DataTunnels.KubectlArguments(new DataTunnel(DataTunnel.Kubernetes, Resource: "svc/postgres", LocalPort: 15432), 5432));
+        Assert.Equal("/srv/keys/db", DataTunnels.ExpandHome("/srv/keys/db"));
+        Assert.Equal(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), DataTunnels.ExpandHome("~"));
+        Assert.Equal("~other/key", DataTunnels.ExpandHome("~other/key"));
+        Assert.NotNull(new DataTunnel(DataTunnel.Ssh, SshHost: "bastion", LocalPort: 0).Validate());
+        Assert.NotNull(new DataTunnel(DataTunnel.Kubernetes, Resource: "svc/db", LocalPort: 70000).Validate());
+        Assert.Null(new DataTunnel(DataTunnel.Ssh, SshHost: "bastion", LocalPort: 15432).Validate());
+
         Assert.NotNull(new DataTunnel(DataTunnel.Ssh, SshHost: "-oProxyCommand=evil").Validate());
         Assert.NotNull(new DataTunnel(DataTunnel.Kubernetes, Resource: "--kubeconfig=/tmp/x").Validate());
         Assert.NotNull(new DataTunnel(DataTunnel.Kubernetes, Resource: "svc/db", Namespace: "-n x").Validate());
@@ -258,6 +274,45 @@ public sealed class DataTunnelTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_fixed_local_port_is_used_as_it_is_and_says_when_it_is_taken()
+    {
+        await using var tunnels = new DataTunnels
+        {
+            SshProgram = StandIn("ssh", RecordArguments + Stderr("debug1: Local forwarding listening on 127.0.0.1 port " + DatabasePort + ".") + WaitForStop),
+            PickPort = () => throw new InvalidOperationException("A fixed local port isn't picked."),
+        };
+        var key = Path.Combine(_root, "db_ed25519");
+        File.WriteAllText(key, "not a real key");
+        Assert.Equal(DatabasePort, await tunnels.OpenAsync("db", new DataTunnel(DataTunnel.Ssh, SshHost: "bastion", KeyFile: key, LocalPort: DatabasePort), new DatabaseEndpoint("localhost", 5432), Timeout()));
+        var line = File.ReadAllText(Arguments);
+        Assert.Contains("-L 127.0.0.1:" + DatabasePort + ":localhost:5432 -i " + key + " -o IdentitiesOnly=yes", line, StringComparison.Ordinal);
+        await tunnels.CloseAsync("db");
+        await AssertEndedAsync();
+
+        // A key file that isn't there is named before ssh runs.
+        File.Delete(Arguments);
+        var missing = Path.Combine(_root, "no-such-key");
+        var error = await Assert.ThrowsAsync<DataTunnelException>(() => tunnels.OpenAsync("db", new DataTunnel(DataTunnel.Ssh, SshHost: "bastion", KeyFile: missing), new DatabaseEndpoint("localhost", 5432), Timeout()));
+        Assert.Equal($"The SSH key file {missing} doesn't exist.", error.Message);
+        Assert.False(File.Exists(Arguments));
+
+        // A fixed port that's taken isn't swapped for another: the user chose it.
+        tunnels.SshProgram = StandIn("ssh2", RecordArguments
+            + Stderr("bind [127.0.0.1]:15432: Address already in use") + Stderr("channel_setup_fwd_listener_tcpip: cannot listen to port: 15432") + Stderr("Could not request local forwarding.") + Exit(255));
+        error = await Assert.ThrowsAsync<DataTunnelException>(() => tunnels.OpenAsync("db", new DataTunnel(DataTunnel.Ssh, SshHost: "bastion", LocalPort: 15432), new DatabaseEndpoint("localhost", 5432), Timeout()));
+        Assert.StartsWith("The tunnel couldn't listen on local port 15432: choose another one", error.Message, StringComparison.Ordinal);
+        Assert.Single(File.ReadAllLines(Arguments), l => l.Trim().Length > 0);
+
+        tunnels.KubectlProgram = StandIn("kubectl", RecordArguments
+            + Stderr("Unable to listen on port 15432: Listeners failed to create with the following errors: [unable to create listener: Error listen tcp4 127.0.0.1:15432: bind: address already in use]")
+            + Stderr("error: unable to listen on any of the requested ports: [{15432 5432}]") + Exit(1));
+        error = await Assert.ThrowsAsync<DataTunnelException>(() => tunnels.OpenAsync("db", new DataTunnel(DataTunnel.Kubernetes, Resource: "svc/postgres", LocalPort: 15432), new DatabaseEndpoint("localhost", 5432), Timeout()));
+        Assert.StartsWith("The tunnel couldn't listen on local port 15432", error.Message, StringComparison.Ordinal);
+        Assert.Contains("port-forward --address 127.0.0.1 svc/postgres 15432:5432", File.ReadAllText(Arguments), StringComparison.Ordinal);
+        Assert.False(tunnels.IsOpen("db"));
+    }
+
+    [Fact]
     public async Task A_missing_tool_is_named()
     {
         await using var tunnels = new DataTunnels { KubectlProgram = Path.Combine(_root, "no-such-kubectl") };
@@ -277,6 +332,9 @@ public sealed class DataTunnelTests : IAsyncLifetime
         Assert.DoesNotContain("secret", file, StringComparison.Ordinal);
         await using var again = Data();
         Assert.Equal(new DataTunnel(DataTunnel.Ssh, SshHost: "deploy@bastion"), again.Find("shop")!.Tunnel);
+        await again.SaveAsync(again.Find("shop")! with { Tunnel = new DataTunnel(DataTunnel.Ssh, SshHost: "deploy@bastion", KeyFile: "~/.ssh/db_ed25519", LocalPort: 15432) }, null, Timeout());
+        await using var third = Data();
+        Assert.Equal(new DataTunnel(DataTunnel.Ssh, SshHost: "deploy@bastion", KeyFile: "~/.ssh/db_ed25519", LocalPort: 15432), third.Find("shop")!.Tunnel);
     }
 
     // ------------------------------------------------------------------ helpers

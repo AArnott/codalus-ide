@@ -360,6 +360,13 @@ public sealed partial class ShellHost
             return;
         }
 
+        if (connection.Tunnel is { } tunnel)
+        {
+            // dotnet ef connects by itself, from this machine: it would get the server as the tunnel's far end sees it.
+            Workbench.Notifications.Warning(Localizer.Format("msg.data.reverseEngineerNoTunnel", "{0} connects through {1}, and dotnet ef doesn't go through the connection's tunnel. Open a tunnel yourself and reverse engineer from a connection string that points at it.", connection.Name, tunnel.Display));
+            return;
+        }
+
         if (OpenReverseEngineer() is not { } document)
         {
             return;
