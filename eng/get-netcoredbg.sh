@@ -78,7 +78,14 @@ fi
 
 mkdir -p "$work/unpacked"
 case "$asset" in
-  *.zip) unzip -q "$work/$asset" -d "$work/unpacked" ;;
+  # Windows' Git Bash may have no unzip (the windows-latest image of 2026-12-11 didn't: the nightly's run 48679296099
+  # stopped here, "unzip: command not found"): Windows PowerShell's Expand-Archive then, as eng/smoke-test.sh does.
+  *.zip)
+    if command -v unzip > /dev/null; then
+      unzip -q "$work/$asset" -d "$work/unpacked"
+    else
+      powershell -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$work/$asset")' -DestinationPath '$(cygpath -w "$work/unpacked")'"
+    fi ;;
   *) tar -xzf "$work/$asset" -C "$work/unpacked" ;;
 esac
 
