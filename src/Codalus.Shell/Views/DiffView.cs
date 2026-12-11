@@ -1987,8 +1987,21 @@ public sealed class DiffView : UserControl, IPaneView
             // Through the other side's scroll viewer, which keeps an offset of its own: set on the text view alone, the
             // scroll viewer put its old one back at the next layout, and that came back here, so a side scrolled right
             // past where the other one can go (an added file's empty old side) jumped back to its first column.
-            var offset = from.Editor.TextArea.TextView.ScrollOffset;
-            if (to.Editor.TextArea.TextView.FindAncestorOfType<ScrollViewer>() is { } scroll)
+            var fromView = from.Editor.TextArea.TextView;
+            var toView = to.Editor.TextArea.TextView;
+            var offset = fromView.ScrollOffset;
+
+            // A side stopped at its last column (its lines are shorter, or its long ones scrolled out of view) leaves
+            // the other side where it is further right: the stop is its own limit, not a scroll to follow, and following
+            // it kept the side with the longer lines from scrolling past the other side's last column.
+            var fromScrollable = (IScrollable)fromView;
+            var fromLast = Math.Max(0, fromScrollable.Extent.Width - fromScrollable.Viewport.Width);
+            if (offset.X >= fromLast - 0.5 && toView.ScrollOffset.X > offset.X)
+            {
+                offset = new Vector(toView.ScrollOffset.X, offset.Y);
+            }
+
+            if (toView.FindAncestorOfType<ScrollViewer>() is { } scroll)
             {
                 scroll.Offset = offset;
             }
