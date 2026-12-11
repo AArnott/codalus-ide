@@ -15,7 +15,8 @@
 #   CODALUS_RELEASE_NOTES     a Markdown file with the release notes, shown by the update feed
 #   CODALUS_FEED_KEY          the feed signing key (PEM; the FEED_SIGNING_KEY secret): signs releases.<channel>.json
 #   CODALUS_COMPONENTS        a folder with the components job's components.jsonl (eng/package-components.sh): the
-#                              parts every package names, built once (ADR 0119); required for a release in CI
+#                              parts every package names, built once (ADR 0119), and in its windows/ folder the ones
+#                              only the Windows packages name; required for a release in CI
 #   CODALUS_PACKAGES_KEY      the package key (armored; the PACKAGES_GPG_PRIVATE_KEY secret): signs the .rpm, which
 #                              the dnf repository serves from the release (eng/linux-repos.sh)
 # Output: artifacts/packages/ (the Velopack feed and packages in artifacts/packages/velopack/), with SHA256SUMS-<rid>.txt;
@@ -81,13 +82,16 @@ fi
 # which the installed IDE downloads from the release of its own version on first use, checked against the SHA-256 in
 # the package's components.json. The parts every package names (the portable hosts, the Linux servers, the Linux and
 # Android debugger bundles) are built once, by the pipeline's components job: CODALUS_COMPONENTS names the folder of its
-# components.jsonl. This package builds its own: the debugger for x64 programs on Apple silicon and the in-app debugger
-# for iOS on macOS, the one for 32-bit .NET Framework programs on Windows. A release's builds only: a dev or update-test
-# build has no release to download from, and names none (`-p:CodalusRemoteParts=true` publishes them into the app).
+# components.jsonl. So is the debugger for 32-bit .NET Framework programs, which both Windows packages name: one asset
+# for both, in CODALUS_COMPONENTS/windows (a package that built its own would publish a second archive of the same name,
+# with another SHA-256). The macOS package builds its own: the debugger for x64 programs on Apple silicon and the in-app
+# debugger for iOS. A release's builds only: a dev or update-test build has no release to download from, and names none
+# (`-p:CodalusRemoteParts=true` publishes them into the app).
 own=()
+shared=("${CODALUS_COMPONENTS:-}")
 case "$rid" in
   osx-arm64) own=(debugger-osx-x64 debugger-ios-arm64) ;;
-  win-x64 | win-arm64) own=(debugger-win-x86) ;;
+  win-*) if [ -n "${CODALUS_COMPONENTS:-}" ]; then shared+=("$CODALUS_COMPONENTS/windows"); else own=(debugger-win-x86); fi ;;
 esac
 rm -f "$out"/codalus-debugger-*.tar.gz "$out/components.jsonl"
 if [ "$kind" = stable ] || [ "$kind" = nightly ]; then
@@ -96,8 +100,10 @@ if [ "$kind" = stable ] || [ "$kind" = nightly ]; then
     bash "$repo/eng/package-components.sh" "$version" "$out" "${own[@]}"
   fi
   if [ -n "${CODALUS_COMPONENTS:-}" ]; then
-    [ -s "$CODALUS_COMPONENTS/components.jsonl" ] || { echo "CODALUS_COMPONENTS ($CODALUS_COMPONENTS) has no components.jsonl" >&2; exit 1; }
-    cat "$CODALUS_COMPONENTS/components.jsonl" >> "$out/components.jsonl"
+    for folder in "${shared[@]}"; do
+      [ -s "$folder/components.jsonl" ] || { echo "CODALUS_COMPONENTS: $folder has no components.jsonl" >&2; exit 1; }
+      cat "$folder/components.jsonl" >> "$out/components.jsonl"
+    done
   elif [ "${GITHUB_ACTIONS:-}" = true ]; then
     echo "CODALUS_COMPONENTS isn't set: a release's packages must name the components job's parts" >&2
     exit 1

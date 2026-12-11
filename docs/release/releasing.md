@@ -92,8 +92,9 @@ rounds; `benchmarks/README.md`), never numbers from a developer's machine.
 **The components.** Every package names release assets that it doesn't carry (ADR 0119): the portable hosts
 (`codalus-hosts-<version>-portable.tar.gz`), the self-contained remote servers (`codalus-server-<version>-<rid>.tar.gz`)
 and the Codalus debugger's bundles (`codalus-debugger-<version>-<rid>.tar.gz`: Linux, Android, and the macOS package's
-osx-x64 and ios-arm64, each Windows package's win-x86), with their SHA-256 in `components.json` next to the shell.
-`eng/package-components.sh` builds them: the pipeline's `components` job the shared ones, each `packages` job its own.
+osx-x64 and ios-arm64, the Windows packages' win-x86), with their SHA-256 in `components.json` next to the shell.
+`eng/package-components.sh` builds them: the pipeline's `components` job the shared ones (win-x86 too, once for both
+Windows packages), the macOS `packages` job its own.
 Codalus IDE downloads them from the release of its own version the first time a feature needs them, so a release
 without them leaves that version without those features. They are published with the other assets, and the release's
 `SHA256SUMS-components.txt` lists the shared ones. Their sizes are `component_<id>_mb` and `components_mb` in the

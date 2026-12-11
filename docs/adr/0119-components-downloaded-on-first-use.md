@@ -56,8 +56,8 @@ The new version removes the older versions' folders at its start (`RemoveOlderVe
 
 **Building them.**
 - `eng/package-components.sh <version> <out> <id>…` builds any part. It writes the assets and a `components.jsonl` line for each.
-- The pipeline's **components** job builds the shared parts once on Linux: the hosts, both servers, and the Linux and Android debugger bundles. It uploads them as `packages-components`, so publish releases them with the packages.
-- Each **packages** job needs it. `eng/package.sh` writes its index into `components.json` (`CODALUS_COMPONENTS`) together with the package's own parts: osx-x64 and ios-arm64 on macOS, win-x86 on Windows x64 and Windows ARM64. A release in CI without the shared index fails.
+- The pipeline's **components** job builds the shared parts once on Linux: the hosts, both servers, and the Linux and Android debugger bundles. It also builds win-x86, which both Windows packages name, once, with an index of its own in `windows/` that only they read (two Windows jobs building it published two different archives under one name). It uploads them as `packages-components`, so publish releases them with the packages.
+- Each **packages** job needs it. `eng/package.sh` writes its index into `components.json` (`CODALUS_COMPONENTS`) together with the package's own parts: osx-x64 and ios-arm64 on macOS. The Windows packages (x64 and ARM64) add `windows/`'s win-x86, or build it themselves without `CODALUS_COMPONENTS` (a local build). A release in CI without the shared index fails.
 - The packages' own smoke test takes the parts from `CODALUS_COMPONENTS_SOURCE`, since the release isn't out yet.
 
 **Publishing.** `dotnet publish src/Codalus.Shell` no longer builds these parts. `-p:CodalusRemoteParts=true` builds them into `remote/` as before; each list (`CodalusServerRids`, `CodalusAndroidDebuggerRids`, `CodalusIosDebugger`, `CodalusPortableHosts`) can also be given on its own. CI's smoke job turns it on, so the smoke test runs the parts its commit builds. A local build without them uses `.work/` (`eng/get-codalus-debugger.sh`) or the framework-dependent server, as before.
