@@ -221,6 +221,12 @@ public sealed class DataShellTests
         Assert.Equal("svc/postgres", edit.KubeResource);
         Assert.Equal("shop", edit.KubeNamespace);
         Assert.Equal("25432", edit.LocalPort);
+        // It opens in the fields it was made with, not as its connection string.
+        Assert.False(edit.UseConnectionString);
+        Assert.Equal(("localhost", "15432", "shop", "app"), (edit.Host, edit.Port, edit.Database, edit.User));
+        Assert.Equal("Host=localhost;Port=15432;Database=shop;Username=app", edit.BuildConnectionString());
+        Assert.Equal("Unchanged when left empty", edit.PasswordPlaceholder);
+        Assert.Null(form.PasswordPlaceholder);
         edit.TunnelKindDisplay = edit.TunnelKinds[1];
         Assert.True(edit.IsSshTunnel);
         Assert.True(edit.ShowsServerName);
@@ -253,5 +259,34 @@ public sealed class DataShellTests
         sqlite.UseConnectionString = true;
         Assert.True(sqlite.ShowsSavePassword);
         Assert.Null(sqlite.BuildTunnel());
+    }
+
+    [Theory]
+    // In the fields, written again as they were: a port, options kept as written, quoted ones too.
+    [InlineData(DataEngines.SqlServer, "Server=db.example.com,1433;Database=shop;User ID=app;TrustServerCertificate=true", "Server=db.example.com,1433;Database=shop;User ID=app;TrustServerCertificate=true")]
+    [InlineData(DataEngines.SqlServer, "Data Source=db;Initial Catalog=shop;Integrated Security=SSPI", "Server=db;Database=shop;Integrated Security=true")]
+    [InlineData(DataEngines.PostgreSql, "Host=localhost;Port=15432;Database=shop;Username=app", "Host=localhost;Port=15432;Database=shop;Username=app")]
+    [InlineData(DataEngines.PostgreSql, "host=db;user id=app;Search Path='sales;audit';Timeout = 30", "Host=db;Username=app;Search Path='sales;audit';Timeout = 30")]
+    [InlineData(DataEngines.MySql, "Server=db;Port=3306;Database=shop;Uid=app;SslMode=Required", "Server=db;Port=3306;Database=shop;User ID=app;SslMode=Required")]
+    [InlineData(DataEngines.Sqlite, "Data Source=/data/shop.db;Mode=ReadOnly", "Data Source=/data/shop.db;Mode=ReadOnly")]
+    // As the connection string: what the fields don't write.
+    [InlineData(DataEngines.SqlServer, "Server=tcp:db,1433;User ID=app", null)]
+    [InlineData(DataEngines.SqlServer, @"Server=.\SQLEXPRESS;User ID=app", null)]
+    [InlineData(DataEngines.SqlServer, @"Server=(localdb)\MSSQLLocalDB;Integrated Security=true", null)]
+    [InlineData(DataEngines.SqlServer, "Server=db;Integrated Security=true;User ID=app", null)]
+    [InlineData(DataEngines.PostgreSql, "Host=primary,replica;Username=app", null)]
+    [InlineData(DataEngines.PostgreSql, "Host=/var/run/postgresql;Username=app", null)]
+    [InlineData(DataEngines.PostgreSql, "Host=db;Server=other;Username=app", null)]
+    [InlineData(DataEngines.PostgreSql, "Host=db;Username=app;Password=secret", null)]
+    [InlineData(DataEngines.PostgreSql, "Host=db;Database=shop", null)]
+    [InlineData(DataEngines.MySql, "Server=db;Database='shop';User ID=app", null)]
+    [InlineData(DataEngines.MySql, "Server='db;User ID=app", null)]
+    public void A_stored_connection_string_opens_in_the_fields_when_they_make_it_again(string engine, string stored, string? fromFields)
+    {
+        var form = new ConnectionFormViewModel("id", _ => Task.FromResult(string.Empty), _ => Task.CompletedTask) { Engine = engine };
+        form.LoadConnectionString(stored);
+        Assert.Equal(fromFields is null, form.UseConnectionString);
+        Assert.Equal(stored, form.ConnectionString);
+        Assert.Equal(fromFields ?? stored, form.BuildConnectionString());
     }
 }

@@ -986,6 +986,9 @@ public sealed class ConnectionFormViewModel : ObservableObject
 
     public string Password { get => _password; set => SetField(ref _password, value ?? string.Empty); }
 
+    /// <summary>Editing a connection: an empty password box keeps the password it has (saved, or given this session).</summary>
+    public string? PasswordPlaceholder => IsNew ? null : Localizer.Get("msg.data.passwordUnchangedWhenEmpty", "Unchanged when left empty");
+
     public bool SavePassword { get => _savePassword; set => SetField(ref _savePassword, value); }
 
     /// <summary>Extra keywords appended to the connection string (<c>TrustServerCertificate=true</c>).</summary>
@@ -1161,6 +1164,248 @@ public sealed class ConnectionFormViewModel : ObservableObject
         return tunnel.Kind == DataTunnel.Ssh
             ? Localizer.Get("msg.data.enterTheSshHost", "Enter the SSH host: user@host, host:port or a name from your SSH config.")
             : Localizer.Get("msg.data.enterTheKubernetesResource", "Enter the Kubernetes resource to forward to, such as svc/postgres or pod/db-0 (and a context and namespace without spaces).");
+    }
+
+    /// <summary>
+    /// Shows a stored connection string (without its password) in the form: in the fields when they make the same
+    /// connection again (its server, port, database and user in theirs, every other keyword kept as it is written in
+    /// <see cref="Options"/>), otherwise as the connection string. Call after setting <see cref="Engine"/>.
+    /// </summary>
+    public void LoadConnectionString(string connectionString)
+    {
+        ConnectionString = connectionString;
+        var fields = ReadFields(_engine, connectionString);
+        UseConnectionString = fields is null;
+        if (fields is not { } f)
+        {
+            return;
+        }
+
+        File = f.File ?? string.Empty;
+        Host = f.Host ?? (IsSqlite ? "localhost" : string.Empty);
+        Port = f.Port ?? string.Empty;
+        Database = f.Database ?? string.Empty;
+        User = f.User ?? string.Empty;
+        Integrated = f.Integrated;
+        Options = f.Options;
+    }
+
+    private readonly record struct ConnectionFields(string? File, string? Host, string? Port, string? Database, string? User, bool Integrated, string Options);
+
+    /// <summary>
+    /// The fields <paramref name="connectionString"/> fills, or null when <see cref="BuildConnectionString"/> couldn't
+    /// write it again: a keyword twice, a password, a value that needs quotes, SQL Server's <c>tcp:</c>, instances and
+    /// LocalDB, several hosts or a socket, or a server database without a user (or Windows authentication).
+    /// </summary>
+    private static ConnectionFields? ReadFields(string engine, string connectionString)
+    {
+        if (Segments(connectionString) is not { } segments)
+        {
+            return null;
+        }
+
+        string[] host, port, database, user, integrated, file;
+        switch (engine)
+        {
+            case DataEngines.Sqlite:
+                (file, host, port, database, user, integrated) = (["data source", "datasource", "filename"], [], [], [], [], []);
+                break;
+            case DataEngines.SqlServer:
+                (file, host, port, database, user, integrated) = ([], ["server", "data source", "address", "addr", "network address"], [], ["database", "initial catalog"], ["user id", "uid", "user"], ["integrated security", "trusted_connection"]);
+                break;
+            case DataEngines.PostgreSql:
+                (file, host, port, database, user, integrated) = ([], ["host", "server"], ["port"], ["database", "db"], ["username", "user name", "user id", "userid", "user"], []);
+                break;
+            default:
+                (file, host, port, database, user, integrated) = ([], ["server", "host", "data source", "datasource", "address", "addr", "network address"], ["port"], ["database", "initial catalog"], ["user id", "userid", "uid", "username", "user name", "user"], []);
+                break;
+        }
+
+        string[] password = ["password", "pwd"];
+        var values = new Dictionary<string[], string>();
+        var options = new List<string>();
+        foreach (var (key, value, text) in segments)
+        {
+            if (password.Contains(key))
+            {
+                return null;
+            }
+
+            if (new[] { file, host, port, database, user, integrated }.FirstOrDefault(names => names.Contains(key)) is not { } field)
+            {
+                options.Add(text);
+                continue;
+            }
+
+            // A value the form would write without quotes, and once.
+            if (value.Length == 0 || value.IndexOfAny([';', '\'', '"']) >= 0 || value.Trim() != value || !values.TryAdd(field, value))
+            {
+                return null;
+            }
+        }
+
+        var server = values.GetValueOrDefault(host);
+        var serverPort = values.GetValueOrDefault(port);
+        var isIntegrated = false;
+        if (values.GetValueOrDefault(integrated) is { } trusted)
+        {
+            switch (trusted.ToLowerInvariant())
+            {
+                case "true" or "yes" or "sspi":
+                    isIntegrated = true;
+                    break;
+                case "false" or "no":
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        if (engine == DataEngines.Sqlite)
+        {
+            return values.GetValueOrDefault(file) is { } path ? new ConnectionFields(path, null, null, null, null, false, string.Join(';', options)) : null;
+        }
+
+        if (engine == DataEngines.SqlServer && server is not null)
+        {
+            // server,port; never tcp:, np:, an instance or LocalDB, which the fields don't write.
+            if (server.Contains(':', StringComparison.Ordinal) || server.Contains('\\', StringComparison.Ordinal) || server.StartsWith('(') || server.Count(c => c == ',') > 1)
+            {
+                return null;
+            }
+
+            if (server.IndexOf(',', StringComparison.Ordinal) is var comma and >= 0)
+            {
+                (server, serverPort) = (server[..comma].Trim(), server[(comma + 1)..].Trim());
+            }
+        }
+        else if (server is not null && (server.IndexOfAny([',', '/', ':']) >= 0))
+        {
+            // Several hosts, a socket, or host:port in the host.
+            return null;
+        }
+
+        var userName = values.GetValueOrDefault(user);
+        if (server is null || (isIntegrated ? userName is not null : userName is null))
+        {
+            return null;
+        }
+
+        return new ConnectionFields(null, server, serverPort, values.GetValueOrDefault(database), userName, isIntegrated, string.Join(';', options));
+    }
+
+    /// <summary>
+    /// A connection string's <c>key=value</c> pairs as ADO.NET reads them (<c>==</c> in a key, values in single or
+    /// double quotes with the quote doubled inside), each with its key in lower case and its text as written; null
+    /// when it can't be read.
+    /// </summary>
+    private static List<(string Key, string Value, string Text)>? Segments(string connectionString)
+    {
+        var segments = new List<(string, string, string)>();
+        var s = connectionString;
+        var i = 0;
+        while (true)
+        {
+            while (i < s.Length && (char.IsWhiteSpace(s[i]) || s[i] == ';'))
+            {
+                i++;
+            }
+
+            if (i >= s.Length)
+            {
+                return segments;
+            }
+
+            var start = i;
+            var key = new System.Text.StringBuilder();
+            while (true)
+            {
+                if (i >= s.Length)
+                {
+                    return null;
+                }
+
+                if (s[i] == '=')
+                {
+                    if (i + 1 < s.Length && s[i + 1] == '=')
+                    {
+                        key.Append('=');
+                        i += 2;
+                        continue;
+                    }
+
+                    i++;
+                    break;
+                }
+
+                key.Append(s[i++]);
+            }
+
+            while (i < s.Length && s[i] != ';' && char.IsWhiteSpace(s[i]))
+            {
+                i++;
+            }
+
+            string value;
+            if (i < s.Length && s[i] is '\'' or '"')
+            {
+                var quote = s[i++];
+                var quoted = new System.Text.StringBuilder();
+                while (true)
+                {
+                    if (i >= s.Length)
+                    {
+                        return null;
+                    }
+
+                    if (s[i] == quote)
+                    {
+                        if (i + 1 < s.Length && s[i + 1] == quote)
+                        {
+                            quoted.Append(quote);
+                            i += 2;
+                            continue;
+                        }
+
+                        i++;
+                        break;
+                    }
+
+                    quoted.Append(s[i++]);
+                }
+
+                while (i < s.Length && char.IsWhiteSpace(s[i]))
+                {
+                    i++;
+                }
+
+                if (i < s.Length && s[i] != ';')
+                {
+                    return null;
+                }
+
+                // Quotes kept: the form writes no quotes, so a quoted value in a field is refused by its quote.
+                value = quote + quoted.ToString() + quote;
+            }
+            else
+            {
+                var valueStart = i;
+                while (i < s.Length && s[i] != ';')
+                {
+                    i++;
+                }
+
+                value = s[valueStart..i].Trim();
+            }
+
+            var name = string.Join(' ', key.ToString().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
+            if (name.Length == 0)
+            {
+                return null;
+            }
+
+            segments.Add((name, value, s[start..i].Trim()));
+        }
     }
 
     public bool IsBusy { get => _isBusy; set => SetField(ref _isBusy, value); }

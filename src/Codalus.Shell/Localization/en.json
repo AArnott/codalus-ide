@@ -3387,6 +3387,7 @@
   "msg.data.nothingToRun": "There is nothing to run.",
   "msg.data.openASqlFileFirst": "Open a .sql file (or New Query) first.",
   "msg.data.openASqlFileToRunSql": "Open a .sql file (or New Query) to run SQL.",
+  "msg.data.passwordUnchangedWhenEmpty": "Unchanged when left empty",
   "msg.data.pickAServiceOrPod": "The service or pod to forward to",
   "msg.data.planActualRows": "actual {0}",
   "msg.data.planEstimatedRows": "est. {0} rows",

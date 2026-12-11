@@ -409,8 +409,7 @@ public sealed partial class ShellHost
         {
             form.Engine = existing.Engine;
             form.Name = existing.Name;
-            form.UseConnectionString = true;
-            form.ConnectionString = existing.ConnectionString;
+            form.LoadConnectionString(existing.ConnectionString);
             form.SavePassword = existing.SavePassword;
             form.SetTunnel(existing.Tunnel);
         }
@@ -515,8 +514,7 @@ public sealed partial class ShellHost
         var (connectionString, password) = DataService.SplitPassword(connection.ConnectionString);
         form.Engine = connection.Engine;
         form.Name = connection.Name;
-        form.UseConnectionString = true;
-        form.ConnectionString = connectionString;
+        form.LoadConnectionString(connectionString);
         form.Password = password ?? string.Empty;
     }
 

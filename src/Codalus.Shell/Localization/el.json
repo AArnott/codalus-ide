@@ -3387,6 +3387,7 @@
   "msg.data.nothingToRun": "Δεν υπάρχει τίποτα για εκτέλεση.",
   "msg.data.openASqlFileFirst": "Ανοίξτε πρώτα ένα αρχείο .sql (ή Νέο ερώτημα).",
   "msg.data.openASqlFileToRunSql": "Ανοίξτε ένα αρχείο .sql (ή Νέο ερώτημα) για να εκτελέσετε SQL.",
+  "msg.data.passwordUnchangedWhenEmpty": "Αμετάβλητος αν μείνει κενός",
   "msg.data.pickAServiceOrPod": "Η υπηρεσία ή το pod προς το οποίο γίνεται η προώθηση",
   "msg.data.planActualRows": "πραγματικές {0}",
   "msg.data.planEstimatedRows": "εκτιμ. {0} γραμμές",
