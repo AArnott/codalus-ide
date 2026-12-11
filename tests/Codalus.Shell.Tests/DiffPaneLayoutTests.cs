@@ -217,4 +217,82 @@ public sealed class DiffPaneLayoutTests
         Assert.Equal(120, oldSide.TextArea.TextView.ScrollOffset.Y, 3);
         Assert.Equal(120, oldScroll.Offset.Y, 3);
     }
+
+    /// <summary>
+    /// A side scrolled right past where the other side can go stays there when the other side stops shorter still:
+    /// its long lines scroll out of view (a text view is as wide as the lines it shows) or its pane gets wider. The
+    /// other side stopping at its last column brought this side back with it, to its first column when it had no
+    /// long line left in view, so the side with the longer lines couldn't be scrolled to see their ends.
+    /// </summary>
+    [AvaloniaTheory]
+    [InlineData("scroll down")]
+    [InlineData("wider window")]
+    public async Task A_side_stays_right_when_the_other_side_stops_short(string then)
+    {
+        // The old side's long line is row 5; the new side has one there and one further down.
+        var original = string.Concat(Enumerable.Range(1, 40).Select(i => $"line {i} {new string('o', i == 5 ? 60 : 0)}\n"));
+        var changed = string.Concat(Enumerable.Range(1, 40).Select(i => $"line {i} {new string('x', i is 5 or 35 ? 200 : 0)}\n"));
+        var (f, _, file) = await DiffDocumentTests.RepositoryAsync(original);
+        await using var fixture = f;
+        f.Window.Width = 1500;
+        await File.WriteAllTextAsync(file, changed, TestContext.Current.CancellationToken);
+        await f.Shell.Git.RefreshAsync(TestContext.Current.CancellationToken);
+        var document = await f.Shell.OpenDiffAsync(file, staged: false);
+        Assert.NotNull(document);
+        var vm = document.ViewModel;
+        await ShellFixture.PumpUntil(() => f.Window.GetVisualDescendants().OfType<DiffView>().Any() && vm.State == DiffState.Lines);
+        var view = f.Window.GetVisualDescendants().OfType<DiffView>().Single();
+        var oldSide = view.EditorOf(DiffPaneSide.Old);
+        var newSide = view.EditorOf(DiffPaneSide.New);
+        var scroll = newSide.GetVisualDescendants().OfType<ScrollViewer>().First();
+        var oldScroll = oldSide.GetVisualDescendants().OfType<ScrollViewer>().First();
+        await ShellFixture.PumpUntil(() =>
+        {
+            ShellFixture.RenderFrame(f.Window);
+            return scroll.Extent.Width > scroll.Viewport.Width + 300 && oldScroll.Extent.Width > oldScroll.Viewport.Width;
+        });
+
+        // Drag the new side's thumb right, past the old side's last column: the old side stops there.
+        var bar = scroll.GetVisualDescendants().OfType<ScrollBar>().Single(b => b.Orientation == Orientation.Horizontal);
+        var thumb = bar.GetVisualDescendants().OfType<Thumb>().Single();
+        var start = thumb.TranslatePoint(new Point(thumb.Bounds.Width / 2, thumb.Bounds.Height / 2), f.Window)!.Value;
+        f.Window.MouseDown(start, MouseButton.Left);
+        for (var step = 1; step <= 10; step++)
+        {
+            f.Window.MouseMove(start + new Point(step * 10, 0));
+            ShellFixture.RenderFrame(f.Window);
+        }
+
+        f.Window.MouseUp(start + new Point(100, 0), MouseButton.Left);
+        var dragged = newSide.TextArea.TextView.ScrollOffset.X;
+        var oldLast = oldScroll.Extent.Width - oldScroll.Viewport.Width;
+        Assert.True(oldLast > 0 && dragged > oldLast + 100, $"The drag scrolled the new side to {dragged}; the old side's last column is at {oldLast}.");
+        Assert.Equal(oldLast, oldSide.TextArea.TextView.ScrollOffset.X, 3);
+
+        if (then == "scroll down")
+        {
+            // Row 5 leaves both sides' view, row 35 comes in: the old side has no long line left, the new side has one.
+            scroll.Offset = new Vector(scroll.Offset.X, 600);
+        }
+        else
+        {
+            f.Window.Width = 1800;
+        }
+
+        for (var frame = 0; frame < 5; frame++)
+        {
+            ShellFixture.RenderFrame(f.Window);
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+
+        Assert.True(oldSide.TextArea.TextView.ScrollOffset.X < oldLast, $"{then}: the old side is at {oldSide.TextArea.TextView.ScrollOffset.X}, its last column was {oldLast}.");
+        Assert.Equal(dragged, newSide.TextArea.TextView.ScrollOffset.X, 3);
+        Assert.Equal(dragged, scroll.Offset.X, 3);
+        Assert.Equal(dragged, bar.Value, 3);
+
+        // Scrolled back left, the old side follows as far as it can go.
+        scroll.Offset = new Vector(10, scroll.Offset.Y);
+        ShellFixture.RenderFrame(f.Window);
+        Assert.Equal(Math.Clamp(oldScroll.Extent.Width - oldScroll.Viewport.Width, 0, 10), oldSide.TextArea.TextView.ScrollOffset.X, 3);
+    }
 }
