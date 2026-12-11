@@ -137,6 +137,8 @@ internal static partial class BuiltIns
             Setting(EditorOptions.HighlightCurrentLineKey, "true", SettingType.Boolean, "Highlight Current Line", "Highlight the line with the caret.", 10),
             Setting(EditorOptions.FormatOnTypeKey, "true", SettingType.Boolean, "Format on Type", "Format the statement or block after typing ; or }.", 11),
             Setting(EditorOptions.CommitOnSpaceKey, "true", SettingType.Boolean, "Completion: Commit on Space", "Typing a space commits the completion list's selected item, as ( . ; and the other commit characters do. Off: Space just types a space.", 11),
+            Setting(EditorOptions.SnippetSuggestionsKey, "\"bottom\"", SettingType.String, "Completion: Snippets", "Whether the completion list offers snippets, after the language service's items. It never offers them in comments and strings. Insert Snippet and Surround With offer them either way; turn single snippets off in the Code Snippets Manager.", 11) with { Enum = [EditorOptions.SnippetSuggestionsBottom, EditorOptions.SnippetSuggestionsNone], EnumDescriptions = ["After the language service's items", "Never"] },
+            Setting(ShellHost.DisabledSnippetsSetting, "[]", SettingType.StringArray, "Turned-Off Snippets", "Snippets that are never offered, as language/name (\"csharp/exception\"; \"*/name\" for a snippet of every language). The Code Snippets Manager's check boxes change it.", 11),
             SettingDescriptor.Create(ShellHost.XmlSchemasSetting, "{}", SettingType.Object, ContributionSource.Shell) with
             {
                 Title = "XML Schemas",
@@ -202,6 +204,14 @@ internal static partial class BuiltIns
                 Enum = ["openDocuments", "currentProject", "solution"],
                 EnumDescriptions = ["Open documents", "Current project", "Entire solution"],
             },
+            SettingDescriptor.Create(ShellHost.MessagesLanguageSetting, "\"display\"", SettingType.String, shell) with
+            {
+                Title = "Compiler Messages Language",
+                Category = "Language Services",
+                Description = "The language of compiler and analyzer messages, code fixes, refactorings and the language services' hovers: the display language, or English. Builds' compiler errors follow it too. Roslyn has no Greek, so its messages stay in English there.",
+                Enum = ["display", "en"],
+                EnumDescriptions = ["Display language", "English"],
+            },
             SettingDescriptor.Create(ViewModels.SolutionExplorerViewModel.ShowMembersSetting, "true", SettingType.Boolean, shell) with
             {
                 Title = "Show Members Under Files",
@@ -263,7 +273,8 @@ internal static partial class BuiltIns
         CommandHandler OnEditorAsync(Func<CodeEditorController, Task> action) => Ui(() =>
             shell.ActiveEditor?.Controller is { } controller ? action(controller) : Task.CompletedTask);
 
-        const string Editor = "activeDocumentKind == textFile";
+        // A diff side the user types in is an editor too (ADR 0008): its commands act on the pane the caret is in.
+        const string Editor = "activeDocumentKind == textFile || diffEditorFocus";
         Add("editor.action.triggerSuggest", "Trigger Suggest", "Editor", OnEditor(c => c.ShowCompletion()), Editor);
         Add("editor.action.triggerParameterHints", "Parameter Info", "Editor", OnEditor(c => c.ShowSignatureHelp()), Editor);
         Add("editor.action.showHover", "Quick Info", "Editor", OnEditor(c => c.ShowQuickInfoAtCaret()), Editor);

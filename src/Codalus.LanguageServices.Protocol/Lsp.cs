@@ -301,6 +301,14 @@ public sealed record CompletionItemDefaults(Range? EditRange);
 public sealed record CompletionList(bool IsIncomplete, CompletionItem[] Items)
 {
     public CompletionItemDefaults? ItemDefaults { get; init; }
+
+    /// <summary>
+    /// Extension (<c>codalusInCommentOrString</c>): whether the position is in a comment, a documentation comment or a
+    /// string's text (not an interpolation's code), from the syntax. The editor offers no snippets there. Null when the
+    /// server doesn't say (other servers, other languages): the editor then asks the grammar.
+    /// </summary>
+    [JsonPropertyName("codalusInCommentOrString")]
+    public bool? InCommentOrString { get; init; }
 }
 
 // ------------------------------------------------------------------ hover, signature help
@@ -522,6 +530,17 @@ public static class CodeActionKind
 {
     public const string QuickFix = "quickfix";
     public const string Refactor = "refactor";
+
+    /// <summary>
+    /// A quick fix that suppresses or configures a diagnostic rather than fixing it (#pragma, the rule's severity in
+    /// .editorconfig): the C# service's, so the shell tells them from fixes without reading their titles, which are
+    /// translated (#688).
+    /// </summary>
+    public const string Configure = "quickfix.configure";
+
+    /// <summary>Whether <paramref name="kind"/> is a quick fix: <see cref="QuickFix"/> or one of its kinds (<c>quickfix.…</c>, LSP's hierarchy).</summary>
+    public static bool IsQuickFix(string? kind) =>
+        kind is not null && kind.StartsWith(QuickFix, StringComparison.Ordinal) && (kind.Length == QuickFix.Length || kind[QuickFix.Length] == '.');
 }
 
 public sealed record CodeActionContext(Diagnostic[] Diagnostics, string[]? Only);

@@ -2,7 +2,11 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
+#if CODALUS_LOCALIZATION_INTERNAL
+namespace Codalus.Workbench.Localization.Internal;
+#else
 namespace Codalus.Workbench.Localization;
+#endif
 
 /// <summary>
 /// The UI's strings by key (M23b) in one display language: JSON catalogues of <c>"key": "text"</c>, English
@@ -11,7 +15,16 @@ namespace Codalus.Workbench.Localization;
 /// text visible: <see cref="Localizer.PseudoLocale"/> accents and pads every string, and
 /// <see cref="Localizer.PseudoMirroredLocale"/> also lays the UI out right to left.
 /// </summary>
+/// <remarks>
+/// The language hosts (codalus-lshost, codalus-markuphost) compile this file in as an internal copy
+/// (CODALUS_LOCALIZATION_INTERNAL, in Codalus.Workbench.Localization.Internal so that code seeing both never finds two),
+/// as Codalus.Rpc does <c>ProcessTree</c>: they translate their own text from catalogues of their own (#688).
+/// </remarks>
+#if CODALUS_LOCALIZATION_INTERNAL
+internal sealed class LocalizationCatalog
+#else
 public sealed class LocalizationCatalog
+#endif
 {
     private static readonly string[] s_rightToLeft = ["ar", "fa", "he", "ur", "ps", "yi", "dv", "ug"];
 
@@ -119,9 +132,14 @@ public sealed class LocalizationCatalog
 
 /// <summary>
 /// The process's display language (M23b): <see cref="Load"/> sets it once at startup, before anything registers its
-/// titles; a change applies at the next start.
+/// titles; a change applies at the next start. A language host loads it again when the language of code messages
+/// changes (#688): its text is made per request.
 /// </summary>
+#if CODALUS_LOCALIZATION_INTERNAL
+internal static class Localizer
+#else
 public static class Localizer
+#endif
 {
     public const string PseudoLocale = "qps-ploc";
     public const string PseudoMirroredLocale = "qps-plocm";

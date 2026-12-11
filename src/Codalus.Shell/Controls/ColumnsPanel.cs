@@ -4,19 +4,24 @@ using Avalonia.Controls;
 namespace Codalus.Shell.Controls;
 
 /// <summary>
-/// A row of columns whose widths are shared by every row and the header (the References window, 0.6): set
-/// <see cref="WidthsProperty"/> once on the list and each row's panel inherits it. The first column takes the width the
-/// others leave (down to <see cref="MinFirstWidth"/>); the others are the widths given, in pixels, so dragging a
-/// header's splitter resizes a column in every row at once. A child sits in <see cref="ColumnProperty"/> and spans
+/// A row of columns whose widths are shared by every row and the header (the References window, 0.6; every table since
+/// 1.4 through <see cref="TableHeader"/>): set <see cref="WidthsProperty"/> once on the list and each row's panel inherits
+/// it. The fill column, the one whose width is <see cref="double.NaN"/> (else the first), takes the width the others
+/// leave (down to <see cref="MinFirstWidth"/>); the others are the widths given, in pixels, so dragging a header's
+/// splitter resizes a column in every row at once. A child sits in <see cref="ColumnProperty"/> and spans
 /// <see cref="ColumnSpanProperty"/> columns.
 /// </summary>
 public sealed class ColumnsPanel : Panel
 {
-    /// <summary>The narrowest the first column gets.</summary>
+    /// <summary>The narrowest the fill column gets.</summary>
     public const double MinFirstWidth = 120;
 
     public static readonly AttachedProperty<IReadOnlyList<double>?> WidthsProperty =
         AvaloniaProperty.RegisterAttached<ColumnsPanel, Control, IReadOnlyList<double>?>("Widths", inherits: true);
+
+    /// <summary>The columns that keep their width when a row is too narrow for them all (an icon's, a check box's).</summary>
+    public static readonly AttachedProperty<IReadOnlyList<bool>?> FixedProperty =
+        AvaloniaProperty.RegisterAttached<ColumnsPanel, Control, IReadOnlyList<bool>?>("Fixed", inherits: true);
 
     public static readonly AttachedProperty<int> ColumnProperty =
         AvaloniaProperty.RegisterAttached<ColumnsPanel, Control, int>("Column");
@@ -26,13 +31,17 @@ public sealed class ColumnsPanel : Panel
 
     static ColumnsPanel()
     {
-        AffectsMeasure<ColumnsPanel>(WidthsProperty);
+        AffectsMeasure<ColumnsPanel>(WidthsProperty, FixedProperty);
         AffectsParentMeasure<ColumnsPanel>(ColumnProperty, ColumnSpanProperty);
     }
 
     public static IReadOnlyList<double>? GetWidths(Control control) => control.GetValue(WidthsProperty);
 
     public static void SetWidths(Control control, IReadOnlyList<double>? value) => control.SetValue(WidthsProperty, value);
+
+    public static IReadOnlyList<bool>? GetFixed(Control control) => control.GetValue(FixedProperty);
+
+    public static void SetFixed(Control control, IReadOnlyList<bool>? value) => control.SetValue(FixedProperty, value);
 
     public static int GetColumn(Control control) => control.GetValue(ColumnProperty);
 
@@ -42,26 +51,63 @@ public sealed class ColumnsPanel : Panel
 
     public static void SetColumnSpan(Control control, int value) => control.SetValue(ColumnSpanProperty, value);
 
-    /// <summary>The columns' left edges and widths for a row <paramref name="width"/> wide.</summary>
-    public static (double Left, double Width)[] Layout(IReadOnlyList<double> widths, double width)
+    /// <summary>The column that takes the width the others leave: the first whose width is NaN, else the first.</summary>
+    public static int FillColumn(IReadOnlyList<double> widths)
+    {
+        for (var i = 0; i < widths.Count; i++)
+        {
+            if (double.IsNaN(widths[i]))
+            {
+                return i;
+            }
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// The columns' left edges and widths for a row <paramref name="width"/> wide; the <paramref name="fixedColumns"/>
+    /// keep their widths when the others shrink.
+    /// </summary>
+    public static (double Left, double Width)[] Layout(IReadOnlyList<double> widths, double width, IReadOnlyList<bool>? fixedColumns = null)
     {
         var columns = new (double Left, double Width)[widths.Count];
-        var others = widths.Skip(1).Sum();
-        var first = double.IsInfinity(width) ? Math.Max(MinFirstWidth, widths.Count > 0 ? widths[0] : 0) : Math.Max(MinFirstWidth, width - others);
+        var fill = FillColumn(widths);
+        bool IsFixed(int i) => fixedColumns is not null && i < fixedColumns.Count && fixedColumns[i];
+        var others = 0.0;
+        var fixedWidth = 0.0;
+        for (var i = 0; i < widths.Count; i++)
+        {
+            if (i != fill && !double.IsNaN(widths[i]))
+            {
+                if (IsFixed(i))
+                {
+                    fixedWidth += widths[i];
+                }
+                else
+                {
+                    others += widths[i];
+                }
+            }
+        }
 
-        // Too narrow for every column: the first keeps its minimum (or 40% of a row narrower still) and the others share
-        // the rest in proportion, as the classic IDE squeezes its columns, so none runs past the row's edge.
+        var own = widths.Count > 0 && !double.IsNaN(widths[fill]) ? widths[fill] : 0;
+        var first = double.IsInfinity(width) ? Math.Max(MinFirstWidth, own) : Math.Max(MinFirstWidth, width - others - fixedWidth);
+
+        // Too narrow for every column: the fill column keeps its minimum (or 40% of a row narrower still), the fixed ones
+        // their widths, and the others share the rest in proportion, as the classic IDE squeezes its columns, so none
+        // runs past the row's edge.
         var scale = 1.0;
-        if (!double.IsInfinity(width) && first + others > width)
+        if (!double.IsInfinity(width) && first + others + fixedWidth > width)
         {
             first = Math.Min(MinFirstWidth, width * 0.4);
-            scale = others > 0 ? Math.Max(0, width - first) / others : 0;
+            scale = others > 0 ? Math.Max(0, width - first - fixedWidth) / others : 0;
         }
 
         var left = 0.0;
         for (var i = 0; i < widths.Count; i++)
         {
-            columns[i] = (left, i == 0 ? first : widths[i] * scale);
+            columns[i] = (left, i == fill ? first : double.IsNaN(widths[i]) ? 0 : IsFixed(i) ? widths[i] : widths[i] * scale);
             left += columns[i].Width;
         }
 
@@ -70,7 +116,7 @@ public sealed class ColumnsPanel : Panel
 
     protected override Size MeasureOverride(Size availableSize)
     {
-        var columns = Layout(GetWidths(this) ?? [availableSize.Width], availableSize.Width);
+        var columns = Layout(GetWidths(this) ?? [availableSize.Width], availableSize.Width, GetFixed(this));
         var height = 0.0;
         foreach (var child in Children)
         {
@@ -85,7 +131,7 @@ public sealed class ColumnsPanel : Panel
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        var columns = Layout(GetWidths(this) ?? [finalSize.Width], finalSize.Width);
+        var columns = Layout(GetWidths(this) ?? [finalSize.Width], finalSize.Width, GetFixed(this));
         foreach (var child in Children)
         {
             var (left, width) = Cell(columns, child);

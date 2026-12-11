@@ -1,8 +1,10 @@
 using System.Collections.Immutable;
+using System.Resources;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Completion;
 using Microsoft.CodeAnalysis.Tags;
@@ -12,6 +14,8 @@ using LspCompletionItem = Codalus.LanguageServices.Protocol.CompletionItem;
 using LspCompletionList = Codalus.LanguageServices.Protocol.CompletionList;
 using CompletionContext = Codalus.LanguageServices.Protocol.CompletionContext;
 using CompletionTriggerKind = Codalus.LanguageServices.Protocol.CompletionTriggerKind;
+using CSharpKind = Microsoft.CodeAnalysis.CSharp.SyntaxKind;
+using VisualBasicKind = Microsoft.CodeAnalysis.VisualBasic.SyntaxKind;
 
 namespace Codalus.LanguageServices.Host.Features;
 
@@ -107,7 +111,77 @@ internal sealed class CompletionFeature
 
     public static CompletionOptions Options => new(TriggerCharacters: [".", " ", "<", "#", "(", "[", ",", "\"", ":", "~", "@", "$"], AllCommitCharacters: s_commitCharacters, ResolveProvider: true);
 
+    /// <summary>The list at a position, saying whether it's in a comment or a string (<see cref="InCommentOrStringAsync"/>).</summary>
     public async Task<LspCompletionList> CompleteAsync(Document document, int position, CompletionContext? context, CancellationToken cancellationToken)
+    {
+        var list = await CompleteCoreAsync(document, position, context, cancellationToken).ConfigureAwait(false);
+        return list with { InCommentOrString = await InCommentOrStringAsync(document, position, cancellationToken).ConfigureAwait(false) };
+    }
+
+    /// <summary>
+    /// Whether the word before <paramref name="position"/> is in a comment, a documentation comment or a string's text
+    /// (not an interpolation's code), from the syntax alone: the editor offers no snippets there (#692). Null for
+    /// languages other than C# and Visual Basic.
+    /// </summary>
+    internal static async Task<bool?> InCommentOrStringAsync(Document document, int position, CancellationToken cancellationToken)
+    {
+        if (document.Project.Language is not (LanguageNames.CSharp or LanguageNames.VisualBasic)
+            || await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false) is not { } root)
+        {
+            return null;
+        }
+
+        return InCommentOrString(root, position);
+    }
+
+    /// <inheritdoc cref="InCommentOrStringAsync"/>
+    internal static bool InCommentOrString(SyntaxNode root, int position)
+    {
+        // The character before the caret: the typed word's last, or what comes before an empty word.
+        var at = position - 1;
+        if (at < 0 || at >= root.FullSpan.End)
+        {
+            return false;
+        }
+
+        if (root.FindTrivia(at) is var trivia && trivia.Span.Contains(at) && IsComment(trivia))
+        {
+            return true;
+        }
+
+        var token = root.FindToken(at);
+        if (!token.Span.Contains(at) || !IsStringText(token))
+        {
+            return false;
+        }
+
+        // Right after a string's closing quote is outside it.
+        var text = token.Text;
+        var closed = token.Span.Length >= 2 && at == token.Span.End - 1 && text[^1] is '"' or '\''
+            && !IsStringStart(token);
+        return !closed;
+    }
+
+    private static bool IsComment(SyntaxTrivia trivia) => trivia.Language == LanguageNames.CSharp
+        ? (CSharpKind)trivia.RawKind is CSharpKind.SingleLineCommentTrivia or CSharpKind.MultiLineCommentTrivia
+            or CSharpKind.SingleLineDocumentationCommentTrivia or CSharpKind.MultiLineDocumentationCommentTrivia
+        : (VisualBasicKind)trivia.RawKind is VisualBasicKind.CommentTrivia or VisualBasicKind.DocumentationCommentTrivia;
+
+    private static bool IsStringText(SyntaxToken token) => IsStringStart(token) || (token.Language == LanguageNames.CSharp
+        ? (CSharpKind)token.RawKind is CSharpKind.StringLiteralToken or CSharpKind.Utf8StringLiteralToken or CSharpKind.CharacterLiteralToken
+            or CSharpKind.SingleLineRawStringLiteralToken or CSharpKind.MultiLineRawStringLiteralToken
+            or CSharpKind.Utf8SingleLineRawStringLiteralToken or CSharpKind.Utf8MultiLineRawStringLiteralToken
+            or CSharpKind.InterpolatedStringTextToken
+        : (VisualBasicKind)token.RawKind is VisualBasicKind.StringLiteralToken or VisualBasicKind.CharacterLiteralToken
+            or VisualBasicKind.InterpolatedStringTextToken);
+
+    /// <summary>An interpolated string's opening (<c>$"</c>, <c>$@"</c>, <c>$"""</c>): what follows is the string's text.</summary>
+    private static bool IsStringStart(SyntaxToken token) => token.Language == LanguageNames.CSharp
+        ? (CSharpKind)token.RawKind is CSharpKind.InterpolatedStringStartToken or CSharpKind.InterpolatedVerbatimStringStartToken
+            or CSharpKind.InterpolatedSingleLineRawStringStartToken or CSharpKind.InterpolatedMultiLineRawStringStartToken
+        : (VisualBasicKind)token.RawKind is VisualBasicKind.DollarSignDoubleQuoteToken;
+
+    private async Task<LspCompletionList> CompleteCoreAsync(Document document, int position, CompletionContext? context, CancellationToken cancellationToken)
     {
         var service = CompletionService.GetService(document);
         if (service is null)
@@ -306,6 +380,52 @@ internal sealed class CompletionFeature
         };
     }
 
+    private static readonly ResourceManager s_featuresResources = new("Microsoft.CodeAnalysis.FeaturesResources", typeof(CompletionService).Assembly);
+    private static readonly ResourceManager s_workspacesResources = new("Microsoft.CodeAnalysis.WorkspacesResources", typeof(Workspace).Assembly);
+
+    /// <summary>
+    /// The section a heading Roslyn wrote starts: its own resources' heading in the language of messages (#688: Roslyn
+    /// writes them in it), or the English one.
+    /// </summary>
+    internal static string HeadingKind(string heading)
+    {
+        foreach (var (name, english, kind) in s_headings)
+        {
+            if (heading == english || heading == Roslyn(s_featuresResources, name) || heading == Roslyn(s_workspacesResources, name))
+            {
+                return kind;
+            }
+        }
+
+        return DescriptionSectionKinds.Other;
+
+        static string? Roslyn(ResourceManager resources, string? name)
+        {
+            if (name is null)
+            {
+                return null;
+            }
+
+            try
+            {
+                return resources.GetString(name, HostLocalization.Culture);
+            }
+            catch (MissingManifestResourceException)
+            {
+                return null;
+            }
+        }
+    }
+
+    private static readonly (string? Resource, string English, string Kind)[] s_headings =
+    [
+        ("Returns_colon", "Returns:", DescriptionSectionKinds.Returns),
+        ("Value_colon", "Value:", DescriptionSectionKinds.Value),
+        ("Exceptions_colon", "Exceptions:", DescriptionSectionKinds.Exceptions),
+        ("Remarks_colon", "Remarks:", DescriptionSectionKinds.Remarks),
+        (null, "Usage:", DescriptionSectionKinds.Usage),
+    ];
+
     /// <summary>
     /// A completion description (the signature and its overload count on the first line, then the documentation's
     /// paragraphs, some under a heading such as "Exceptions:") as classified text.
@@ -327,15 +447,7 @@ internal sealed class CompletionFeature
             var heading = string.Concat(paragraph[0].Select(r => r.Text)).Trim();
             if (paragraph.Count > 1 && paragraph[0].All(r => r.Kind == ClassifiedRun.PlainText) && heading.EndsWith(':'))
             {
-                kind = heading switch
-                {
-                    "Returns:" => DescriptionSectionKinds.Returns,
-                    "Value:" => DescriptionSectionKinds.Value,
-                    "Exceptions:" => DescriptionSectionKinds.Exceptions,
-                    "Remarks:" => DescriptionSectionKinds.Remarks,
-                    "Usage:" => DescriptionSectionKinds.Usage,
-                    _ => DescriptionSectionKinds.Other,
-                };
+                kind = HeadingKind(heading);
                 if (kind != DescriptionSectionKinds.Other)
                 {
                     paragraph.RemoveAt(0);

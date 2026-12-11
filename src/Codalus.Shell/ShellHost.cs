@@ -119,7 +119,7 @@ public sealed partial class ShellHost : IAsyncDisposable
         Workbench.Context.Set("isDevelopment", options.Development || IsDebugBuild);
         LoadLocalization();
         UseEnvironment();
-        Workbench.Settings.Register([LocaleDescriptor(), .. BuiltIns.Settings(), BuiltIns.RestoreOnOpenSetting(), .. BuiltIns.EditorSettings(), .. BuiltIns.CodeSearchSettings(), .. BuiltIns.BuildSettings(), .. BuiltIns.DebugSettings(), .. BuiltIns.TestingSettings(), .. BuiltIns.PackageSettings(), .. BuiltIns.WebSettings(), .. BuiltIns.UpdateSettings(), .. BuiltIns.DataSettings(), .. BuiltIns.GitSettings(), .. BuiltIns.ContainerSettings(), .. BuiltIns.ProfilingSettings(), .. BuiltIns.RemoteSettings(), .. BuiltIns.FSharpSettings(), .. BuiltIns.WinFormsSettings(), .. BuiltIns.TemplatesSettings(), .. StartPageSettings()]);
+        Workbench.Settings.Register([LocaleDescriptor(), .. BuiltIns.Settings(), BuiltIns.RestoreOnOpenSetting(), .. BuiltIns.EditorSettings(), .. BuiltIns.CodeSearchSettings(), .. BuiltIns.BuildSettings(), .. BuiltIns.DebugSettings(), .. BuiltIns.TestingSettings(), .. BuiltIns.PackageSettings(), .. BuiltIns.WebSettings(), .. BuiltIns.UpdateSettings(), .. BuiltIns.ComponentSettings(), .. BuiltIns.DataSettings(), .. BuiltIns.GitSettings(), .. BuiltIns.ContainerSettings(), .. BuiltIns.ProfilingSettings(), .. BuiltIns.RemoteSettings(), .. BuiltIns.FSharpSettings(), .. BuiltIns.WinFormsSettings(), .. BuiltIns.TemplatesSettings(), .. StartPageSettings()]);
         InitializeTerminalProfiles();
         Theme = new ThemeService(app, Workbench, () => Plugins?.Themes ?? []);
         UiFont = new UiFont(app, Workbench.Settings);
@@ -1124,7 +1124,7 @@ public sealed partial class ShellHost : IAsyncDisposable
             UpdateToolbarHotReload();
         }
 
-        if (e.Affects("languageServices.analysisScope") || e.Affects("navigation.sourceLink") || e.Affects(XmlSchemasSetting))
+        if (e.Affects("languageServices.analysisScope") || e.Affects("navigation.sourceLink") || e.Affects(XmlSchemasSetting) || e.Affects(MessagesLanguageSetting))
         {
             _ = ConfigureLanguagesAsync();
         }
@@ -1155,6 +1155,7 @@ public sealed partial class ShellHost : IAsyncDisposable
 
         CodeSearch.RestoreState(state?.CodeSearch);
         FindState.Restore(state?.Find);
+        Controls.TableStates.Restore(state?.Tables);
         if (state?.MarkdownSplit is { } markdown)
         {
             MarkdownSplit.Set(markdown.Collapsed, markdown.Ratio);
@@ -1165,7 +1166,7 @@ public sealed partial class ShellHost : IAsyncDisposable
     public void SaveState(WindowPlacement? placement)
     {
         WriteJson(Paths.LayoutFile, Layout.Capture(placement), ShellJsonContext.Default.LayoutSnapshot);
-        WriteJson(StateFile, new ShellState { RecentCommands = Workbench.Commands.RecentCommandIds, CodeSearch = CodeSearch.CaptureState(), MarkdownSplit = MarkdownSplit, Find = FindState.Capture() }, ShellJsonContext.Default.ShellState);
+        WriteJson(StateFile, new ShellState { RecentCommands = Workbench.Commands.RecentCommandIds, CodeSearch = CodeSearch.CaptureState(), MarkdownSplit = MarkdownSplit, Find = FindState.Capture(), Tables = Controls.TableStates.Capture() }, ShellJsonContext.Default.ShellState);
         _ = SaveCodeSearchIndex(onlyIfChanged: true); // flushed in DisposeAsync
         SaveEditorSession(); // next to the solution, written in the background (flushed in DisposeAsync)
     }

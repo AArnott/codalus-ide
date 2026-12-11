@@ -1,5 +1,6 @@
 using System.Text;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.QuickInfo;
 
@@ -135,17 +136,17 @@ internal static class HoverFeature
     private static string Overloads(int count) => count switch
     {
         0 => string.Empty,
-        1 => " (+ 1 overload)",
-        _ => FormattableString.Invariant($" (+ {count} overloads)"),
+        1 => " " + Localizer.Get("hover.oneOverload", "(+ 1 overload)"),
+        _ => " " + Localizer.Format("hover.overloads", "(+ {0} overloads)", count),
     };
 
     private static string? Heading(string kind) => kind switch
     {
-        DescriptionSectionKinds.Returns => "Returns:",
-        DescriptionSectionKinds.Value => "Value:",
-        DescriptionSectionKinds.Exceptions => "Exceptions:",
-        DescriptionSectionKinds.Remarks => "Remarks:",
-        DescriptionSectionKinds.Usage => "Usage:",
+        DescriptionSectionKinds.Returns => Localizer.Get("hover.heading.returns", "Returns:"),
+        DescriptionSectionKinds.Value => Localizer.Get("hover.heading.value", "Value:"),
+        DescriptionSectionKinds.Exceptions => Localizer.Get("hover.heading.exceptions", "Exceptions:"),
+        DescriptionSectionKinds.Remarks => Localizer.Get("hover.heading.remarks", "Remarks:"),
+        DescriptionSectionKinds.Usage => Localizer.Get("hover.heading.usage", "Usage:"),
         _ => null,
     };
 }

@@ -36,6 +36,9 @@ public sealed class EditorInsights : IDisposable
     private readonly Func<CodeDocument> _model;
     private readonly Func<LanguageHostClient?> _client;
     private readonly IEditorServices _services;
+
+    /// <summary>Whether this editor shows CodeLens rows at all: a diff pane's side draws the diff's own.</summary>
+    private readonly bool _showLenses;
     private readonly InlineGenerator _generator;
     private readonly IndentGuideRenderer _guides;
     private readonly BracketPairColorizer _brackets;
@@ -44,6 +47,9 @@ public sealed class EditorInsights : IDisposable
     private readonly DispatcherTimer _symbolTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly HashSet<IDisposable> _pending = [];
     private CancellationTokenSource? _symbolCts;
+    /// <summary>Whether CodeLens rows are shown: the option, and not an editor that draws its own (a diff's side).</summary>
+    private bool Lenses => _showLenses && Options.CodeLens;
+
     private TextSegmentCollection<HintSegment> _hints;
     private TextSegmentCollection<LensSegment> _lenses;
     private Dictionary<int, string> _diagnosticsByLine = [];
@@ -79,14 +85,16 @@ public sealed class EditorInsights : IDisposable
     private CancellationTokenSource? _hintCts;
     private CancellationTokenSource? _lensCts;
     private CancellationTokenSource? _runLensCts;
+    private readonly IDisposable _rowsUnderLines;
     private bool _disposed;
 
-    public EditorInsights(TextEditor editor, Func<CodeDocument> model, Func<LanguageHostClient?> client, IEditorServices services)
+    public EditorInsights(TextEditor editor, Func<CodeDocument> model, Func<LanguageHostClient?> client, IEditorServices services, bool lenses = true)
     {
         _editor = editor;
         _model = model;
         _client = client;
         _services = services;
+        _showLenses = lenses;
         var document = editor.Document;
         _hints = new TextSegmentCollection<HintSegment>(document);
         _lenses = new TextSegmentCollection<LensSegment>(document);
@@ -118,6 +126,7 @@ public sealed class EditorInsights : IDisposable
         view.VisualLinesChanged += OnVisualLinesChanged;
         document.Changed += OnDocumentChanged;
         editor.TextArea.AddHandler(InputElement.KeyDownEvent, OnKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        _rowsUnderLines = RowsUnderLines.Attach(editor.TextArea);
         services.Options.PropertyChanged += OnOptionsChanged;
         services.ThemeChanged += OnThemeChanged;
         _reviews = new TextSegmentCollection<ReviewSegment>(document);
@@ -208,7 +217,7 @@ public sealed class EditorInsights : IDisposable
     /// <summary>The CodeLens state, for a test's failure message.</summary>
     internal string DescribeLenses() =>
         $"listed {_lensesListed} (version {_lensVersion} of {Model.Version}), {_lenses.Count} lenses, {_estimates?.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "no"} estimates, "
-        + $"CodeLens {Options.CodeLens}, expected {_services.ExpectsCodeLens(Model)}, language {Model.LanguageId}, "
+        + $"CodeLens {Lenses}, expected {_services.ExpectsCodeLens(Model)}, language {Model.LanguageId}, "
         + $"lines {VisibleLines()} in view ({_editor.TextArea.TextView.Bounds.Height:0} px) of {_editor.Document.LineCount}; "
         + string.Join(", ", _lenses.Select(l => $"line {_editor.Document.GetLineByOffset(l.StartOffset).LineNumber} {l.Lens.Data?.GetRawText()?.Split(',')[^1].Trim('"', ']')}: {(l.Resolved ? $"'{l.Title}'" : l.Title is null ? "unresolved" : $"unresolved, kept '{l.Title}'")}"));
 
@@ -221,7 +230,7 @@ public sealed class EditorInsights : IDisposable
     private void EstimateLenses()
     {
         var had = ClearEstimates();
-        if (_lensesListed || !Options.CodeLens || !_services.ExpectsCodeLens(Model))
+        if (_lensesListed || !Lenses || !_services.ExpectsCodeLens(Model))
         {
             if (had)
             {
@@ -309,12 +318,12 @@ public sealed class EditorInsights : IDisposable
     internal IReadOnlyList<string> ExtraLenses(int line)
     {
         var parts = new List<string>();
-        if (Options.CodeLens && Options.TestCodeLens && _testLenses.TryGetValue(line, out var test))
+        if (Lenses && Options.TestCodeLens && _testLenses.TryGetValue(line, out var test))
         {
             parts.Add(test);
         }
 
-        if (Options.CodeLens && Options.GitCodeLens && _gitLenses.TryGetValue(line, out var git))
+        if (Lenses && Options.GitCodeLens && _gitLenses.TryGetValue(line, out var git))
         {
             parts.Add(git);
         }
@@ -391,7 +400,7 @@ public sealed class EditorInsights : IDisposable
         var uri = DocumentUris.FromPath(Model.Path);
         _testLensVersion = _services.Tests.DocumentVersion(uri);
         TestLensUpdates++;
-        var lenses = !(Options.CodeLens && Options.TestCodeLens) ? new Dictionary<int, string>() : _services.Tests.InDocument(uri, nodes =>
+        var lenses = !(Lenses && Options.TestCodeLens) ? new Dictionary<int, string>() : _services.Tests.InDocument(uri, nodes =>
         {
             // Under the model's lock: a class's text walks the tests under it, which discovery changes meanwhile.
             var texts = new Dictionary<int, string>();
@@ -421,7 +430,7 @@ public sealed class EditorInsights : IDisposable
     private async Task RefreshBlameAsync()
     {
         var model = Model;
-        if (!Options.CodeLens || !Options.GitCodeLens || model.IsLarge || _blameVersion == model.Version || _services.Git.RepositoryFor(model.Path) is null
+        if (!Lenses || !Options.GitCodeLens || model.IsLarge || _blameVersion == model.Version || _services.Git.RepositoryFor(model.Path) is null
             || model.IsModified && System.Diagnostics.Stopwatch.GetElapsedTime(_blameAt) < s_blameInterval)
         {
             return;
@@ -463,7 +472,7 @@ public sealed class EditorInsights : IDisposable
     private void UpdateGitLenses(bool lensesChanged = false)
     {
         var lenses = new Dictionary<int, string>();
-        if (Options.CodeLens && Options.GitCodeLens && _blame is { Blame.Count: > 0 } blame)
+        if (Lenses && Options.GitCodeLens && _blame is { Blame.Count: > 0 } blame)
         {
             // The symbol each line names: the innermost (the first of them, as a search of every symbol picked it).
             var named = new Dictionary<int, DocumentSymbol>();
@@ -992,9 +1001,9 @@ public sealed class EditorInsights : IDisposable
 
     private async Task RefreshLensesAsync()
     {
-        if (_disposed || _client() is not { Capabilities.CodeLensProvider: { } options } client || !Options.CodeLens)
+        if (_disposed || _client() is not { Capabilities.CodeLensProvider: { } options } client || !Lenses)
         {
-            if (!_disposed && !Options.CodeLens)
+            if (!_disposed && !Lenses)
             {
                 // Turned on again, the rows are kept from the text at once.
                 _lensesListed = false;
@@ -1301,6 +1310,7 @@ public sealed class EditorInsights : IDisposable
 
         var view = _editor.TextArea.TextView;
         view.ElementGenerators.Remove(_generator);
+        _rowsUnderLines.Dispose();
         view.BackgroundRenderers.Remove(_guides);
         view.LineTransformers.Remove(_brackets);
         view.ScrollOffsetChanged -= OnScrolled;
@@ -1406,7 +1416,7 @@ public sealed class EditorInsights : IDisposable
         /// </summary>
         private LensRow? Lenses(DocumentLine line)
         {
-            if (!owner.Options.CodeLens)
+            if (!owner.Lenses)
             {
                 return null;
             }
@@ -1500,7 +1510,7 @@ public sealed class EditorInsights : IDisposable
                 : null;
             if (below is null && room is null)
             {
-                return new InlineTextElement(text, color, null, click);
+                return new InlineTextElement(text, color, null, click, endOfLine: true);
             }
 
             return new LensRowElement(owner, text, color, click, below, room, CurrentContext.TextView.DefaultBaseline);
@@ -1529,7 +1539,7 @@ public sealed class EditorInsights : IDisposable
     /// a title runs that title's lens. A row without titles yet holds a space in the titles' font, so it is exactly as tall
     /// as the row they fill.
     /// </summary>
-    private sealed class LensRowElement : VisualLineElement
+    private sealed class LensRowElement : VisualLineElement, IRowsUnderLine
     {
         private readonly EditorInsights _owner;
         private readonly string _text;
@@ -1564,6 +1574,9 @@ public sealed class EditorInsights : IDisposable
 
         /// <summary>The visual column where the CodeLens row's titles start.</summary>
         public int TitlesColumn => VisualColumn + _text.Length + 1 + (_room is null ? 0 : 2) + (_row?.Indent.Length ?? 0);
+
+        /// <summary>The visual column of the line break after the line's own text (and its end-of-line text).</summary>
+        public int BreakColumn => VisualColumn + _text.Length;
 
         public override TextRun CreateTextRun(int startVisualColumn, ITextRunConstructionContext context)
         {
@@ -1617,7 +1630,21 @@ public sealed class EditorInsights : IDisposable
             return new TextCharacters(text, properties);
         }
 
-        public override int GetNextCaretPosition(int visualColumn, AvaloniaEdit.Document.LogicalDirection direction, CaretPositioningMode mode) => -1;
+        /// <summary>
+        /// The element's one caret stop is its start, the line's end: the line's end as AvaloniaEdit has it is the end of
+        /// the visual line, after these rows, so End (and the caret after any move that lands at the line's end) went to the
+        /// end of the CodeLens row under the line (issue 693).
+        /// </summary>
+        public override bool HandlesLineBorders => true;
+
+        // The line's end offset's column is that stop too, so the caret is drawn there, not after the rows: on an empty line
+        // AvaloniaEdit put it after the element, so Up onto one showed the caret after the CodeLens titles (issue 694).
+        public override int GetVisualColumn(int relativeTextOffset) => VisualColumn;
+
+        public override int GetNextCaretPosition(int visualColumn, AvaloniaEdit.Document.LogicalDirection direction, CaretPositioningMode mode) =>
+            direction == AvaloniaEdit.Document.LogicalDirection.Forward
+                ? visualColumn < VisualColumn ? VisualColumn : -1
+                : visualColumn > VisualColumn ? VisualColumn : -1;
 
         public override bool IsWhitespace(int visualColumn) => false;
 
@@ -1679,9 +1706,16 @@ public sealed class EditorInsights : IDisposable
         }
     }
 
-    /// <summary>Text that isn't part of the document: no caret stops, smaller and muted, optionally clickable.</summary>
-    private sealed class InlineTextElement(string text, IBrush foreground, IBrush? background, Action? click) : FormattedTextElement(text, 0)
+    /// <summary>
+    /// Text that isn't part of the document: no caret stops, smaller and muted, optionally clickable. At the end of a line
+    /// (<paramref name="endOfLine"/>), the line's end is before it, as on a line with text: on an empty line too.
+    /// </summary>
+    private sealed class InlineTextElement(string text, IBrush foreground, IBrush? background, Action? click, bool endOfLine = false) : FormattedTextElement(text, 0)
     {
+        public override bool HandlesLineBorders => endOfLine;
+
+        public override int GetVisualColumn(int relativeTextOffset) => endOfLine ? VisualColumn : base.GetVisualColumn(relativeTextOffset);
+
         public override TextRun CreateTextRun(int startVisualColumn, ITextRunConstructionContext context)
         {
             TextRunProperties.SetForegroundBrush(foreground);
@@ -1694,7 +1728,8 @@ public sealed class EditorInsights : IDisposable
             return base.CreateTextRun(startVisualColumn, context);
         }
 
-        public override int GetNextCaretPosition(int visualColumn, AvaloniaEdit.Document.LogicalDirection direction, CaretPositioningMode mode) => -1;
+        public override int GetNextCaretPosition(int visualColumn, AvaloniaEdit.Document.LogicalDirection direction, CaretPositioningMode mode) =>
+            endOfLine ? RowsUnderLines.StopAt(VisualColumn, visualColumn, direction) : -1;
 
         protected override void OnQueryCursor(PointerEventArgs e)
         {

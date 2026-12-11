@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Diagnostic = Codalus.LanguageServices.Protocol.Diagnostic;
 using DiagnosticSeverity = Codalus.LanguageServices.Protocol.DiagnosticSeverity;
@@ -51,7 +52,7 @@ internal static partial class XamlAnalysis
             var xmlns = XamlDocument.ResolvePrefix(element, element.Prefix);
             if (xmlns is null)
             {
-                Report(element.NameStart, element.NameEnd, "XAML0002", element.Prefix is null ? "No default XML namespace is declared." : $"The prefix '{element.Prefix}' isn't declared.");
+                Report(element.NameStart, element.NameEnd, "XAML0002", element.Prefix is null ? Localizer.Get("xaml.diagnostic.noDefaultNamespace", "No default XML namespace is declared.") : Localizer.Format("xaml.diagnostic.prefixNotDeclared", "The prefix '{0}' isn't declared.", element.Prefix));
                 continue;
             }
 
@@ -65,7 +66,7 @@ internal static partial class XamlAnalysis
             var typeName = element.IsPropertyElement ? local[..local.IndexOf('.', StringComparison.Ordinal)] : local;
             if (type is null)
             {
-                Report(element.NameStart, element.NameStart + (element.Prefix is null ? 0 : element.Prefix.Length + 1) + typeName.Length, "XAML0003", $"The type '{typeName}' isn't in {xmlns}.");
+                Report(element.NameStart, element.NameStart + (element.Prefix is null ? 0 : element.Prefix.Length + 1) + typeName.Length, "XAML0003", Localizer.Format("xaml.diagnostic.typeNotInNamespace", "The type '{0}' isn't in {1}.", typeName, xmlns));
                 continue;
             }
 
@@ -74,7 +75,7 @@ internal static partial class XamlAnalysis
                 var memberName = local[(local.IndexOf('.', StringComparison.Ordinal) + 1)..];
                 if (types.Member(type, memberName) is null && types.Attached(type).All(m => m.Name != memberName))
                 {
-                    Report(element.NameStart, element.NameEnd, "XAML0004", $"'{type.Name}' has no property '{memberName}'.");
+                    Report(element.NameStart, element.NameEnd, "XAML0004", Localizer.Format("xaml.diagnostic.noProperty", "'{0}' has no property '{1}'.", type.Name, memberName));
                 }
 
                 continue;
@@ -117,7 +118,7 @@ internal static partial class XamlAnalysis
         if (XamlCompletion.Member(context, element, target, name) is null)
         {
             report(property.ValueStart, property.ValueEnd, "XAML0004",
-                target is null ? $"'{name}' isn't a property this setter can find." : $"'{target.Name}' has no property '{name[(name.LastIndexOf('.') + 1)..]}'.", DiagnosticSeverity.Error);
+                target is null ? Localizer.Format("xaml.diagnostic.setterPropertyNotFound", "'{0}' isn't a property this setter can find.", name) : Localizer.Format("xaml.diagnostic.noProperty", "'{0}' has no property '{1}'.", target.Name, name[(name.LastIndexOf('.') + 1)..]), DiagnosticSeverity.Error);
         }
     }
 
@@ -134,7 +135,7 @@ internal static partial class XamlAnalysis
                     if (!resources.Contains(key.Value))
                     {
                         report(attribute.ValueStart + key.Index, attribute.ValueStart + key.Index + key.Length, "XAML0007",
-                            $"The resource '{key.Value}' isn't defined in this file, App.xaml or the dictionaries they merge: loading the XAML would fail.", DiagnosticSeverity.Warning);
+                            Localizer.Format("xaml.diagnostic.resourceNotDefined", "The resource '{0}' isn't defined in this file, App.xaml or the dictionaries they merge: loading the XAML would fail.", key.Value), DiagnosticSeverity.Warning);
                     }
                 }
             }
@@ -160,13 +161,13 @@ internal static partial class XamlAnalysis
                 && attribute.Value is { } designValue && XamlContext.DesignInstanceTypeName(designValue) is { } designType && context.ResolveTypeName(element, designType) is null)
             {
                 var at = designValue.IndexOf(designType, StringComparison.Ordinal);
-                report(attribute.ValueStart + Math.Max(0, at), attribute.ValueStart + Math.Max(0, at) + designType.Length, "XAML0003", $"The type '{designType.Trim()}' isn't found.", DiagnosticSeverity.Warning);
+                report(attribute.ValueStart + Math.Max(0, at), attribute.ValueStart + Math.Max(0, at) + designType.Length, "XAML0003", Localizer.Format("xaml.diagnostic.typeNotFound", "The type '{0}' isn't found.", designType.Trim()), DiagnosticSeverity.Warning);
             }
 
             if (attribute.Prefix is { } p && XamlDocument.ResolvePrefix(element, p) == XamlNames.XamlLanguage && attribute.LocalName == "DataType" && attribute.Value is { } dataType
                 && !dataType.TrimStart().StartsWith('{') && context.ResolveTypeName(element, dataType) is null)
             {
-                report(attribute.ValueStart, attribute.ValueEnd, "XAML0003", $"The type '{dataType.Trim()}' isn't found.", DiagnosticSeverity.Error);
+                report(attribute.ValueStart, attribute.ValueEnd, "XAML0003", Localizer.Format("xaml.diagnostic.typeNotFound", "The type '{0}' isn't found.", dataType.Trim()), DiagnosticSeverity.Error);
             }
 
             if (context.IsWinUI && attribute.Prefix is { } x && XamlDocument.ResolvePrefix(element, x) == XamlNames.XamlLanguage && attribute.Value is { } directive && attribute.ValueStart >= 0)
@@ -178,11 +179,11 @@ internal static partial class XamlAnalysis
                 }
                 else if (attribute.LocalName == "Load" && !bool.TryParse(directive.Trim(), out _))
                 {
-                    report(attribute.ValueStart, attribute.ValueEnd, "XAML0005", $"'{directive.Trim()}' isn't a value of x:Load (True, False, or an x:Bind).", DiagnosticSeverity.Error);
+                    report(attribute.ValueStart, attribute.ValueEnd, "XAML0005", Localizer.Format("xaml.diagnostic.xLoadValue", "'{0}' isn't a value of x:Load (True, False, or an x:Bind).", directive.Trim()), DiagnosticSeverity.Error);
                 }
                 else if (attribute.LocalName == "DefaultBindMode" && directive.Trim() is not ("OneTime" or "OneWay" or "TwoWay"))
                 {
-                    report(attribute.ValueStart, attribute.ValueEnd, "XAML0005", $"'{directive.Trim()}' isn't a mode x:Bind knows (OneTime, OneWay, TwoWay).", DiagnosticSeverity.Error);
+                    report(attribute.ValueStart, attribute.ValueEnd, "XAML0005", Localizer.Format("xaml.diagnostic.xBindMode", "'{0}' isn't a mode x:Bind knows (OneTime, OneWay, TwoWay).", directive.Trim()), DiagnosticSeverity.Error);
                 }
             }
 
@@ -193,7 +194,7 @@ internal static partial class XamlAnalysis
         {
             if (XamlDocument.ResolvePrefix(element, prefix) is null)
             {
-                report(attribute.NameStart, attribute.NameEnd, "XAML0002", $"The prefix '{prefix}' isn't declared.", DiagnosticSeverity.Error);
+                report(attribute.NameStart, attribute.NameEnd, "XAML0002", Localizer.Format("xaml.diagnostic.prefixNotDeclared", "The prefix '{0}' isn't declared.", prefix), DiagnosticSeverity.Error);
             }
 
             return;
@@ -206,14 +207,14 @@ internal static partial class XamlAnalysis
             var ownerName = name[..dot];
             if (context.ResolveTypeName(element, ownerName) is not { } owner)
             {
-                report(attribute.NameStart, attribute.NameStart + dot, "XAML0003", $"The type '{ownerName}' isn't found.", DiagnosticSeverity.Error);
+                report(attribute.NameStart, attribute.NameStart + dot, "XAML0003", Localizer.Format("xaml.diagnostic.typeNotFound", "The type '{0}' isn't found.", ownerName), DiagnosticSeverity.Error);
                 return;
             }
 
             member = types.Attached(owner).FirstOrDefault(m => m.Name == name[(dot + 1)..]) ?? types.Member(owner, name[(dot + 1)..]);
             if (member is null)
             {
-                report(attribute.NameStart + dot + 1, attribute.NameEnd, "XAML0004", $"'{owner.Name}' has no attached property '{name[(dot + 1)..]}'.", DiagnosticSeverity.Error);
+                report(attribute.NameStart + dot + 1, attribute.NameEnd, "XAML0004", Localizer.Format("xaml.diagnostic.noAttachedProperty", "'{0}' has no attached property '{1}'.", owner.Name, name[(dot + 1)..]), DiagnosticSeverity.Error);
                 return;
             }
         }
@@ -222,7 +223,7 @@ internal static partial class XamlAnalysis
             member = types.Member(type, name);
             if (member is null)
             {
-                report(attribute.NameStart, attribute.NameEnd, "XAML0004", $"'{type.Name}' has no property or event '{name}'.", DiagnosticSeverity.Error);
+                report(attribute.NameStart, attribute.NameEnd, "XAML0004", Localizer.Format("xaml.diagnostic.noPropertyOrEvent", "'{0}' has no property or event '{1}'.", type.Name, name), DiagnosticSeverity.Error);
                 return;
             }
         }
@@ -248,7 +249,7 @@ internal static partial class XamlAnalysis
             {
                 if (!names.Contains(part) && !long.TryParse(part, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _))
                 {
-                    report(attribute.ValueStart, attribute.ValueEnd, "XAML0005", $"'{part}' isn't a value of {valueType.Name} ({string.Join(", ", names.Take(8))}{(names.Count > 8 ? ", …" : string.Empty)}).", DiagnosticSeverity.Error);
+                    report(attribute.ValueStart, attribute.ValueEnd, "XAML0005", Localizer.Format("xaml.diagnostic.notEnumValue", "'{0}' isn't a value of {1} ({2}).", part, valueType.Name, string.Join(", ", names.Take(8)) + (names.Count > 8 ? ", …" : string.Empty)), DiagnosticSeverity.Error);
                     break;
                 }
             }
@@ -362,11 +363,11 @@ internal static partial class XamlAnalysis
                 var at = attribute.ValueStart + open + 1 + binding.Name.Length + pathOffset + segmentStart;
                 if (wpf)
                 {
-                    report(at, at + raw.Length, "XAML0006", $"'{memberName}' isn't a property of {type!.Name}: the binding would fail at run time (its source here is {dataType.Name}).", DiagnosticSeverity.Warning);
+                    report(at, at + raw.Length, "XAML0006", Localizer.Format("xaml.diagnostic.bindingPathWpf", "'{0}' isn't a property of {1}: the binding would fail at run time (its source here is {2}).", memberName, type!.Name, dataType.Name), DiagnosticSeverity.Warning);
                 }
                 else
                 {
-                    report(at, at + raw.Length, "XAML0006", $"'{memberName}' isn't a property of {type!.Name} (the binding compiles against x:DataType {dataType.Name}).", DiagnosticSeverity.Error);
+                    report(at, at + raw.Length, "XAML0006", Localizer.Format("xaml.diagnostic.bindingPathCompiled", "'{0}' isn't a property of {1} (the binding compiles against x:DataType {2}).", memberName, type!.Name, dataType.Name), DiagnosticSeverity.Error);
                 }
 
                 return;
@@ -435,7 +436,9 @@ internal static partial class XamlAnalysis
                 if (member is null)
                 {
                     var at = attribute.ValueStart + open + 1 + binding.Name.Length + pathOffset + segmentStart;
-                    report(at, at + raw.Length, "XAML0006", $"'{memberName}' isn't a property, field or method of {type!.Name}: x:Bind compiles against {root.Name}{(isRoot ? " (the page's class)" : " (x:DataType)")}, so WinUI's XAML compiler would reject it.", DiagnosticSeverity.Error);
+                    report(at, at + raw.Length, "XAML0006", isRoot
+                        ? Localizer.Format("xaml.diagnostic.xBindPathPage", "'{0}' isn't a property, field or method of {1}: x:Bind compiles against {2} (the page's class), so WinUI's XAML compiler would reject it.", memberName, type!.Name, root.Name)
+                        : Localizer.Format("xaml.diagnostic.xBindPathDataType", "'{0}' isn't a property, field or method of {1}: x:Bind compiles against {2} (x:DataType), so WinUI's XAML compiler would reject it.", memberName, type!.Name, root.Name), DiagnosticSeverity.Error);
                     return;
                 }
 

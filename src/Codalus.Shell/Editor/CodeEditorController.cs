@@ -112,6 +112,7 @@ public sealed partial class CodeEditorController : IDisposable
     private readonly Queue<string> _quickInfoTrace = new();
     private DocumentOptions? _documentOptions;
     private readonly bool _attached;
+    private readonly bool _inDiff;
     private bool _disposed;
     private (int Version, HashSet<int> Requested) _pinnedTokens = (0, []);
     private TokensRequest? _tokensInFlight;
@@ -120,8 +121,14 @@ public sealed partial class CodeEditorController : IDisposable
     /// <summary>The semantic tokens request the language service is answering: its client, document version and window of lines.</summary>
     private sealed record TokensRequest(LanguageHostClient Client, int Version, int Start, int End);
 
-    public CodeEditorController(TextEditor editor, CodeEditorDocument dockable, IEditorServices services, Popup hoverPopup, bool attach = true, Popup? exceptionPopup = null)
+    /// <param name="inDiff">
+    /// A side of a diff document the editor owns (ADR 0008): the diff draws the line numbers, the change signs, the
+    /// CodeLens rows and the folded runs of Summary itself, so this editor leaves out its own gutters, its CodeLens
+    /// and the language service's folding, and the two sides stay row for row aligned.
+    /// </param>
+    public CodeEditorController(TextEditor editor, CodeEditorDocument dockable, IEditorServices services, Popup hoverPopup, bool attach = true, Popup? exceptionPopup = null, bool inDiff = false)
     {
+        _inDiff = inDiff;
         _exceptionPopup = exceptionPopup;
         Editor = editor;
         _dockable = dockable;
@@ -148,15 +155,19 @@ public sealed partial class CodeEditorController : IDisposable
             RunToLine = line => services.Debugger.State == DebugState.Stopped && !_disposed ? services.RunToLineAsync(Model.Path, line) : null,
             ShowMenu = (line, anchor) => services.ShowBreakpointMenu(Model.Path, line, anchor),
         };
-        editor.TextArea.LeftMargins.Insert(0, _breakpointMargin);
         _testMargin = new TestMargin(() => Model.Path, services.Tests, services.ShowTestMenu);
-        editor.TextArea.LeftMargins.Insert(1, _testMargin);
         _httpMargin = new HttpRequestMargin(() => Model.LanguageId == "http", line => services.SendHttpRequestAsync(Model.Path, Model.Text.Text, line));
-        editor.TextArea.LeftMargins.Insert(1, _httpMargin);
         _benchmarkMargin = new BenchmarkMargin(() => Model.Path, services.Benchmarks, services.RunBenchmarkAsync);
-        editor.TextArea.LeftMargins.Insert(1, _benchmarkMargin);
         _bookmarkMargin = new BookmarkMargin(document, () => Model.Path, services.Bookmarks);
-        editor.TextArea.LeftMargins.Insert(1, _bookmarkMargin);
+        if (!inDiff)
+        {
+            editor.TextArea.LeftMargins.Insert(0, _breakpointMargin);
+            editor.TextArea.LeftMargins.Insert(1, _testMargin);
+            editor.TextArea.LeftMargins.Insert(1, _httpMargin);
+            editor.TextArea.LeftMargins.Insert(1, _benchmarkMargin);
+            editor.TextArea.LeftMargins.Insert(1, _bookmarkMargin);
+        }
+
         editor.TextArea.ContextRequested += OnContextRequested;
         _debugLines = new DebugLineRenderer(() => Model.Path, services.Debugger.Breakpoints, CurrentDebugLine);
         view.BackgroundRenderers.Insert(0, _debugLines);
@@ -168,17 +179,24 @@ public sealed partial class CodeEditorController : IDisposable
         services.Debugger.StateChanged += OnDebuggerChanged;
         services.Debugger.FrameChanged += OnDebuggerChanged;
         services.Debugger.Stopped += OnDebuggerStopped;
-        editor.TextArea.LeftMargins.Add(_gitMargin);
         _coverageMargin = new CoverageMargin(() => Model.Path, services.Tests.Coverage);
-        editor.TextArea.LeftMargins.Add(_coverageMargin);
         _hotLineMargin = new HotLineMargin(() => Model.Path, services.HotLines);
-        editor.TextArea.LeftMargins.Insert(0, _hotLineMargin);
+        if (!inDiff)
+        {
+            editor.TextArea.LeftMargins.Add(_gitMargin);
+            editor.TextArea.LeftMargins.Add(_coverageMargin);
+            editor.TextArea.LeftMargins.Insert(0, _hotLineMargin);
+        }
+
         _gitTimer.Tick += OnGitTimer;
         services.Git.IndexChanged += OnGitIndexChanged;
         document.TextChanged += OnGitTextChanged;
         _gitTimer.Start();
-        _insights = new EditorInsights(editor, () => Model, () => Client, services);
-        editor.TextArea.LeftMargins.Insert(2, _insights.Margin);
+        _insights = new EditorInsights(editor, () => Model, () => Client, services, lenses: !inDiff);
+        if (!inDiff)
+        {
+            editor.TextArea.LeftMargins.Insert(2, _insights.Margin);
+        }
         _longLines = new LongLineCutter(editor.TextArea, () => ResourceBrush("Shell.Editor.InlayHint.Foreground"));
         view.LineTransformers.Add(_longLines);
         _folding = FoldingManager.Install(editor.TextArea);
@@ -958,7 +976,7 @@ public sealed partial class CodeEditorController : IDisposable
 
     private void ScheduleFolding(TimeSpan delay)
     {
-        if (!Model.IsLarge)
+        if (!Model.IsLarge && !_inDiff)
         {
             FoldingPasses++;
             _ = FoldingAsync(delay, Restart(ref _foldingCts).Token);
@@ -1623,9 +1641,19 @@ public sealed partial class CodeEditorController : IDisposable
                 _services.Log($"{Model.Name}: completion took {slow.TotalSeconds:0.0} s");
             }
 
+            // Snippets: none in comments and strings, nor any (the server's either) when they're turned off (#692).
+            var offerSnippets = Options.SnippetSuggestions;
+            if (!offerSnippets && list.Items.Any(i => i.Kind == CompletionItemKind.Snippet))
+            {
+                list = list with { Items = [.. list.Items.Where(i => i.Kind != CompletionItemKind.Snippet)] };
+            }
+
+            var inCommentOrString = offerSnippets && InCommentOrString(requestedAt, list.InCommentOrString);
+            List<LanguageServices.Protocol.CompletionItem> snippetItems = offerSnippets && !inCommentOrString ? [.. SnippetItems(triggerCharacter)] : [];
+
             // Snippets whose prefix starts with the typed word count too: they show even when the server has nothing.
             var typed = WordBeforeCaret();
-            var snippets = SnippetItems(triggerCharacter).Where(s => typed.Length == 0 || s.Label.StartsWith(typed, StringComparison.OrdinalIgnoreCase)).ToList();
+            var snippets = snippetItems.Where(s => typed.Length == 0 || s.Label.StartsWith(typed, StringComparison.OrdinalIgnoreCase)).ToList();
             if (list.Items.Length == 0 && snippets.Count == 0 && !list.IsIncomplete && triggerCharacter is null && Model.LanguageId != ShellHost.CSharpLanguageId)
             {
                 _noCompletionWordStart = WordStart(requestedAt);
@@ -1642,7 +1670,7 @@ public sealed partial class CodeEditorController : IDisposable
 
             if (cancellationToken.IsCancellationRequested || _disposed || (list.Items.Length == 0 && snippets.Count == 0) || _completion is not null)
             {
-                _services.Log($"{Model.Name}: completion not shown ({list.Items.Length} items, cancelled {cancellationToken.IsCancellationRequested}, open {_completion is not null})");
+                _services.Log($"{Model.Name}: completion not shown ({list.Items.Length} items, {snippets.Count} snippets{(!offerSnippets ? " (turned off)" : inCommentOrString ? " (in a comment or string)" : string.Empty)}, cancelled {cancellationToken.IsCancellationRequested}, open {_completion is not null})");
                 return;
             }
 
@@ -1667,7 +1695,7 @@ public sealed partial class CodeEditorController : IDisposable
             // Commit characters: the item's, else the server's for every item (LSP); none for our snippets, nor for the
             // embedded HTML server's items unless they name theirs.
             var allCommitCharacters = CommitCharacterSet(client.Capabilities?.CompletionProvider?.AllCommitCharacters);
-            foreach (var item in list.Items.OrderBy(i => i.SortText ?? i.Label, StringComparer.Ordinal).Concat(SnippetItems(triggerCharacter)))
+            foreach (var item in list.Items.OrderBy(i => i.SortText ?? i.Label, StringComparer.Ordinal).Concat(snippetItems))
             {
                 var ours = item.Data is null && item.Kind == CompletionItemKind.Snippet && item.InsertTextFormat == InsertTextFormat.Snippet;
                 var fromEmbedded = embedded is not null && embeddedItems.Contains(item);
@@ -1751,6 +1779,72 @@ public sealed partial class CodeEditorController : IDisposable
             _services.Log($"{Model.Name}: embedded completion failed ({ex.Message})");
             return (null, null);
         }
+    }
+
+    /// <summary>
+    /// Whether the word completion was asked for at <paramref name="offset"/> is in a comment or a string, where the
+    /// list offers no snippets (#692): as the language service says (<paramref name="server"/>, C# and Visual Basic),
+    /// else as the TextMate grammar's scopes before the word say, else whether the line has a line comment before it.
+    /// The editor's own tokens can't tell: an edit drops its line's until the service sends them again.
+    /// </summary>
+    internal bool InCommentOrString(int offset, bool? server)
+    {
+        if (server is { } known)
+        {
+            return known;
+        }
+
+        var start = WordStart(offset);
+        var line = Model.Text.GetLineByOffset(start);
+        var column = start - line.Offset;
+        IReadOnlyList<string>? scopes = null;
+        if (_grammar is { } grammar)
+        {
+            // The scopes of the character before the word, which typing the word didn't change (the line keeps its last
+            // tokens until it's tokenized again); at a line's start, the end of the line before.
+            scopes = column > 0 ? grammar.ScopesAt(line.LineNumber - 1, column - 1)
+                : line.PreviousLine is { Length: > 0 } previous ? grammar.ScopesAt(previous.LineNumber - 1, previous.Length - 1)
+                : null;
+        }
+
+        if (scopes is not null)
+        {
+            return InCommentOrString(scopes);
+        }
+
+        return Configuration?.LineComment is { Length: > 0 } comment
+            && Model.Text.GetText(line.Offset, column).Contains(comment, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Whether TextMate scopes (outermost first) are a comment's or a string's: the innermost of them decides, so code
+    /// embedded in a string (an interpolation, a template's expression, <c>meta.embedded</c>, <c>source.*</c>) isn't,
+    /// nor a closing quote.
+    /// </summary>
+    internal static bool InCommentOrString(IReadOnlyList<string> scopes)
+    {
+        for (var i = scopes.Count - 1; i >= 0; i--)
+        {
+            var scope = scopes[i];
+            if (scope.StartsWith("punctuation.definition.string.end", StringComparison.Ordinal)
+                || scope.StartsWith("punctuation.definition.comment.end", StringComparison.Ordinal)
+                || scope.StartsWith("meta.interpolation", StringComparison.Ordinal)
+                || scope.StartsWith("meta.embedded", StringComparison.Ordinal)
+                || scope.StartsWith("meta.template.expression", StringComparison.Ordinal)
+                || scope.StartsWith("punctuation.definition.interpolation", StringComparison.Ordinal)
+                || scope.StartsWith("punctuation.section.embedded", StringComparison.Ordinal)
+                || (i > 0 && scope.StartsWith("source.", StringComparison.Ordinal)))
+            {
+                return false;
+            }
+
+            if (scope.StartsWith("comment", StringComparison.Ordinal) || scope.StartsWith("string", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The language's snippets as completion items (not after a trigger character such as <c>.</c>).</summary>

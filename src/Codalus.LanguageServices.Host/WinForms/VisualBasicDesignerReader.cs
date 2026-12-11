@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Text;
 using Microsoft.CodeAnalysis.VisualBasic;
@@ -89,7 +90,7 @@ internal static class VisualBasicDesignerReader
         var root = tree.GetRoot();
         if (VisualBasicDesignerSyntax.FindInitializeComponent(root) is not var (type, method))
         {
-            throw new DesignerReadException("The file has no InitializeComponent method.", null);
+            throw new DesignerReadException(Localizer.Get("winforms.read.noInitializeComponent", "The file has no InitializeComponent method."), null);
         }
 
         var text = tree.GetText();
@@ -311,7 +312,7 @@ internal static class VisualBasicDesignerReader
                     // Dim x As T = New T(…), or Dim x As New T(…).
                     var creation = declarator.Initializer?.Value as ObjectCreationExpressionSyntax
                         ?? (declarator.AsClause as AsNewClauseSyntax)?.NewExpression as ObjectCreationExpressionSyntax
-                        ?? throw Fail(statement, "a local that isn't created with New");
+                        ?? throw Fail(statement, Localizer.Get("winforms.read.vb.localNotNew", "a local that isn't created with New"));
                     var value = Value(creation);
                     if (value.Type == "System.ComponentModel.ComponentResourceManager")
                     {
@@ -322,13 +323,13 @@ internal static class VisualBasicDesignerReader
                 }
 
                 case LocalDeclarationStatementSyntax:
-                    throw Fail(statement, "a local that isn't created with New");
+                    throw Fail(statement, Localizer.Get("winforms.read.vb.localNotNew", "a local that isn't created with New"));
 
                 case AssignmentStatementSyntax { RawKind: (int)SyntaxKind.SimpleAssignmentStatement } assignment:
                     return Assignment(assignment, line);
 
                 case AssignmentStatementSyntax assignment:
-                    throw Fail(statement, $"the operator {assignment.OperatorToken.Text}");
+                    throw Fail(statement, Localizer.Format("winforms.read.operator", "the operator {0}", assignment.OperatorToken.Text));
 
                 case AddRemoveHandlerStatementSyntax { RawKind: (int)SyntaxKind.AddHandlerStatement } handler:
                     return AddHandler(handler, line);
@@ -340,14 +341,14 @@ internal static class VisualBasicDesignerReader
                     return Invocation(call.Invocation, line);
 
                 default:
-                    throw Fail(statement, $"a statement the designer doesn't write ({Describe(statement)})");
+                    throw Fail(statement, Localizer.Format("winforms.read.unknownStatement", "a statement the designer doesn't write ({0})", Describe(statement)));
             }
         }
 
         private static string Describe(StatementSyntax statement) => statement switch
         {
             MultiLineIfBlockSyntax or SingleLineIfStatementSyntax => "If",
-            ForBlockSyntax or ForEachBlockSyntax or WhileBlockSyntax or DoLoopBlockSyntax => "a loop",
+            ForBlockSyntax or ForEachBlockSyntax or WhileBlockSyntax or DoLoopBlockSyntax => Localizer.Get("winforms.read.loop", "a loop"),
             TryBlockSyntax => "Try",
             WithBlockSyntax => "With",
             ReturnStatementSyntax => "Return",
@@ -361,7 +362,7 @@ internal static class VisualBasicDesignerReader
             {
                 if (assignment.Right is not ObjectCreationExpressionSyntax || target.Length == 0)
                 {
-                    throw Fail(assignment, $"{assignment.Left} is assigned something other than a new object");
+                    throw Fail(assignment, Localizer.Format("winforms.read.assignedNotNew", "{0} is assigned something other than a new object", assignment.Left));
                 }
 
                 return new DesignerStatement { Kind = DesignerStatementKinds.Create, Target = target, Value = Value(assignment.Right), Line = line };
@@ -376,7 +377,7 @@ internal static class VisualBasicDesignerReader
             var (target, path) = TargetPath(handler.EventExpression);
             if (path is null)
             {
-                throw Fail(handler, $"AddHandler on {handler.EventExpression}, which isn't an event of a component");
+                throw Fail(handler, Localizer.Format("winforms.read.vb.addHandlerTarget", "AddHandler on {0}, which isn't an event of a component", handler.EventExpression));
             }
 
             var right = Unwrap(handler.DelegateExpression);
@@ -393,8 +394,8 @@ internal static class VisualBasicDesignerReader
             }
 
             throw Fail(handler, right is LambdaExpressionSyntax
-                ? $"the {path} event's handler is a lambda (the designer hooks events to methods of the class)"
-                : $"the {path} event's handler isn't a method of the class");
+                ? Localizer.Format("winforms.read.handlerLambda", "the {0} event's handler is a lambda (the designer hooks events to methods of the class)", path)
+                : Localizer.Format("winforms.read.handlerNotMethod", "the {0} event's handler isn't a method of the class", path));
         }
 
         private string? MethodName(ExpressionSyntax expression)
@@ -414,7 +415,7 @@ internal static class VisualBasicDesignerReader
         private DesignerStatement Invocation(ExpressionSyntax expression, int line)
         {
             var invocation = expression as InvocationExpressionSyntax;
-            var callee = invocation is null ? expression : invocation.Expression ?? throw Fail(expression, "a call without a target");
+            var callee = invocation is null ? expression : invocation.Expression ?? throw Fail(expression, Localizer.Get("winforms.read.vb.callWithoutTarget", "a call without a target"));
             var arguments = invocation?.ArgumentList?.Arguments.ToList() ?? [];
 
             // CType(Me.x, System.ComponentModel.ISupportInitialize).BeginInit()
@@ -424,7 +425,7 @@ internal static class VisualBasicDesignerReader
                 var (castTarget, castPath) = TargetPath(Unwrap(cast.Expression));
                 if (castPath is not null)
                 {
-                    throw Fail(expression, $"{initName.Identifier.ValueText} on {cast.Expression}");
+                    throw Fail(expression, Localizer.Format("winforms.read.initializeOn", "{0} on {1}", initName.Identifier.ValueText, cast.Expression));
                 }
 
                 NoteQualified(cast.Type);
@@ -433,7 +434,7 @@ internal static class VisualBasicDesignerReader
 
             if (arguments.Any(a => a is not SimpleArgumentSyntax { NameColonEquals: null }))
             {
-                throw Fail(expression, "a call with named or omitted arguments");
+                throw Fail(expression, Localizer.Get("winforms.read.vb.namedOrOmittedArguments", "a call with named or omitted arguments"));
             }
 
             var values = arguments.Cast<SimpleArgumentSyntax>().Select(a => a.Expression).ToList();
@@ -444,7 +445,7 @@ internal static class VisualBasicDesignerReader
                 var target = Value(values[0]);
                 if (target.Kind != DesignerValueKinds.Reference || Value(values[1]) is not { Kind: DesignerValueKinds.Literal, Type: "string" } key)
                 {
-                    throw Fail(expression, "ApplyResources on something other than a component");
+                    throw Fail(expression, Localizer.Get("winforms.read.applyResourcesTarget", "ApplyResources on something other than a component"));
                 }
 
                 return new DesignerStatement { Kind = DesignerStatementKinds.ApplyResources, Target = target.Value ?? string.Empty, Value = key, Line = line };
@@ -453,7 +454,7 @@ internal static class VisualBasicDesignerReader
             var (callTarget, callPath) = TargetPath(callee);
             if (callPath is null)
             {
-                throw Fail(expression, $"a call to {callee}");
+                throw Fail(expression, Localizer.Format("winforms.read.callTo", "a call to {0}", callee));
             }
 
             var dot = callPath.LastIndexOf('.');
@@ -467,7 +468,7 @@ internal static class VisualBasicDesignerReader
 
             if (callTarget.Length == 0 && !callPath.Contains('.', StringComparison.Ordinal))
             {
-                throw Fail(expression, $"a call to the class's own method {callPath}");
+                throw Fail(expression, Localizer.Format("winforms.read.ownMethodCall", "a call to the class's own method {0}", callPath));
             }
 
             return new DesignerStatement { Kind = DesignerStatementKinds.Call, Target = callTarget, Member = callPath, Arguments = [.. values.Select(Value)], Line = line };
@@ -503,7 +504,7 @@ internal static class VisualBasicDesignerReader
                         current = parenthesized.Expression;
                         continue;
                     default:
-                        throw Fail(expression, $"{expression} isn't a component or a property of one");
+                        throw Fail(expression, Localizer.Format("winforms.read.notComponentOrProperty", "{0} isn't a component or a property of one", expression));
                 }
             }
 
@@ -521,7 +522,7 @@ internal static class VisualBasicDesignerReader
 
                 if (!fromMe && string.Equals(path[0], "resources", StringComparison.OrdinalIgnoreCase))
                 {
-                    throw Fail(expression, "a use of resources the designer doesn't write");
+                    throw Fail(expression, Localizer.Get("winforms.read.resourcesUse", "a use of resources the designer doesn't write"));
                 }
 
                 return (string.Empty, string.Join('.', path));
@@ -550,7 +551,7 @@ internal static class VisualBasicDesignerReader
         private string TypeName(SyntaxNode type)
         {
             NoteQualified(type);
-            return resolver.FullName(type) ?? throw Fail(type, $"the type {type} isn't known");
+            return resolver.FullName(type) ?? throw Fail(type, Localizer.Format("winforms.read.unknownType", "the type {0} isn't known", type));
         }
 
         private string FullClassName => ns is null ? className : ns + "." + className;
@@ -605,7 +606,7 @@ internal static class VisualBasicDesignerReader
                         return DesignerValue.ReferenceTo(known);
                     }
 
-                    throw Fail(expression, $"the name {identifier.Identifier.ValueText} isn't a component of the form (a field or a variable the designer doesn't know)");
+                    throw Fail(expression, Localizer.Format("winforms.read.unknownName", "the name {0} isn't a component of the form (a field or a variable the designer doesn't know)", identifier.Identifier.ValueText));
 
                 case MemberAccessExpressionSyntax access:
                     return Member(access);
@@ -613,7 +614,7 @@ internal static class VisualBasicDesignerReader
                 case ObjectCreationExpressionSyntax creation:
                     if (creation.Initializer is not null)
                     {
-                        throw Fail(expression, "an object initializer");
+                        throw Fail(expression, Localizer.Get("winforms.read.objectInitializer", "an object initializer"));
                     }
 
                     return new DesignerValue
@@ -642,10 +643,10 @@ internal static class VisualBasicDesignerReader
                     };
 
                 case LambdaExpressionSyntax:
-                    throw Fail(expression, "a lambda");
+                    throw Fail(expression, Localizer.Get("winforms.read.lambda", "a lambda"));
 
                 default:
-                    throw Fail(expression, $"the expression {Shorten(expression.ToString())}");
+                    throw Fail(expression, Localizer.Format("winforms.read.expression", "the expression {0}", Shorten(expression.ToString())));
             }
         }
 
@@ -655,7 +656,7 @@ internal static class VisualBasicDesignerReader
             {
                 if (argument is not SimpleArgumentSyntax { NameColonEquals: null } simple)
                 {
-                    throw Fail(at, "named or omitted arguments");
+                    throw Fail(at, Localizer.Get("winforms.read.vb.namedOrOmitted", "named or omitted arguments"));
                 }
 
                 yield return Value(simple.Expression);
@@ -752,14 +753,14 @@ internal static class VisualBasicDesignerReader
                         var memberType = TypeName(of);
                         if (type is not null && type != memberType)
                         {
-                            throw Fail(part, $"flags of different types ({type} and {memberType})");
+                            throw Fail(part, Localizer.Format("winforms.read.mixedFlags", "flags of different types ({0} and {1})", type, memberType));
                         }
 
                         type = memberType;
                         members.Add(Declared(member));
                         break;
                     default:
-                        throw Fail(part, $"the expression {Shorten(part.ToString())} in a combination of flags");
+                        throw Fail(part, Localizer.Format("winforms.read.flagsExpression", "the expression {0} in a combination of flags", Shorten(part.ToString())));
                 }
             }
 
@@ -771,7 +772,7 @@ internal static class VisualBasicDesignerReader
         {
             if (access.Expression is null || !access.IsKind(SyntaxKind.SimpleMemberAccessExpression))
             {
-                throw Fail(access, $"the expression {Shorten(access.ToString())}");
+                throw Fail(access, Localizer.Format("winforms.read.expression", "the expression {0}", Shorten(access.ToString())));
             }
 
             // Me.Button1, Me.components: a component.
@@ -780,12 +781,12 @@ internal static class VisualBasicDesignerReader
                 UsesThis = true;
                 return Known(field.Identifier.ValueText) is { } known
                     ? DesignerValue.ReferenceTo(known)
-                    : throw Fail(access, $"the name {field.Identifier.ValueText} isn't a component of the form");
+                    : throw Fail(access, Localizer.Format("winforms.read.notComponentName", "the name {0} isn't a component of the form", field.Identifier.ValueText));
             }
 
             if (RootName(access) is { } root && (Known(root) is not null || string.Equals(root, "resources", StringComparison.OrdinalIgnoreCase)))
             {
-                throw Fail(access, $"a property read of {root} ({Shorten(access.ToString())})");
+                throw Fail(access, Localizer.Format("winforms.read.propertyRead", "a property read of {0} ({1})", root, Shorten(access.ToString())));
             }
 
             // Type.Member: an enum member or a shared field or property (Color.Red, SystemColors.Control, My.Resources.Resources.Logo).
@@ -810,7 +811,7 @@ internal static class VisualBasicDesignerReader
         {
             if (invocation.Expression is not MemberAccessExpressionSyntax { Expression: { } of, Name: IdentifierNameSyntax method } access)
             {
-                throw Fail(invocation, $"a call to {invocation.Expression}");
+                throw Fail(invocation, Localizer.Format("winforms.read.callTo", "a call to {0}", invocation.Expression));
             }
 
             var arguments = Arguments(invocation.ArgumentList, invocation).ToList();
@@ -822,7 +823,7 @@ internal static class VisualBasicDesignerReader
 
             if (RootName(of) is { } root && (Known(root) is not null || string.Equals(root, "resources", StringComparison.OrdinalIgnoreCase)) || of is MeExpressionSyntax)
             {
-                throw Fail(invocation, $"a call to {Shorten(access.ToString())} (the designer only calls shared methods in values)");
+                throw Fail(invocation, Localizer.Format("winforms.read.vb.nonSharedCall", "a call to {0} (the designer only calls shared methods in values)", Shorten(access.ToString())));
             }
 
             return new DesignerValue

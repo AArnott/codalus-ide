@@ -82,6 +82,7 @@ Through a tunnel:
 ## Table data
 
 **View Data** (or double-click a table) shows its rows a page at a time (`data.pageSize`, 200), with First, Previous, Next and Last, the row count, and a **filter** (a `WHERE` condition, then Enter).
+- Each column starts as wide as its values; drag a title's right edge to resize it. The rows keep the database's order (a page sorted in the window would pass for the table's): sort with an `ORDER BY` in a query.
 - Edit cells in place; **Ctrl+0** sets a cell to NULL. Changed rows show `*`, new ones `+` (**Add Row**), deleted ones `−` (**Delete Row**).
 - Nothing is saved until **Commit**, which applies every change in one transaction, finding rows by their primary key. If another session changed or deleted one of the rows in the meantime, nothing is saved. **Revert** discards the changes.
 - Views, and tables without a primary key, are read-only.

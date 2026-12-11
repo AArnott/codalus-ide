@@ -1,4 +1,5 @@
 using Codalus.LanguageServices.Protocol;
+using Codalus.Workbench.Localization.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -60,7 +61,7 @@ internal static class CodeMetricsFeature
                 }
 
                 var metrics = Measure(model, globals[0], [.. globals], program, cancellationToken);
-                programMembers.Add((metrics, Item("<top-level statements>", "member", metrics, 0, []) with
+                programMembers.Add((metrics, Item(Localizer.Get("codeMetrics.topLevelStatements", "<top-level statements>"), "member", metrics, 0, []) with
                 {
                     Location = typeLocations[program],
                 }));

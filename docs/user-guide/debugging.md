@@ -46,6 +46,7 @@ F5 then builds the solution once and starts the projects in that order. Those se
 - each program stops at its own breakpoints. Under [the Codalus debugger](#the-codalus-debugger), a stop in one program (a breakpoint, a step's end, an exception) pauses the others too, as the classic IDE's "Break all processes when one process breaks": their threads and values can be read while you're stopped, and they go on when you continue or step (during a step they run, and pause again at its end). A program that is still starting isn't paused. Turn it off with `debug.breakAllProcesses`. Programs under netcoredbg keep running;
 - Break All stops every program except a later one that is still starting, which keeps running (Break All waits for the first program to be attached to, as above);
 - each program has a console of its own: an integrated terminal on Linux and macOS, a console window on Windows ([`debug.console`](#the-programs-console)). What the programs write to the **Debug Console** (all their output with `internalConsole`, and a desktop app's) starts each line with the program's name, `[Partner] partner says hello`. The program picker at the top of the Debug Console, shown once the session has two programs, chooses **All programs** or one program: its output alone, without the prefix, with what the debugger says about that program (a pause that failed for it), the debugger's other lines and the expressions you evaluate. The choice stays until the next session;
+- a web app whose launch profile opens a browser (`launchBrowser`) gets its page once it listens at its address, each at its own, whichever console it has;
 - the session ends when the last program ends.
 
 The choice is saved with the solution, for you only, in `.codalus/state/` next to it (not in the solution file; see [What a solution reopens with](solutions.md#what-a-solution-reopens-with)).
@@ -73,7 +74,7 @@ Debug → **Attach to Process on a Remote Machine** debugs a .NET program runnin
 - **WSL distribution** (Windows): pick a distribution.
 
 Then pick the process (.NET processes come first). The first time, Codalus IDE offers to copy the debugger to the machine: into `~/.codalus/netcoredbg`, or `/tmp/.codalus/netcoredbg` in a container (the folder keeps its first name). The machine needs `tar` and `gzip`, but no internet access.
-- On **Linux, x64 and Arm64**, it is the Codalus debugger, as a bundle with its own .NET runtime (about 15 MB to copy, 40 MB there), so the machine needs only the program's runtime. Everything the Codalus debugger does locally works there too, `[DebuggerDisplay]` and the members' icons included; the symbol settings and Hot Reload are for local programs.
+- On **Linux, x64 and Arm64**, it is the Codalus debugger, as a bundle with its own .NET runtime (about 15 MB to copy, 40 MB there), so the machine needs only the program's runtime. The bundle isn't in the package: the first time, it is downloaded from your version's release after a question ([Components](settings.md#components)); without it, netcoredbg debugs there. Everything the Codalus debugger does locally works there too, `[DebuggerDisplay]` and the members' icons included; the symbol settings and Hot Reload are for local programs.
 - On **macOS on Apple silicon**, and with `debug.adapter` set to `netcoredbg`, it is netcoredbg (about 15 MB), and the Debug Console says so.
 
 A **remote window** ([Remote development](remote.md)) debugs the same way: the first `F5` there asks to copy the debugger to the machine, and the server starts it.
@@ -178,7 +179,7 @@ Codalus IDE comes to the front when the program stops, even when the program's w
 - **Display attributes**: objects whose type has `[DebuggerDisplay]` show its text (`Order 7: Ada (1 lines)` instead of `{MyApp.Order}`), and members marked `[DebuggerBrowsable(Never)]` are hidden, in Locals, Autos, Watch, QuickWatch and data tips.
 - **Call Stack** (`Ctrl+Alt+C`): the frames of the selected thread. Pick another thread at the top. Double-click a frame to see its source and its variables.
 - **Threads** (`Ctrl+Alt+H`): every thread with its id, name and location. Double-click to switch to a thread; flag threads and show only the flagged ones. Under the Codalus debugger, the context menu's **Freeze** keeps a thread from running when the program goes on, and **Thaw** lets it run again. While an expression is evaluated, only its thread runs; an evaluation that hasn't returned after a second (one that waits for a lock another thread holds) lets the other threads run until it does, except frozen ones, and a breakpoint they reach meanwhile doesn't stop.
-- **Modules** (`Ctrl+Alt+U`): the loaded modules with their symbol status and path. Under the Codalus debugger, **Load Symbols** in a module's context menu looks its PDB up now (see [Symbols](#symbols)).
+- **Modules** (`Ctrl+Alt+U`): the loaded modules with their symbol status and path. As in Threads and Processes, click a column's title to sort by it and drag its edge to resize it ([tables](settings.md#window-layouts)). Under the Codalus debugger, **Load Symbols** in a module's context menu looks its PDB up now (see [Symbols](#symbols)).
 - **Object IDs**: under the Codalus debugger, a value's context menu has **Make Object ID**: the object gets a name (`$1`, shown as `{$1}` after its value) that Watch and conditions can use while it is out of scope, for as long as the program keeps it or you **Delete Object ID**. `$exception` is the thread's current exception.
 - **Disassembly, Registers and Memory** (Debug → Windows), under the Codalus debugger: see [The machine's side](#the-machines-side).
 - **Data tips**: hover over a variable or a member access to see its value; see [Data tips](#data-tips).
@@ -267,10 +268,11 @@ What the Codalus debugger does that netcoredbg doesn't:
 - exception module conditions on .NET 11 programs
 
 Where netcoredbg still debugs, and the Debug Console says why:
-- remote machines running macOS (the Codalus debugger's bundle ships for Linux x64 and Arm64)
+- remote machines running macOS (the Codalus debugger's bundle is built for Linux x64 and Arm64)
+- remote Linux machines, when you decline the download of the Codalus debugger's bundle for them
 - x64 programs on Apple silicon, when you decline the download of the debugger's x64 build
 
-**The debugger's other builds** are downloaded when they are first needed, after you agree, from the release of your version (about 15 MB each); the [Components page](settings.md) lists them, and can install or remove them:
+**The debugger's other builds** are downloaded when they are first needed, after you agree, from the release of your version (about 15 MB each), as are the builds for remote Linux machines, Android and iOS; the [Components page](settings.md#components) lists them, and can install, import or remove them:
 - on Apple silicon, the **x64 build**, for programs that run as x64 under Rosetta 2 (.NET 5 and earlier);
 - on Windows, the **32-bit build**, for .NET Framework programs built for x86 or with `Prefer32Bit` ([.NET Framework](net-framework.md#debugging-on-windows)).
 

@@ -9,6 +9,7 @@
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DefineConstants>$(DefineConstants);CODALUS_LOCALIZATION_INTERNAL</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -23,6 +24,13 @@
   <ItemGroup>
     <EmbeddedResource Include="Schemas\*.json" LogicalName="Schemas.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Schemas\*.xsd" LogicalName="Schemas.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The host's own text (#688): the shell's Localizer and the language host's HostLocalization, compiled in, and catalogues of its own. -->
+    <Compile Include="..\Codalus.Workbench\Localization\Localizer.cs" Link="Localization\Localizer.cs" />
+    <Compile Include="..\Codalus.LanguageServices.Host\HostLocalization.cs" Link="Localization\HostLocalization.cs" />
+    <EmbeddedResource Include="Localization\*.json" LogicalName="Localization.%(Filename).json" />
   </ItemGroup>
 
   <ItemGroup>

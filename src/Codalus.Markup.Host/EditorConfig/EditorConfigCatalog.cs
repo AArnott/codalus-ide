@@ -14,6 +14,19 @@ internal static class EditorConfigCatalog
     public static readonly string[] Severities = ["none", "silent", "suggestion", "warning", "error", "default"];
     private static readonly string[] StylePreference = ["true:silent", "true:suggestion", "true:warning", "true:error", "false:silent", "false:suggestion", "false:warning", "false:error", "true", "false"];
 
+    /// <summary>
+    /// The localization key of a key's description (#688), <c>editorconfig.key.&lt;name&gt;</c>, a character a localization
+    /// key doesn't take (the <c>-</c> of <c>category-Style</c>) an underscore: the markup host's and the shell's catalogues.
+    /// </summary>
+    public static string DescriptionKey(string name) =>
+        "editorconfig.key." + string.Create(name.Length, name, static (span, name) =>
+        {
+            for (var i = 0; i < name.Length; i++)
+            {
+                span[i] = char.IsAsciiLetterOrDigit(name[i]) || name[i] is '_' or '.' or '/' ? name[i] : '_';
+            }
+        });
+
     public static readonly EditorConfigKey[] Keys =
     [
         new("root", "Stop looking for .editorconfig files in parent folders.", Booleans),
