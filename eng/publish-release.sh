@@ -29,13 +29,14 @@ if [ "$kind" = stable ] && mapfile -t winget_dirs < <(ls -d "$downloaded"/*/wing
 import pathlib, re, sys
 out = pathlib.Path(sys.argv[1])
 installers = []
-header = None
+header = footer = None
 for folder in sys.argv[2:]:
     text = pathlib.Path(folder, "Codalus.Codalus.installer.yaml").read_text(encoding="utf-8")
     before, _, rest = text.partition("Installers:\n")
+    body, _, tail = rest.partition("ManifestType:")
     if header is None:
         header = before + "Installers:\n"
-    body, _, _ = rest.partition("ManifestType:")
+        footer = "ManifestType:" + tail
     for block in re.split(r"(?=\n  - Architecture:)", "\n" + body):
         block = block.strip("\n")
         if block.startswith("  - Architecture:"):
@@ -53,7 +54,7 @@ for block in sorted(installers, key=key):
         continue
     seen.add(arch)
     ordered.append(block)
-out.write_text(header + "".join(ordered) + "ManifestType: installer\nManifestVersion: 1.6.0\n", encoding="utf-8")
+out.write_text(header + "".join(ordered) + footer, encoding="utf-8")
 PY
   fi
   (cd "$winget" && zip -q "$assets/winget-manifests-$version.zip" ./*.yaml)
