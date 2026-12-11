@@ -431,9 +431,9 @@ public sealed partial class DebugAdapter : IDebugAdapter
     public string Describe()
     {
         var adapter = _process.Id is { } id
-            ? $"netcoredbg {id.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
+            ? $"the adapter {id.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
               + (_process.Exited.IsCompleted ? $" (exited, code {ExitCode()}{(StderrTail() is { } stderr ? "; its stderr: " + stderr : string.Empty)})" : ThreadWaits(id) is { } adapterWaits ? $" ({adapterWaits})" : string.Empty)
-            : "netcoredbg on another machine";
+            : "the adapter on another machine";
         string program;
         using (var running = RunningProgram())
         {

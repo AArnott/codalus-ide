@@ -8,7 +8,7 @@ using Codalus.Workbench.Mobile;
 namespace Codalus.Shell.ViewModels;
 
 /// <summary>An emulator in the Android Device Manager, with whether it's running now.</summary>
-public sealed class EmulatorRow(AndroidEmulator emulator, MobileDevice? running)
+public sealed class EmulatorRow(AndroidEmulator emulator, MobileDevice? running) : Controls.ISortableRow
 {
     public AndroidEmulator Emulator { get; } = emulator;
 
@@ -32,6 +32,17 @@ public sealed class EmulatorRow(AndroidEmulator emulator, MobileDevice? running)
         : Localizer.Get("msg.androidAvd.stopped", "Stopped");
 
     public string AccessibleName => $"{Name}, {Device}, API {Api}, {Abi}, {State}";
+
+    public object? SortValue(string key) => key switch
+    {
+        "name" => Name,
+        "device" => Device,
+        "api" => Emulator.ApiLevel,
+        "processor" => Abi,
+        "image" => Image,
+        "state" => State,
+        _ => null,
+    };
 }
 
 /// <summary>

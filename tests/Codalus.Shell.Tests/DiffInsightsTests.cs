@@ -83,6 +83,15 @@ public sealed class DiffInsightsTests
             Math.Abs(textView.TranslatePoint(default, f.Window)!.Value.Y - oldView.TranslatePoint(default, f.Window)!.Value.Y) < 0.5,
             $"the sides' code starts at {oldView.TranslatePoint(default, f.Window)} and {textView.TranslatePoint(default, f.Window)}: rows {view.RowHeights(DiffPaneSide.Old)} and {view.RowHeights(DiffPaneSide.New)}");
 
+        // End on the line before the row stops at that line's text, not at the end of the row under it (issue 693).
+        var area = view.EditorOf(DiffPaneSide.New).TextArea;
+        var before = area.Document.GetLineByNumber(shapeLine - 1);
+        area.Caret.Offset = before.Offset;
+        AvaloniaEdit.EditingCommands.MoveToLineEnd.Execute(null, area);
+        Assert.Equal(before.EndOffset, area.Caret.Offset);
+        var visualBefore = textView.GetVisualLine(shapeLine - 1)!;
+        Assert.Same(visualBefore.TextLines[0], visualBefore.GetTextLine(area.Caret.Position.VisualColumn, area.Caret.Position.IsAtEndOfLine));
+
         // Quick Info on the working-tree side.
         var areaLine = Line(right, "double Area();");
         await view.ShowQuickInfoAtAsync(DiffPaneSide.New, areaLine, right.Split('\n')[areaLine - 1].IndexOf("Area", StringComparison.Ordinal));

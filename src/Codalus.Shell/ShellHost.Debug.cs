@@ -189,17 +189,15 @@ public sealed partial class ShellHost
         OnServerOutput(output);
         if (output.Text.Contains("Now listening on:", StringComparison.Ordinal) || output.Text.Contains("Application started.", StringComparison.Ordinal))
         {
-            // One page per server that starts listening (several with multiple startup projects, M14c).
+            // One page per server that starts listening: with multiple startup projects (M14c), the page at the address
+            // it listens at (#709), not the next one, whose server may not be up yet.
             var url = Interlocked.Exchange(ref _pendingBrowserUrl, null);
             if (url is null)
             {
-                Ui.Post(() =>
+                if (ClaimBrowserUrlListeningAt(output.Text) is { } next && Uri.TryCreate(next, UriKind.Absolute, out var nextUri))
                 {
-                    if (_pendingBrowserUrls.TryDequeue(out var next) && Uri.TryCreate(next, UriKind.Absolute, out var nextUri))
-                    {
-                        TryOpenExternalUrl(nextUri);
-                    }
-                });
+                    Ui.Post(() => TryOpenExternalUrl(nextUri));
+                }
             }
             else if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
             {
@@ -666,7 +664,11 @@ public sealed partial class ShellHost
                 _stdoutLine.Clear();
             }
 
-            _pendingBrowserUrls.Clear();
+            lock (_pendingBrowserUrls)
+            {
+                _pendingBrowserUrls.Clear();
+            }
+
             ForgetJoinedInstances();
             return;
         }

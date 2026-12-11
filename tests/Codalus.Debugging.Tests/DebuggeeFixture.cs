@@ -151,8 +151,15 @@ internal sealed class EventLog
 {
     private readonly Channel<DapEvent> _events = Channel.CreateUnbounded<DapEvent>();
     private readonly List<DapEvent> _all = [];
+    private readonly DebugAdapter _adapter;
 
-    public EventLog(DebugAdapter adapter) => adapter.EventReceived += e =>
+    public EventLog(DebugAdapter adapter)
+    {
+        _adapter = adapter;
+        adapter.EventReceived += Received;
+    }
+
+    private Task Received(DapEvent e)
     {
         lock (_all)
         {
@@ -161,7 +168,15 @@ internal sealed class EventLog
 
         _events.Writer.TryWrite(e);
         return Task.CompletedTask;
-    };
+    }
+
+    /// <summary>
+    /// The adapter's state when an event didn't come: whether its process still runs (on Linux, where each of its threads
+    /// waits) or ended (its exit code, signal and stderr). On Linux CI (run 48168362068) the CLR adapter's log ended at the
+    /// runtime's <c>ExitProcess</c>, with no line from any thread after it, though its end's waits are bounded and a timer
+    /// was due to write 10 s later: a crashed adapter and a stuck one looked the same.
+    /// </summary>
+    private string AdapterState() => " The adapter: " + _adapter.Describe();
 
     public IReadOnlyList<DapEvent> All
     {
@@ -211,7 +226,7 @@ internal sealed class EventLog
             }
             catch (OperationCanceledException)
             {
-                throw new TimeoutException($"None of [{string.Join(", ", names)}]. Events so far: {string.Join(", ", All.Select(x => x.Name + " " + x.Body))}");
+                throw new TimeoutException($"None of [{string.Join(", ", names)}]. Events so far: {string.Join(", ", All.Select(x => x.Name + " " + x.Body))}.{AdapterState()}");
             }
 
             if (names.Contains(e.Name))
@@ -234,7 +249,7 @@ internal sealed class EventLog
             }
             catch (OperationCanceledException)
             {
-                throw new TimeoutException($"No '{name}' event. Events so far: {string.Join(", ", All.Select(x => x.Name + " " + x.Body))}");
+                throw new TimeoutException($"No '{name}' event. Events so far: {string.Join(", ", All.Select(x => x.Name + " " + x.Body))}.{AdapterState()}");
             }
 
             if (e.Name == name)
