@@ -53,6 +53,7 @@ Help → Show Logs opens the Codalus IDE channel. Crash reports are saved in the
 | `Ctrl+F5` on a Blazor Web App opens nothing, or the page is "not found" | The startup project is the `.Client` project, whose dev host serves nothing at `/` in a Blazor Web App: set the server project as the startup project. Codalus IDE picks the server by default. |
 | The browser doesn't open after Run | No program opens URLs here (on Linux, `xdg-open`): Output → Run says so, with the address to open yourself. |
 | On Windows, **Restart to update** starts the same version again | A program still running holds a file or folder of the install, so the update can't replace it: `%LOCALAPPDATA%\velopack\velopack_Codalus.log` ends with "one or more running processes prevented it". Before 0.7.0 it was usually adb's server, started when the IDE listed Android devices: run `adb kill-server` (or restart Windows), then **Restart to update**. |
+| On Windows on Arm, Codalus IDE runs under emulation and wants the x64 .NET for its hosts | It's the x64 build, installed before the arm64 one shipped (or picked by mistake), and it updates to x64 builds only. Run `codalus-<version>-win-arm64-setup.exe` once: it installs the native build, which updates itself from then on. |
 
 A helper process that crashes (build host, language service, plugin host) is restarted automatically, and a notification tells you. One that exits while it starts isn't restarted (see above).
 
